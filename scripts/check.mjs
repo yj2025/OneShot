@@ -243,7 +243,66 @@ async function main() {
     rec('(v) 탄이 스치면 봇이 몸을 숨기고, 벽에 막힌 탄은 제압하지 않는다', ok >= 8 && wall.stopped === wall.shots && !wall.suppressedChanged,
       `반응 ${ok}/10(8 이상, 교전 ${sup.filter(s => s.engaged).length}, 첫 탄부터 반응까지 ${sup.filter(s => s.reacted).map(s => s.rt.toFixed(2)).join('/')}), 벽 탄 ${wall.stopped}/${wall.shots} 막힘, 제압됨 ${wall.suppressedChanged}`);
   }
+  // (y) 배치 변주(3단계 ②): 같은 시드로 판을 8번 다시 시작한다.
+  //  ① 변주: 8판의 배치(출발 자리, 봇 자리, 역할)가 모두 다르고, 출발 자리가 2곳 이상, 봇이 6개 넘는 구역에 놓이고, 앞 판 봇 자리에서 평균 5 m 넘게 옮겨진다
+  //  ② 공정: 8판 모두 봇 자리와 순찰 점이 출발 지점의 눈에서 몸이 가렸고(보이는 형상), 출발 지점에서 15 m(순찰 점 12 m) 넘게 떨어졌고, 자리 격자로 이어졌고, 봇끼리 5 m 넘게 떨어졌다. 역할은 hold와 flank가 한 명 이상씩
+  //  ③ 첫 접촉: 출발 자리에 가만히 서 있으면 8초 안에 봇이 플레이어를 보거나 쏘지 않는다(8판 모두). 25초 동안 봇마다 3 m 넘게 걷는다(막혀 서 있지 않다)
+  //  ④ 재현: 같은 시드로 다시 열면 첫 판의 배치가 같다
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 3단계 ②). CHECK_ONLY=layout 이면 이 검사만 돈다
+  async function layoutChecks() {
+    const open = async (q) => { const g = await openGame(L.context, `test=1&clock=manual&${q}`); await clickStart(g.page); return g; };
+    const close = async (g) => { extraErrors.push(...g.errors); extraExternal.push(...g.external); await g.page.close(); };
+    let g = await open('seed=11');
+    const Y = await g.page.evaluate(() => window.__bc.ai('layout'));
+    await close(g);
+    g = await open('seed=11');
+    const Y2 = await g.page.evaluate(() => window.__bc.ai('layout', { rounds: 1, sim: 0.1 }));
+    await close(g);
+    rec('(y) ① 판마다 배치가 달라진다', Y.distinct === Y.rounds && Y.starts >= 2 && Y.areas >= 6 && Y.shift >= 5,
+      `${Y.rounds}판 중 다른 배치 ${Y.distinct}, 출발 자리 ${Y.starts}곳(2 이상), 봇 구역 ${Y.areas}개(6 이상: ${Y.areaList.join(' ')}), 앞 판에서 옮겨진 거리 평균 ${Y.shift} m(5 이상)`);
+    rec('(y) ② 배치가 공정하다', Y.fair === Y.rounds && Y.roleOk === Y.rounds,
+      `공정한 판 ${Y.fair}/${Y.rounds}: 출발 지점에서 보이는 봇 자리 ${Y.seenSpawn}, 보이는 순찰 점 ${Y.seenPatrol}, 이어지지 않은 자리 ${Y.unreach}, 15 m 안의 봇 ${Y.close}, 봇 사이 최소 ${Y.minSep} m. 역할이 섞인 판 ${Y.roleOk}/${Y.rounds}` + (Y.fair < Y.rounds ? ` 예 ${JSON.stringify(Y.detail.find((d) => d.bots.some((b) => b[4] || b[5])) || Y.detail[0]).slice(0, 300)}` : ''));
+    rec('(y) ③ 시작하자마자 맞지 않고, 봇이 막혀 서 있지 않다', Y.earlyContact === 0 && Y.stuck === 0,
+      `8초 안의 첫 접촉 ${Y.earlyContact}/${Y.rounds}판(접촉 시각 ${Y.contactT.map((t) => t ?? '-').join('/')}초), 25초 동안 3 m 못 걸은 봇 ${Y.stuck}(가장 적게 걸은 봇 ${Y.walkedMin} m)`);
+    rec('(y) ④ 같은 시드는 같은 배치', Y2.sig0 === Y.sig0, `${Y.sig0} / ${Y2.sig0}`);
+  }
+  // (z) 보면서 다가오는 봇(3단계 ②): 엄폐에서 이미 플레이어를 본 채 우회하러 나선 봇(상태 investigate, seeing 참)을 문간과 방 안 여섯 곳에서
+  //  플레이어 0.5~1.2 m(가까움)와 6~9 m(멂) 옆에 두면, 2초 안에 교전으로 바꾸거나 쏜다. 자동 플레이가 문간에서 마지막 봇과 0.5 m에 붙어 선 채
+  //  9분 동안 아무도 쏘지 않은 교착(2026-11-19)을 잡는다. 처음 만든 (z)는 경계만 한 봇(live)을 둬서 고치기 전 빌드에서도 통과했다. 그 뒤
+  //  flankout으로 바꿔 고치기 전 빌드에서 실패하는 것을 확인했다
+  async function contactChecks() {
+    const rows = [];
+    // [플레이어 x, z, 방향, 봇 x, z] : 정문 문간(바깥, 안), 로비, 복도, 창고 문간
+    const cases = [[-7.3, -0.1, 3.14, -7.7, -0.5], [-7.5, 0.6, 3.14, -7.5, -0.4], [-7.4, -0.3, 0, -7.6, 0.5], [-9, -3, 1.6, -9.9, -3.4], [0, -5.8, 1.6, 0.8, -5.8], [4.6, -2.8, -1.6, 5.4, -2.6],
+      [-7.5, 3, 3.14, -7.5, -3.5], [0, -5.8, 1.6, 7, -5.8], [-2, -10, 1.6, 4, -10]];
+    for (const [px, pz, yaw, bx, bz] of cases) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=21&vp=${px},${pz},${yaw},0&bots=0,${bx},${bz},${yaw + 3.14},flankout`);
+      await clickStart(g.page);
+      const r = await g.page.evaluate(() => { const b = window.__bc; const s0 = b.state(); b.step(120); const s = b.state(); return { st: s.bots[0].state, shots: s.stats.botShots - s0.stats.botShots, d: Math.hypot(s.player.x - s.bots[0].x, s.player.z - s.bots[0].z) }; });
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await g.page.close();
+      rows.push({ at: [px, pz], ...r, ok: r.st === 'engage' || r.st === 'tocover' || r.st === 'cover' || r.shots > 0 });
+    }
+    rec('(z) 플레이어를 보면서 다가오는 봇은 교전으로 바꾼다', rows.every((r) => r.ok), rows.map((r) => `${r.at}: ${r.st} 발사 ${r.shots} 거리 ${r.d.toFixed(2)}`).join(' / '));
+    // (z) ② 놓친 봇(3단계 ②): 플레이어를 놓치고 수색하는 봇이 멈춰 서지 않고, 60초 안에 플레이어 12 m 안으로 오거나 플레이어를 본다.
+    //  마지막으로 안 자리가 닿을 수 없는 곳(울타리 밖, 벽 속)이거나 먼 곳이어도 그렇다. 자동 플레이가 마지막 봇을 2분 넘게 못 찾은 판(시드 7, 판 1)에서
+    //  그 봇이 건물 뒤(-3.8, -19)에서 수색과 조사를 오가며 서 있었다(2026-11-19). 고치기 전 빌드에서 실패하는 것을 먼저 확인했다
+    const lost = [];
+    for (const [bx, bz, lx, lz] of [[-3.8, -19, -3.8, -25], [-3.8, -19, -1, -12.5], [-20, -14, -26, -14], [16, -6, 5, -8]]) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=7&vp=-3,0.3,3.14,0&bots=0,${bx},${bz},0,lost,${lx},${lz}`);
+      await clickStart(g.page);
+      const r = await g.page.evaluate(() => { const b = window.__bc; let walked = 0, minD = 1e9, seen = false, last = null;
+        for (let f = 0; f < 3600; f++) { b.step(1); const s = b.state(), q = s.bots[0]; if (last) walked += Math.hypot(q.x - last[0], q.z - last[1]); last = [q.x, q.z]; minD = Math.min(minD, Math.hypot(q.x - s.player.x, q.z - s.player.z)); if (q.state === 'engage') seen = true; if (seen || minD < 12) return { walked, minD, seen, t: f / 60 }; }
+        return { walked, minD, seen, t: 60 }; });
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await g.page.close();
+      lost.push({ at: [bx, bz, lx, lz], ...r, ok: r.seen || r.minD < 12 });
+    }
+    rec('(z) ② 놓친 봇은 멈춰 서지 않고 플레이어를 찾아온다', lost.every((r) => r.ok), lost.map((r) => `${r.at}: ${r.t.toFixed(0)}초, 걸음 ${r.walked.toFixed(1)} m, 최소 거리 ${r.minD.toFixed(1)} m${r.seen ? ', 봄' : ''}`).join(' / '));
+  }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
+  if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
+  if (process.env.CHECK_ONLY === 'contact') { await contactChecks(); return; }
+  if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
+  if (process.env.CHECK_ONLY === 'layout') { await layoutChecks(); return; }
   if (process.env.CHECK_ONLY === 'arms') { await armChecks(); return; }
   if (process.env.CHECK_ONLY === 'bot') { await botMotionChecks(); return; }
   if (process.env.CHECK_ONLY === 'motion') { await motionChecks(); return; }
@@ -534,7 +593,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

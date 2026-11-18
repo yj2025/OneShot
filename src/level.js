@@ -1347,6 +1347,22 @@ export class Level {
     }
     return best;
   }
+  // 가까운 자리가 2칸 안에 없으면 고리를 넓혀 maxR칸(0.75 m 단위)까지 찾는다. 벽 속이나 울타리 밖의 점을 갈 수 있는 자리로 옮길 때 쓴다(3단계 ②)
+  nearestSpotWide(x, z, y, maxR = 10) {
+    const near = this.nearestSpot(x, z, y); if (near) return near;
+    const ix = Math.round((x + 24) / 0.75), iz = Math.round((z + 22) / 0.75);
+    for (let R = 3; R <= maxR; R++) {
+      let best = null, bd = Infinity;
+      for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) {
+        if (Math.max(Math.abs(a), Math.abs(b)) !== R) continue;
+        const p = this.spotAt.get((ix + a) * 1000 + iz + b); if (!p) continue;
+        const d = Math.hypot(p.x - x, p.z - z) + Math.abs(p.y - y) * 3;
+        if (d < bd) { bd = d; best = p; }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
   // 격자 이웃(8방향). 높이 차가 0.42 m 이하이고 무릎 높이에서 막히지 않은 곳. 처음 물을 때 정한다
   spotLinks(p) {
     if (p.nb) return p.nb;

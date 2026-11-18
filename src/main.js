@@ -8,6 +8,7 @@ import { Viewmodel } from './weapons.js';
 import { Player } from './player.js';
 import { Bot, angDiff } from './bots.js';
 import { AIAUDIT } from './aiaudit.js';
+import { makeLayout, prepareLayout } from './layout.js';
 import { Sound } from './audio.js';
 import { Post, OVERSCAN } from './post.js';
 import { ScopeView } from './scope.js';
@@ -153,13 +154,16 @@ class Game {
     this.vm = new Viewmodel(this.scene, this.rng);
     this.player = new Player(this.level, this.rng);
     this.setLoad(0.88, '훈련 상대 배치 중');
-    const B = [
+    // 살펴보기와 촬영 시점(?view, ?vp)이 쓰는 고정 배치. 판마다 바뀌는 배치는 layout.js가 만든다(3단계 ②)
+    this.fixedLayout = [
       { spawn: [-15.5, 2.6, Math.PI * 0.9], patrol: [[-13, 3.0], [-16, 10.5], [-12, 12], [-20, 4]], role: 'hold' },
       { spawn: [8, -2.6, 0.2], patrol: [[8, -2.6], [5.5, -2.8], [10, -0.8], [8, -4.3]], role: 'hold' },
       { spawn: [-6, -11.4, -0.6], patrol: [[-6, -11.4], [-2, -13.6], [-10, -12.2], [-6, -9.5]], role: 'flank' },
       { spawn: [6.2, -12.3, 1.8], patrol: [[6.2, -12.3], [9.8, -13], [8, -9.5], [6.2, -14.6]], role: 'flank' },
     ];
-    this.bots = B.map((b, i) => new Bot(this, i, b.spawn, b.patrol, b.role));
+    this.bots = this.fixedLayout.map((b, i) => new Bot(this, i, b.spawn, b.patrol, b.role));
+    { const t0 = performance.now(); prepareLayout(this.level); this.layoutPrepMs = performance.now() - t0; }
+    this.round = -1;
     this.post = new Post(this.renderer);
     this.scope = new ScopeView(this.renderer);   // 소총 조준경 안의 상(조준할 때만 그린다)
     this.probe = new LocalProbe(this.renderer);   // 뷰모델의 환경 반사(총 자리에서 그린 작은 큐브맵). 낮은 품질에서는 끈다
@@ -266,11 +270,16 @@ class Game {
   reset() {
     this.fx?.clear();
     this.events = [];
+    const v = VIEW !== null ? VIEWS[VIEW] : VP ? { pos: [VP[0], VP[1]], yaw: VP[2] || 0, pitch: VP[3] || 0 } : null;
+    // 배치: 판(시드, 판 번호)마다 새로 만든다. 살펴보기 시점은 늘 같은 화면을 찍도록 고정 배치를 쓴다
+    const tl = performance.now(), lay = v ? null : makeLayout(this.level, SEED, ++this.round);
+    this.layoutMs = performance.now() - tl; this.layoutCost = lay?.cost;
+    const defs = lay ? lay.bots : this.fixedLayout;
+    this.bots.forEach((b, i) => { const d = defs[i]; b.spawnDef = d.spawn; b.patrolNodes = d.patrol; b.role = d.role; });
     for (const b of this.bots) b.reset();
     this.vm.reset();
     this.threatSince = null; this.threat = false; this.threatT = 0;
     this.playTime = 0; this.stats.kills = 0; this.wonAt = null; this.deadAt = null; this.deadFade = 0;
-    const v = VIEW !== null ? VIEWS[VIEW] : VP ? { pos: [VP[0], VP[1]], yaw: VP[2] || 0, pitch: VP[3] || 0 } : null;
     if (v) {
       this.player.spawn(v.pos[0], v.pos[1], v.yaw, v.pitch || 0);
       for (const b of this.bots) b.dormant = 'idle';
@@ -278,15 +287,15 @@ class Game {
       if (v.weapon) this.vm.setWeapon(v.weapon);
       // 살펴보기용(테스트 진입 경로 전용): ?novm=1이면 총과 팔을 그리지 않는다
       if (TEST && Q.get('novm')) for (const o of [this.vm.root, this.vm.foreR, this.vm.foreL]) if (o) o.visible = false;
-      // 살펴보기와 촬영용 봇 배치(테스트 진입 경로 전용): ?bots=i,x,z,yaw,mode;... mode는 idle, aim(플레이어를 겨눔, 쏘지 않음), march(1.3 m/s로 곧게 걷기), run(3.3 m/s), dead(첫 프레임에 쓰러짐)
+      // 살펴보기와 촬영용 봇 배치(테스트 진입 경로 전용): ?bots=i,x,z,yaw,mode;... mode는 idle, live(경계한 채 순찰), flankout(엄폐에서 이미 플레이어를 본 채 우회하러 나섬, 3단계 ② 교착 재현), lost(플레이어를 놓치고 수색 중. 6, 7번째 값이 마지막으로 안 자리), aim(플레이어를 겨눔, 쏘지 않음), march(1.3 m/s로 곧게 걷기), run(3.3 m/s), dead(첫 프레임에 쓰러짐)
       if (TEST && Q.get('bots')) for (const s of Q.get('bots').split(';')) {
-        const [i, x, z, yaw, mode = 'idle'] = s.split(','); const b = this.bots[+i]; if (!b) continue;
+        const [i, x, z, yaw, mode = 'idle', lx, lz] = s.split(','); const b = this.bots[+i]; if (!b) continue;
         b.pos.set(+x, 0, +z); b.pos.y = this.level.insideBuilding(b.pos.x, b.pos.z) ? FL : this.level.groundHeight(b.pos.x, b.pos.z, 1.0, 0.1, 0.3);
-        b.yaw = b.aimYaw = b.lookYaw = +yaw; b.dormant = mode === 'dead' || mode === 'bind' ? 'idle' : mode === 'live' ? null : mode; if (mode === 'live') { b.alerted = true; b.state = 'patrol'; b.timer = 99; } b.testKill = mode === 'dead'; b.testBind = mode === 'bind';
+        b.yaw = b.aimYaw = b.lookYaw = +yaw; b.dormant = mode === 'dead' || mode === 'bind' ? 'idle' : mode === 'live' ? null : mode; if (mode === 'live') { b.alerted = true; b.state = 'patrol'; b.timer = 99; } if (mode === 'lost') { b.dormant = null; b.alerted = true; b.state = 'search'; b.timer = 0.5; b.path = null; b.lastKnown = V(+lx, 0, +lz); b.lastSeen = -99; } if (mode === 'flankout') { b.dormant = null; b.alerted = true; b.seeing = true; b.state = 'investigate'; b.timer = 0.2; b.path = null; b.lastKnown = this.player.pos.clone(); } b.testKill = mode === 'dead'; b.testBind = mode === 'bind';
         b.pose(0, 0); for (let k = 0; k < 15; k++) b.prevJ[k].copy(b.J[k]); b.render(); for (const gr of b.gear || []) gr.reset();
       }
     } else {
-      this.player.spawn(0, 24.5, 0, -0.05);
+      if (lay) this.player.spawn(lay.start[0], lay.start[1], lay.start[2], -0.05); else this.player.spawn(0, 24.5, 0, -0.05);
       if (TOUR) for (const b of this.bots) b.dormant = 'walk';
     }
     // 떠도는 자세의 위상: 생명마다 다르다. 고정 시점은 그 자리에서 정해서 같은 시점은 늘 같게 찍힌다
@@ -633,6 +642,7 @@ class Game {
         });
         return out;
       },
+      layoutStats() { return { prepMs: g.layoutPrepMs, ms: g.layoutMs, round: g.round, cost: g.layoutCost }; },
       traceStats() { const t = g.level.trace; return t ? { ms: t.ms, tris: t.N, nodes: t.nodes } : null; },
       triStats() {
         const L = g.level, keyOf = new Map(Object.entries(L.mats).map(([k, m]) => [m, k])), out = {}; let notId = 0;

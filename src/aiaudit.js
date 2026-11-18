@@ -3,6 +3,7 @@
 // 테스트 진입 경로(?test=1)의 __bc.ai(name, opts)로만 불린다. scripts/check.mjs의 (t)(u)(v)(w)가 쓴다.
 import * as THREE from 'three';
 import { FL } from './level.js';
+import { areaOf } from './layout.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -186,5 +187,57 @@ export const AIAUDIT = {
     const alt = open.filter((r) => r.best <= r.direct * 0.7), altBetter = alt.filter((r) => r.flank <= r.direct * 0.7).length;
     const mean = (k) => rows.reduce((s, r) => s + r[k], 0) / Math.max(1, rows.length);
     return { rows: rows.length, open: open.length, better, betterRate: open.length ? better / open.length : 1, alt: alt.length, altBetter, altRate: alt.length ? altBetter / alt.length : 1, worse: rows.filter((r) => r.flank > r.direct + 0.1).length, meanDirect: +mean('direct').toFixed(3), meanFlank: +mean('flank').toFixed(3), planMs: +(ms.reduce((a, b) => a + b, 0) / Math.max(1, ms.length)).toFixed(1), planMsMax: +Math.max(0, ...ms).toFixed(1), worst: alt.filter((r) => r.flank > r.direct * 0.7).slice(0, 6) };
+  },
+  // (y) 배치 변주(3단계 ②): 판을 rounds번 다시 시작하며 플레이어 출발 자리, 봇 자리, 순찰 점, 역할을 읽는다.
+  // 공정: 봇 자리와 순찰 점이 출발 지점의 눈(서 있는 키)에서 몸이 모두 가렸는가, 15 m 넘게 떨어졌는가, 자리 격자로 출발 지점과 이어졌는가, 봇끼리 5 m 넘게 떨어졌는가.
+  // 첫 접촉: 플레이어가 출발 자리에 가만히 서 있을 때 contact초 안에 봇이 플레이어를 보거나 쏘는가. 움직임: sim초 동안 봇마다 걸은 거리
+  layout(g, { rounds = 8, contact = 8, sim = 25 } = {}) {
+    const L = g.level, out = [];
+    const r2 = (v) => Math.round(v);
+    for (let k = 0; k < rounds; k++) {
+      g.reset(); g.phase = 'playing';
+      const p = g.player, eye = V(p.pos.x, p.pos.y + 1.6, p.pos.z);
+      const sp = L.nearestSpot(p.pos.x, p.pos.z, p.pos.y);
+      const reach = (x, y, z) => { const t = L.nearestSpot(x, z, y); return !!(sp && t && (t === sp || L.spotPath(sp, t, () => 0, 1e6))); };
+      const bots = g.bots.map((b) => {
+        const pos = b.pos.clone(), seen = seenPts(L, eye, pos, 0).some(Boolean);
+        const patrol = (b.patrolNodes || []).map(([x, z]) => { const y = standY(L, x, z) ?? pos.y; return { x, z, seen: seenPts(L, eye, V(x, y, z), 0).some(Boolean), reach: reach(x, y, z), d: Math.hypot(x - p.pos.x, z - p.pos.z) }; });
+        return { x: +pos.x.toFixed(2), z: +pos.z.toFixed(2), role: b.role, area: areaOf(L, pos.x, pos.z), seen, d: +Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z).toFixed(1), reach: reach(pos.x, pos.y, pos.z), patrol };
+      });
+      let minSep = Infinity;
+      for (let i = 0; i < bots.length; i++) for (let j = i + 1; j < bots.length; j++) minSep = Math.min(minSep, Math.hypot(bots[i].x - bots[j].x, bots[i].z - bots[j].z));
+      // 가만히 선 플레이어로 시간을 흘린다
+      const shots0 = g.stats.botShots, hits0 = g.stats.playerHits; let contactT = null; const walked = g.bots.map(() => 0), last = g.bots.map((b) => b.pos.clone());
+      const N = Math.round(sim * 60);
+      for (let f = 1; f <= N; f++) {
+        p.vel?.set?.(0, 0, 0);
+        g.tick(1 / 60);
+        if (contactT === null && (g.bots.some((b) => b.seeing) || g.stats.botShots > shots0)) contactT = f / 60;
+        if (f % 30 === 0) g.bots.forEach((b, i) => { walked[i] += Math.hypot(b.pos.x - last[i].x, b.pos.z - last[i].z); last[i].copy(b.pos); });
+        if (!p.alive) break;
+      }
+      const roles = bots.map((b) => b.role);
+      out.push({ start: [+p.pos.x.toFixed(1), +p.pos.z.toFixed(1)], bots, minSep: +minSep.toFixed(1), contactT, shots: g.stats.botShots - shots0, hits: g.stats.playerHits - hits0,
+        walked: walked.map((w) => +w.toFixed(1)), flank: roles.filter((x) => x === 'flank').length, hold: roles.filter((x) => x !== 'flank').length,
+        sig: [p.pos.x, p.pos.z, ...bots.flatMap((b) => [b.x, b.z])].map(r2).join(',') + '|' + roles.join(',') });
+    }
+    // 변주: 앞 판의 봇 자리에서 가장 가까운 것까지의 거리 평균
+    const shift = [];
+    for (let k = 1; k < out.length; k++) { const a = out[k - 1].bots, b = out[k].bots; shift.push(b.reduce((s, q) => s + Math.min(...a.map((o) => Math.hypot(o.x - q.x, o.z - q.z))), 0) / b.length); }
+    const all = out.flatMap((o) => o.bots);
+    const fair = (o) => o.bots.every((b) => !b.seen && b.d >= 15 && b.reach && b.patrol.length >= 2 && b.patrol.every((q) => !q.seen && q.reach && q.d >= 12)) && o.minSep >= 5;
+    return {
+      rounds: out.length,
+      distinct: new Set(out.map((o) => o.sig)).size, starts: new Set(out.map((o) => o.start.join(','))).size,
+      areas: new Set(all.map((b) => b.area)).size, areaList: [...new Set(all.map((b) => b.area))],
+      shift: +(shift.reduce((s, v) => s + v, 0) / Math.max(1, shift.length)).toFixed(1),
+      fair: out.filter(fair).length,
+      seenSpawn: all.filter((b) => b.seen).length, seenPatrol: all.reduce((s, b) => s + b.patrol.filter((q) => q.seen).length, 0), unreach: all.filter((b) => !b.reach).length + all.reduce((s, b) => s + b.patrol.filter((q) => !q.reach).length, 0),
+      close: all.filter((b) => b.d < 15).length, minSep: Math.min(...out.map((o) => o.minSep)),
+      roleOk: out.filter((o) => o.flank >= 1 && o.hold >= 1).length,
+      earlyContact: out.filter((o) => o.contactT !== null && o.contactT < contact).length, contactT: out.map((o) => o.contactT === null ? null : +o.contactT.toFixed(1)),
+      stuck: out.reduce((s, o) => s + o.walked.filter((w) => w < 3).length, 0), walkedMin: Math.min(...out.flatMap((o) => o.walked)),
+      sig0: out[0]?.sig, detail: out.map((o) => ({ start: o.start, bots: o.bots.map((b) => [b.x, b.z, b.role, b.area, b.seen ? 'SEEN' : '', b.patrol.filter((q) => q.seen).length]), contactT: o.contactT, walked: o.walked })),
+    };
   },
 };

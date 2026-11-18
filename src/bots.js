@@ -135,6 +135,7 @@ export class Bot {
     this.walkPhase = r() * 10; this.speed = 0; this.crouch = 0; this.aimRaise = 0;
     this.reaction = 0; this.lastSeen = -99; this.lastKnown = null; this.seeing = false;
     this.burstLeft = 0; this.shotCool = 0; this.aimErr = 0.1;
+    this.searchFrom = null; this.searchN = 0; this.searchSince = 0;
     this.coverUntil = 0; this.suppressed = 0; this.supp = 0; this.suppFelt = 0; this.coverTry = 0; this.coverPt = null;
     this.lookYaw = this.yaw; this.thinkT = r() * 0.15;
     this.stepAcc = 0; this.hitFlinch = 0; this.flinchDir = V(0, 0, 0);
@@ -636,11 +637,12 @@ export class Bot {
     return false;
   }
 
-  planTo(target, flank = false) {
+  // grid: 순찰처럼 아무 자리로나 갈 때 자리 격자 위의 가장 짧은 길(배치가 길목 점이 아닌 자리에 순찰 점을 둔다, 3단계 ②)
+  planTo(target, flank = false, grid = false) {
     const L = this.g.level, p = this.g.player;
     // 우회: 사람이 설 수 있는 자리의 격자(0.75 m) 위에서, 위협의 눈에게 서 있는 가슴이 드러나는 자리를 1 m당 10 m 더 걷는 것으로 쳐서 길을 짠다
     // (위협 6 m 안은 어차피 드러나므로 뺀다). 가림은 보이는 형상(BVH)으로 본다. 길목 점 90개 그래프로는 벽과 방벽을 따라 숨는 길을 나타낼 수 없었다(PROGRESS.md 3단계 ①)
-    if (flank) {
+    if (flank || grid) {
       const a = L.nearestSpot(this.pos.x, this.pos.z, this.pos.y), b = L.nearestSpot(target.x, target.z, target.y ?? this.pos.y);
       if (a && b) {
         const eyeT = V(p.pos.x, p.pos.y + 1.6, p.pos.z), q = V(0, 0, 0);
@@ -653,7 +655,7 @@ export class Bot {
           if (c === undefined) { c = Math.hypot(s.x - eyeT.x, s.z - eyeT.z) < 6 ? 0 : L.sightClear(eyeT, q.set(s.x, s.y + 1.25, s.z)) ? 10 : 0; memo.set(s.i, c); }
           return c;
         };
-        const path = L.spotPath(a, b, cost);
+        const path = L.spotPath(a, b, flank ? cost : () => 0);
         if (path && path.length) { this.path = path; this.pathI = 0; return true; }
       }
     }
@@ -694,6 +696,11 @@ export class Bot {
           if (this.state !== 'tocover' && this.state !== 'cover') { this.state = 'engage'; this.path = null; this.burstLeft = 0; this.shotCool = this.reaction; }
           for (const b of g.bots) if (b !== this && b.alive) b.hear(p.pos, 18, now);
         }
+        // 이미 보고 있는 채 엄폐에서 나와 우회(investigate)하거나 수색하는 봇: 보던 것을 놓치지 않았으니 가까워지거나 길이 끝나면 교전한다.
+        // 전에는 '처음 볼 때'만 교전으로 바꿔서, 엄폐 중에 본 플레이어에게 우회해 걸어가 0.6 m 옆에 선 채 쏘지 않았다(3단계 ②, 검사 (z))
+        else if (this.state === 'patrol' || this.state === 'search' || (this.state === 'investigate' && (!this.path || this.pos.distanceTo(p.pos) < 8))) {
+          this.state = 'engage'; this.path = null; this.burstLeft = 0; this.shotCool = Math.max(this.shotCool, 0.15 + r() * 0.25);
+        }
       } else if (this.seeing) {
         this.seeing = false;
       }
@@ -730,7 +737,7 @@ export class Bot {
         if (!this.path && this.timer <= 0) {
           this.patrolI = (this.patrolI + 1) % this.patrolNodes.length;
           const n = this.patrolNodes[this.patrolI];
-          this.planTo(V(n[0], 0, n[1]));
+          this.planTo(V(n[0], this.pos.y, n[1]), false, true);
         }
         if (this.path) { moveTarget = true; wantSpeed = 1.25 + r() * 0.05; }
         else { faceYaw = this.lookYaw + Math.sin(now * 0.4 + this.idx * 2) * 0.6; }
@@ -740,8 +747,11 @@ export class Bot {
         raise = 0.6;
         this.timer -= dt;
         if (this.timer <= 0 && !this.path && this.lastKnown) {
-          this.planTo(this.lastKnown, this.role === 'flank');
-          this.timer = 99;
+          // 마지막으로 안 자리가 벽 속이나 울타리 밖이면 가장 가까운 설 수 있는 자리로 간다. 길은 자리 격자 위에서 짠다(길목 그래프는 닿지 못하는 자리가 있다).
+          // 길을 못 짜면 바로 수색으로 넘어가 다른 곳을 고른다(전에는 그 자리에서 수색과 조사를 오가며 멈춰 섰다, 3단계 ② 검사 (z) ②)
+          const s = this.g.level.nearestSpotWide(this.lastKnown.x, this.lastKnown.z, this.lastKnown.y ?? this.pos.y);
+          const ok = s && this.planTo(V(s.x, s.y, s.z), this.role === 'flank', true);
+          this.timer = ok ? 99 : 51;
         }
         if (this.path) { moveTarget = true; wantSpeed = this.role === 'flank' ? 3.3 : 2.2; }
         else if (this.timer > 50) { this.state = 'search'; this.timer = 3 + r() * 4; }
@@ -750,7 +760,16 @@ export class Bot {
       case 'search': {
         raise = 0.7; this.timer -= dt;
         faceYaw = this.yaw + Math.sin(now * 1.1 + this.idx) * 0.03;
-        if (this.timer <= 0) { this.state = 'investigate'; this.timer = 0.5; if (this.lastKnown) this.lastKnown = this.lastKnown.clone().add(V((r() - 0.5) * 8, 0, (r() - 0.5) * 8)); }
+        if (this.timer <= 0) {
+          // 놓친 자리 둘레(반경 4 m)를 몇 번 뒤진다. 둘레는 처음 놓친 자리에서 잡는다(전에는 고를 때마다 앞 자리에서 다시 흔들어 점점 멀리 떠돌다 갈 수 없는 곳에 멈췄다).
+          // 수색을 시작하고 오래(18초) 못 찾거나 네 번째부터는 플레이어 쪽으로 몰아간다. 발소리와 숨소리로 대강의 방향(2~6 m 오차)은 안다고 본다
+          this.searchN = (this.searchN || 0) + 1; if (!this.searchSince) this.searchSince = now;
+          const from = this.searchFrom || this.lastKnown;
+          let t;
+          if (!from || now - Math.max(this.lastSeen, this.searchSince) > 18 || this.searchN > 3) { const a = r() * Math.PI * 2, e = 2 + r() * 4; t = V(p.pos.x + Math.cos(a) * e, p.pos.y, p.pos.z + Math.sin(a) * e); }
+          else t = from.clone().add(V((r() - 0.5) * 8, 0, (r() - 0.5) * 8));
+          this.lastKnown = t; this.state = 'investigate'; this.timer = 0.5; this.path = null;
+        }
         break;
       }
       case 'engage': {
@@ -773,6 +792,7 @@ export class Bot {
         if (this.strafe) { const s = this.strafe; this.vel.x += Math.cos(this.yaw) * s * dt * 4; this.vel.z += -Math.sin(this.yaw) * s * dt * 4; this.strafe *= Math.exp(-dt * 2); if (Math.abs(this.strafe) < 0.05) this.strafe = 0; }
         if (!this.seeing && lostFor > 1.0 + r() * 0.5) {
           this.state = 'investigate'; this.timer = 0.2 + r() * 0.5; this.path = null;
+          this.searchFrom = this.lastKnown ? this.lastKnown.clone() : null; this.searchN = 0; this.searchSince = now;
         }
         // 제압당하면 조준이 흐트러진다
         if (this.suppFelt > 0.3) this.aimErr = Math.max(this.aimErr, 0.03 + this.suppFelt * 0.05);
