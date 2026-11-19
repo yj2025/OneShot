@@ -30,6 +30,9 @@ export class Player {
     this.camRecoil = new Spring3(140, 13);  // 사격 반동 (라디안)
     this.eyeSmooth = 0;
     this.exertion = 0;
+    // 몸 상태(3단계 ③): 다침(체력에서, 회복하지 않는다)과 눌림(탄이 스칠 때 쌓이고 10초쯤에 걸쳐 식는다). 체력 표시가 없으니
+    // 숨소리, 가만히 선 흔들림, 움찔로만 드러난다. 둘 다 숨 가쁨(exertion)의 바닥을 올린다
+    this.wound = 0; this.press = 0;
     this.lastYaw = 0; this.lastPitch = 0; this.yawVel = 0; this.pitchVel = 0;
     this.deathT = 0; this.deathRoll = 0;
     this.radius = 0.3;
@@ -51,19 +54,36 @@ export class Player {
     this.aimPitch = pitch; this.camPitch = pitch * 0.7; this.lastPitch = this.camPitch;
     this.hp = 100; this.alive = true; this.deathT = 0; this.crouch = 0;
     this.camShake.x.set(0, 0, 0); this.camShake.v.set(0, 0, 0); this.camOffset.x.set(0, 0, 0); this.camOffset.v.set(0, 0, 0);
-    this.eyeSmooth = this.pos.y; this.exertion = 0.1;
+    this.eyeSmooth = this.pos.y; this.exertion = 0.1; this.wound = 0; this.press = 0;
     this.pk = null; this.eyeDip = 0; this.pkPitch = 0; this.pkRoll = 0; this.pkYaw = 0; this.pkHand = null; this.jumpBoost = 0; this.groundY = this.pos.y; this.vel.y = 0; this.onGround = true;
   }
 
   get eyeHeight() { return 1.37 - this.crouch * 0.45 - this.eyeDip; }
 
-  hit(fromDir) {
-    // fromDir: 탄이 날아온 방향(봇 → 플레이어)
-    const r = this.rng;
-    this.camShake.v.add(V((r() - 0.3) * 5, (r() - 0.5) * 7, (r() - 0.5) * 9));
-    this.camOffset.v.add(fromDir.clone().multiplyScalar(0.9));
+  hit(fromDir, wound = this.wound) {
+    // fromDir: 탄이 날아온 방향(봇 → 플레이어). 맞은 몸은 탄이 민 쪽으로 밀리고 돌아간다. 가슴의 카메라는 그 돌림을 그대로 받는다.
+    // 왼쪽에서 맞으면 시선이 오른쪽으로 돌고 오른쪽으로 기울며, 앞에서 맞으면 고개가 젖혀져 위로, 뒤에서 맞으면 아래로 숙여진다.
+    // 전에는 방향과 상관없는 난수(±3.5)라 어디서 맞았는지 읽히지 않았다(검사 (피1) 0.1~0.3°, 방향 19/32)
+    const r = this.rng, y = this.bodyYaw;
+    const lat = fromDir.x * Math.cos(y) - fromDir.z * Math.sin(y);    // +: 오른쪽으로 민다(왼쪽에서 맞음)
+    const fwd = -fromDir.x * Math.sin(y) - fromDir.z * Math.cos(y);   // +: 앞으로 민다(뒤에서 맞음)
+    const k = 0.8 + r() * 0.45;
+    this.camShake.v.add(V(-fwd * 48 * k + (r() - 0.5) * 8, -lat * 55 * k + (r() - 0.5) * 8, lat * 40 * k + (r() - 0.5) * 10));
+    this.camOffset.v.addScaledVector(fromDir, 2.6 * k); this.camOffset.v.y -= 1.2 * k;
     this.lastHitDir.copy(fromDir);
-    this.exertion = Math.min(1, this.exertion + 0.4);
+    this.wound = Math.max(this.wound, wound);
+    this.exertion = Math.min(1, this.exertion + 0.5);
+  }
+  // 탄이 point(탄 길에서 가슴에 가장 가까운 점)로 d m 옆을 지나갔다. 머리를 숙이며 탄이 지나간 쪽에서 몸을 뺀다(움찔).
+  // 가까울수록 크고 2.2 m 밖은 반응하지 않는다(스치는 소리도 그 안에서만 난다)
+  nearMiss(point, d) {
+    const k = Math.max(0, 1 - d / 2.2); if (k <= 0 || !this.alive) return;
+    const r = this.rng, y = this.bodyYaw;
+    const side = Math.sign((point.x - this.pos.x) * Math.cos(y) - (point.z - this.pos.z) * Math.sin(y)) || 1;   // +: 오른쪽으로 지나갔다
+    this.camShake.v.add(V(-(16 + r() * 10) * k, side * (14 + r() * 10) * k, -side * (10 + r() * 8) * k));
+    this.camOffset.v.add(V(0, -(0.8 + r() * 0.6) * k, 0));
+    this.press = Math.min(1.5, this.press + 0.2 + 0.35 * k);
+    this.exertion = Math.min(1, this.exertion + 0.12 * k);
   }
   // 사격: 몸이 받는 흔들림과 밀림. 카메라의 반동 회전(camRecoil)은 여기서 넣지 않는다. 개머리판과 손이 총에서 받은 힘의 반작용으로
   // 발마다 다르게 들어온다(carry.js takeReaction → recoilReaction). 이전에는 여기서 발마다 같은 쪽으로 넣어 배경이 발마다 같은 궤적으로 튀었다
@@ -193,7 +213,12 @@ export class Player {
     } else { this.stepPhase = this.stepPhase * 0.9; }
     this.stepPhaseFrac = (this.stepDist / this.nextStepLen) + ((this.footIndex || 0) % 2);
     this.runMix = (this.runMix || 0) + ((this.sprinting ? 1 : 0) - (this.runMix || 0)) * (1 - Math.exp(-dt * 5));
-    this.exertion += ((this.sprinting ? 1 : hs > 0.5 ? 0.3 : 0.1) - this.exertion) * (1 - Math.exp(-dt * (this.sprinting ? 0.35 : 0.12)));
+    // 다친 몸과 눌린 몸은 숨이 가쁜 채로 남는다(다침은 회복하지 않고, 눌림은 초당 0.12씩 식는다)
+    this.press = Math.max(0, this.press - dt * 0.12);
+    const rest = 0.1 + this.wound * 1.1 + this.press * 0.4, move = this.sprinting ? 1 : hs > 0.5 ? 0.3 : 0.1;
+    // 다침과 눌림이 올린 숨은 빨리(초당 0.5) 차오른다. 다치지 않고 눌리지 않은 몸은 전과 같은 빠르기다(화면이 바뀌지 않게)
+    const fast = rest > move && rest > this.exertion;
+    this.exertion += (Math.max(move, rest) - this.exertion) * (1 - Math.exp(-dt * (this.sprinting ? 0.35 : fast ? 0.5 : 0.12)));
   }
 
   // 누르는 순간 바로 뜬다(위로 1.45~1.55 m/s). 누르고 있는 동안 최대 0.16~0.18초 더 민다(move의 jumpBoost).
@@ -296,7 +321,8 @@ export class Player {
     // 몸통 돌림: 디딘 발 쪽 어깨가 뒤로 간다(오른발과 왼발이 반대). 끄덕임: 발을 디딜 때 가슴이 조금 숙여진다
     const gaitYaw = Math.cos(sp * Math.PI) * 0.02 * run * this.moving * G.yaw;
     const gaitPitch = -(0.5 + 0.5 * Math.cos(sp * Math.PI * 2)) * 0.008 * run * this.moving * G.nod;
-    const idleN = (noise1(t * 0.35, 11) * 0.006 + noise1(t * 1.3, 12) * 0.002) * (1 + this.exertion * 2);
+    // 다친 몸은 가만히 서도 떨린다(숨 가쁨과 따로, 빠른 떨림을 더한다)
+    const idleN = (noise1(t * 0.35, 11) * 0.006 + noise1(t * 1.3, 12) * 0.002) * (1 + this.exertion * 2) + noise1(t * 3.1, 15) * 0.0016 * this.wound;
     const roll = (bobL * 1.6 + noise1(t * 0.5, 13) * 0.008) * sh + this.camShake.x.z * 0.02;
     let eye = this.eyeHeight;
     const pos = V(0, 0, 0);

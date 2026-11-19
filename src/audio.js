@@ -350,10 +350,11 @@ export class Sound {
     // 숨소리
     this.breathT = (this.breathT ?? 1) - dt;
     if (this.breathT <= 0) {
-      const heavy = exertion > 0.55;
+      const heavy = exertion > 0.5;   // 한 발 맞은 몸(숨 가쁨 0.54)부터 거친 숨이다(3단계 ③). 걷기(0.3)는 그대로다
       this.breathPhase = !this.breathPhase;
       this.play((this.breathPhase ? 'breathIn' : 'breathOut') + (heavy ? 'H' : ''), { gain: 0.12 + exertion * 0.25, send: 0.05 });
-      this.breathT = (heavy ? 0.55 : 1.4 - exertion * 0.6) * (0.85 + this.r() * 0.3) + (this.breathPhase ? 0 : 0.3 + this.r() * 0.5);
+      // 거친 숨도 숨 가쁨에 따라 빨라진다: 한 발 맞음(0.54) 0.77초, 두 발 맞음(0.97)·달리기(1.0) 0.45초. 전에는 거친 숨이 늘 0.55초라 한 발과 두 발이 같았다
+      this.breathT = (heavy ? 0.8 - (Math.min(1, exertion) - 0.5) * 0.7 : 1.4 - exertion * 0.6) * (0.85 + this.r() * 0.3) + (this.breathPhase ? 0 : 0.3 + this.r() * 0.5);
     }
   }
 

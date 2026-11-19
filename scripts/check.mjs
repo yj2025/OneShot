@@ -298,7 +298,71 @@ async function main() {
     }
     rec('(z) ② 놓친 봇은 멈춰 서지 않고 플레이어를 찾아온다', lost.every((r) => r.ok), lost.map((r) => `${r.at}: ${r.t.toFixed(0)}초, 걸음 ${r.walked.toFixed(1)} m, 최소 거리 ${r.minD.toFixed(1)} m${r.seen ? ', 봄' : ''}`).join(' / '));
   }
+  // 피격과 제압 피드백(3단계 ③). 체력 표시가 없으니 맞은 것, 맞은 방향, 다친 정도, 탄이 스친 것을 카메라와 소리로만 알 수 있어야 한다.
+  //  (피1) 맞은 방향: 마당 가운데(0, 16)에서 앞·뒤·왼쪽·오른쪽 6 m에서 8번씩 맞히면, 0.4초 안의 카메라 흔들림이 탄이 민 쪽을 따른다(왼쪽에서 맞으면 시선이 오른쪽으로,
+  //        앞에서 맞으면 위로). 방향이 맞는 비율 90% 이상, 크기 중앙값 1.5° 이상
+  //  (피2) 다친 정도: 한 발, 두 발 맞은 뒤 8~18초 사이의 가만히 선 카메라 흔들림과 숨소리 수가 다치지 않았을 때보다 크다(두 발 1.6배, 숨 1.3배 이상).
+  //        회복하지 않는 체력이라 계속 남아야 한다. 두 발은 한 발보다 숨이 잦다(한 발과 두 발이 같은 숨 12번으로 통과한 뒤 더했다. 한 발 더 맞으면 쓰러지는 상태가 읽혀야 해서다)
+  //  (제1) 탄이 스침: 0.5 m 옆으로 4발이 지나가면 스치는 소리(snap)가 탄이 지나간 자리에서 나고(재생 위치가 있고 탄 길에서 0.3 m 안),
+  //        0.5초 안에 카메라가 0.8° 넘게 움찔하고, 뒤 10초 동안 숨이 1.2배 넘게 잦다. 3.5 m 옆으로 지나가는 탄에는 움찔하지 않는다(쏘지 않은 같은 창의 흔들림 + 0.25° 미만). 처음에는 '0.3° 미만'이었는데,
+  //        고치기 전 빌드에서 쏘지 않아도 가만히 선 흔들림만으로 0.33°가 나와 어떤 빌드도 넘을 수 없어 고치기 전에 바꿨다
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 3단계 ③). CHECK_ONLY=feedback 이면 이 검사만 돈다
+  async function feedbackChecks() {
+    const g = await openGame(L.context, 'test=1&clock=manual&seed=5&vp=0,21,0,0');
+    const P = g.page; await clickStart(P);
+    const R = await P.evaluate(() => {
+      const b = window.__bc, deg = 180 / Math.PI;
+      const fresh = (z = 21) => { b.place(0, z, 0); b.step(40); };
+      const watch = (n, pick) => { const c0 = b.cam(); let best = 0; for (let f = 0; f < n; f++) { b.step(1); const c = b.cam(); const v = pick(c, c0); if (Math.abs(v) > Math.abs(best)) best = v; } return best; };
+      // (피1)
+      const dirs = { left: [Math.PI / 2, (c, c0) => c.yaw - c0.yaw, -1], right: [-Math.PI / 2, (c, c0) => c.yaw - c0.yaw, 1], front: [0, (c, c0) => c.pitch - c0.pitch, 1], back: [Math.PI, (c, c0) => c.pitch - c0.pitch, -1] };
+      const hit = {};
+      for (const [k, [ang, pick, sign]] of Object.entries(dirs)) {
+        const v = [];
+        for (let i = 0; i < 8; i++) { fresh(16); b.shootPlayer(ang, 6, 0); v.push(watch(24, pick) * deg); }   // 마당 가운데에서 6 m. (0, 21)에서 12 m 뒤는 울타리 너머라 탄이 막혔다
+        hit[k] = { ok: v.filter((x) => Math.sign(x) === sign).length, mag: v.map(Math.abs).sort((a, c) => a - c)[4], v: v.map((x) => +x.toFixed(2)) };
+      }
+      // (피2)
+      const sway = (n) => { const a = []; for (let f = 0; f < n; f++) { b.step(1); const c = b.cam(); a.push([c.yaw, c.pitch]); } const my = a.reduce((s, x) => s + x[0], 0) / n, mp = a.reduce((s, x) => s + x[1], 0) / n; return Math.sqrt(a.reduce((s, x) => s + (x[0] - my) ** 2 + (x[1] - mp) ** 2, 0) / n) * deg; };
+      const breaths = (log) => log.filter((e) => e.name.startsWith('breath')).length;
+      const hurt = [];
+      fresh(); b.step(480);
+      for (let k = 0; k <= 2; k++) {
+        if (k) { b.shootPlayer(0, 12, 0); b.step(480); }
+        b.soundLog(true); const sw = sway(600); const br = breaths(b.soundLog(false));
+        hurt.push({ hits: k, sway: +sw.toFixed(3), breaths: br, hp: Math.round(b.state().player.hp), alive: b.state().player.alive });
+      }
+      // (제1)
+      const supp = {};
+      for (const miss of [0.5, 3.5, null]) {   // null: 쏘지 않고 같은 창을 잰다(가만히 선 흔들림의 기준)
+        fresh(); b.step(480);
+        b.soundLog(true); b.step(600); const br0 = breaths(b.soundLog(false));
+        b.soundLog(true);
+        const c0 = b.cam(); let peak = 0; const shots = [];
+        for (let i = 0; i < 4; i++) { if (miss !== null) shots.push(b.shootPlayer(Math.PI / 2, 15, miss)); for (let f = 0; f < 8; f++) { b.step(1); const c = b.cam(); peak = Math.max(peak, Math.hypot(c.yaw - c0.yaw, c.pitch - c0.pitch, c.roll - c0.roll)); } }
+        for (let f = 0; f < 18; f++) { b.step(1); const c = b.cam(); peak = Math.max(peak, Math.hypot(c.yaw - c0.yaw, c.pitch - c0.pitch, c.roll - c0.roll)); }
+        const log = b.soundLog(true);
+        b.step(600); const br1 = breaths(b.soundLog(false));
+        const snaps = log.filter((e) => e.name === 'snap');
+        // 스치는 소리의 재생 위치가 탄 길에서 얼마나 떨어졌나
+        const off = snaps.map((e) => { if (!e.pos) return null; let best = 1e9; for (const s of shots) { const [mx, my, mz] = s.m, [dx, dy, dz] = s.dir; const t = (e.pos[0] - mx) * dx + (e.pos[1] - my) * dy + (e.pos[2] - mz) * dz; best = Math.min(best, Math.hypot(mx + dx * t - e.pos[0], my + dy * t - e.pos[1], mz + dz * t - e.pos[2])); } return best; });
+        supp[miss] = { snaps: snaps.length, placed: off.filter((o) => o !== null && o < 0.3).length, peak: +(peak * deg).toFixed(2), br0, br1, alive: b.state().player.alive };
+      }
+      return { hit, hurt, supp };
+    });
+    extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close();
+    const H = R.hit, dirOk = Object.values(H).reduce((s, h) => s + h.ok, 0), dirMag = Object.values(H).map((h) => h.mag).sort((a, c) => a - c)[1];
+    rec('(피1) 맞은 방향이 카메라 흔들림으로 읽힌다', dirOk >= 29 && Object.values(H).every((h) => h.mag >= 1.5),
+      `방향 맞음 ${dirOk}/32(29 이상), 크기 중앙값 ` + Object.entries(H).map(([k, h]) => `${k} ${h.mag.toFixed(2)}°(${h.ok}/8)`).join(', ') + ' (1.5° 이상)');
+    const [h0, h1, h2] = R.hurt;
+    rec('(피2) 다친 정도가 흔들림과 숨소리로 남는다', h1.alive && h2.alive && h2.sway >= h0.sway * 1.6 && h1.sway > h0.sway * 1.15 && h2.breaths >= h0.breaths * 1.3 && h1.breaths > h0.breaths && h2.breaths > h1.breaths,
+      R.hurt.map((h) => `${h.hits}발(체력 ${h.hp}): 흔들림 ${h.sway}°, 숨 ${h.breaths}번/10초`).join(' / '));
+    const n = R.supp[0.5], f = R.supp[3.5], q = R.supp[null];
+    rec('(제1) 스치는 탄은 그 자리에서 소리가 나고 몸이 움찔한다', n.snaps >= 3 && n.placed === n.snaps && n.peak >= 0.8 && n.peak >= q.peak + 0.5 && f.peak < q.peak + 0.25 && n.br1 >= n.br0 * 1.2 && n.alive,
+      `0.5 m: 스침 소리 ${n.snaps}번 중 탄 길에 놓인 것 ${n.placed}, 움찔 ${n.peak}°(0.8 이상), 숨 ${n.br0} → ${n.br1}번/10초(1.2배) / 3.5 m: 스침 소리 ${f.snaps}번, 움찔 ${f.peak}°(쏘지 않은 창 ${q.peak}° + 0.25 미만)`);
+  }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
+  if (process.env.CHECK_ONLY === 'feedback') { await feedbackChecks(); return; }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
   if (process.env.CHECK_ONLY === 'contact') { await contactChecks(); return; }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
@@ -593,7 +657,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

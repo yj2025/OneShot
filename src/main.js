@@ -374,12 +374,13 @@ class Game {
       if (res !== null && res < maxD) hitP = true;
       // 근접 통과음
       const c = V(p.pos.x, p.pos.y + 1.4, p.pos.z); const t = c.clone().sub(m).dot(dir);
-      if (!hitP && t > 0 && t < maxD) { const d = m.clone().addScaledVector(dir, t).distanceTo(c); if (d < 2.2) this.sound.play('snap', { gain: 0.55 * (1 - d / 2.4), send: 0.2 }); }
+      // 스치는 탄: 소리는 탄이 지나간 자리에서 나고(전에는 재생 위치가 없어 좌우가 없었다), 몸이 움찔한다(3단계 ③)
+      if (!hitP && t > 0 && t < maxD) { const pass = m.clone().addScaledVector(dir, t), d = pass.distanceTo(c); if (d < 2.2) { this.sound.play('snap', { pos: pass, listener: this.listener(), gain: 0.55 * (1 - d / 2.4), send: 0.2 }); p.nearMiss(pass, d); } }
     }
     if (hitP) {
       this.stats.playerHits++;
       p.hp -= 36 + r() * 8;
-      p.hit(dir);
+      p.hit(dir, Math.min(1, Math.max(0, 1 - p.hp / 100)));
       this.hitFx = 1;
       this.sound.play('bodyHit', { gain: 1.0, send: 0.1 });
       this.sound.duck(0.2, 1.2);
@@ -435,6 +436,7 @@ class Game {
     p.update(dt, this.time, inp, S, vm);
     this.distance += prevPos.distanceTo(p.pos);
     const ct = p.cameraTransform(this.time, S);
+    this.lastCT = ct;
     this.camera.position.copy(ct.pos); this.camera.quaternion.copy(ct.quat);
     // 벽까지 거리 (총 내리기)
     const aq = p.aimQuat(this.time);
@@ -641,6 +643,22 @@ class Game {
           const k = keyOf.get(o.material) || '?'; const e = out[k] || (out[k] = [0, 0, 0]); e[0] += bad; e[1] += zero; e[2] += ix.length / 3;
         });
         return out;
+      },
+      // 피격과 제압 검사(3단계 ③): 카메라의 실제 방향, 소리 재생 기록, 봇 탄을 플레이어에게 쏘기
+      cam() { const c = g.lastCT; return c ? { yaw: c.yaw, pitch: c.pitch, roll: c.roll } : null; },
+      soundLog(on = true) {
+        if (!g._sndLog) { g._sndLog = []; const orig = g.sound.play.bind(g.sound); g.sound.play = (name, o = {}) => { if (g._sndOn) g._sndLog.push({ name, t: g.time, pos: o.pos ? [o.pos.x, o.pos.y, o.pos.z] : null, gain: o.gain ?? 1 }); return orig(name, o); }; }
+        const out = g._sndLog.slice(); g._sndOn = on; g._sndLog.length = 0; return out;
+      },
+      // ang: 플레이어 몸 방향에서 반시계로 잰 쏘는 자리(0 앞, π/2 왼쪽), dist: 거리, miss: 탄이 가슴에서 옆으로 비껴가는 거리(0이면 맞는다)
+      shootPlayer(ang = 0, dist = 12, miss = 0) {
+        const p = g.player, y = p.bodyYaw + ang;
+        const c = V(p.pos.x, p.pos.y + 1.25 - p.crouch * 0.4, p.pos.z);
+        const m = V(c.x - Math.sin(y) * dist, c.y + 0.1, c.z - Math.cos(y) * dist);
+        const d = c.clone().sub(m); d.y = 0; const side = V(-d.z, 0, d.x).normalize();
+        const dir = c.clone().addScaledVector(side, miss).sub(m).normalize();
+        g.botShot(g.bots[0], m, dir);
+        return { m: [m.x, m.y, m.z], dir: [dir.x, dir.y, dir.z] };
       },
       layoutStats() { return { prepMs: g.layoutPrepMs, ms: g.layoutMs, round: g.round, cost: g.layoutCost }; },
       traceStats() { const t = g.level.trace; return t ? { ms: t.ms, tris: t.N, nodes: t.nodes } : null; },
