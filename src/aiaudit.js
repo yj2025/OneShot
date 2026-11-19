@@ -240,4 +240,111 @@ export const AIAUDIT = {
       sig0: out[0]?.sig, detail: out.map((o) => ({ start: o.start, bots: o.bots.map((b) => [b.x, b.z, b.role, b.area, b.seen ? 'SEEN' : '', b.patrol.filter((q) => q.seen).length]), contactT: o.contactT, walked: o.walked })),
     };
   },
+  // 교전 표(3단계 ④): 봇 하나와 '사람 기준 플레이어'를 수동 시계로 맞붙여 승률과 시간을 잰다. 게임의 사격, 반동, 피격 시선 튐, 봇 판단을 그대로 거친다.
+  // 사람 기준 플레이어(조작은 실제 입력 경로인 마우스 이동량과 왼쪽 버튼으로만 한다)
+  //  - 알아챔: 봇이 화면 안(시선에서 0.8 rad)에 트여 보이거나, 봇이 쏘거나, 맞으면 알아챈다. 그 뒤 반응 시간 0.25~0.45 s(사람의 선택 반응 시간)
+  //  - 조준: 0.1 s 늦게 지각한 '총구에서 가슴까지'의 각 오차를 초당 k배로 줄인다(되먹임). 최대 12 rad/s. 손떨림 0.05° 걸음
+  //  - 사격: 지각한 오차가 몸통 반폭(0.18 m)의 각보다 작으면 방아쇠를 당긴다(소총 연사), 벗어나면 뗀다. 12 m 밖이면 우클릭으로 조준(소총은 4배 조준경)하고 한 발씩 끊어 쏜다
+  // 상황: first(봇은 경계하지 않고 다른 쪽을 봄, 플레이어는 봇을 봄), even(둘 다 경계하고 서로 화면 안에 있지만 15~35° 옆을 겨눔), ambush(봇은 경계하며 플레이어를 봄, 플레이어는 100° 옆을 봄)
+  duel(g, { dists = [7, 14, 25], modes = ['first', 'even', 'ambush'], n = 12, seed = 1, T = 10, k = 9, weapon = 'rifle', pairs: givenPairs = null, trace = false } = {}) {
+    const tr = [];
+    const L = g.level, p = g.player, vm = g.vm, b = g.bots[0], inp = g.input, rr = rnd(seed * 7919 + 13);
+    const gauss = () => { let u = 0; for (let i = 0; i < 6; i++) u += rr(); return (u - 3) / Math.sqrt(0.5); };
+    // 자리 쌍: 같은 높이, 서로 몸이 모두 트임, 거리 ±1 m
+    const S = L.spots;
+    const pairsFor = (D) => {
+      const out = [];
+      for (let t = 0; t < 6000 && out.length < n; t++) {
+        const a = S[Math.floor(rr() * S.length)], ang = rr() * Math.PI * 2;
+        const c = L.nearestSpot(a.x + Math.cos(ang) * D, a.z + Math.sin(ang) * D, a.y);
+        if (!c || Math.abs(c.y - a.y) > 0.3) continue;
+        const d = Math.hypot(c.x - a.x, c.z - a.z); if (Math.abs(d - D) > 1) continue;
+        if (out.some((o) => Math.hypot(o[0].x - a.x, o[0].z - a.z) < 3)) continue;
+        const ea = V(a.x, a.y + 1.6, a.z), ec = V(c.x, c.y + 1.6, c.z);
+        if (!seenPts(L, ea, c, 0).every(Boolean) || !seenPts(L, ec, a, 0).every(Boolean)) continue;
+        out.push([a, c]);
+      }
+      return out;
+    };
+    const far = [[-60, -60], [60, -60], [60, 60]];
+    const res = [];
+    g.noRender = true;
+    for (const D of dists) {
+      const P = givenPairs ? givenPairs[D] : pairsFor(D);
+      for (const mode of modes) for (let i = 0; i < P.length; i++) {
+        const [a, c] = P[i];
+        g.reset(); g.phase = 'playing';
+        if (weapon !== 'rifle') vm.setWeapon(weapon);
+        const toB = Math.atan2(-(c.x - a.x), -(c.z - a.z)), toP = Math.atan2(-(a.x - c.x), -(a.z - c.z));
+        const side = rr() < 0.5 ? -1 : 1;
+        // 마주침은 서로 화면 안이지만 겨누고 있지는 않다(15~35° 옆)
+        const off = () => (rr() < 0.5 ? -1 : 1) * (0.26 + rr() * 0.35);
+        p.spawn(a.x, a.z, mode === 'ambush' ? toB + side * 1.75 : mode === 'even' ? toB + off() : toB, 0);
+        g.bots.forEach((o, j) => { if (j) { o.dormant = 'idle'; o.pos.set(far[j - 1][0], 0, far[j - 1][1]); } });
+        b.pos.set(c.x, c.y, c.z); b.vel?.set?.(0, 0, 0);
+        const by = mode === 'first' ? toP + Math.PI + (rr() - 0.5) * 0.8 : mode === 'even' ? toP + off() : toP;
+        b.yaw = b.aimYaw = b.lookYaw = by; b.dormant = null; b.alerted = mode !== 'first';
+        b.state = 'patrol'; b.timer = 99; b.path = null; b.seeing = false; b.lastKnown = null; b.lastSeen = -99;
+        const t0 = g.time, shots0 = g.stats.botShots, hits0 = g.stats.playerHits, fired0 = g.stats.shotsFired, ph0 = g.stats.hits;
+        let shotT = null, hitT = null, notice = mode === 'ambush' ? null : 0, reactAt = mode === 'ambush' ? null : 0.25 + rr() * 0.2, seenT = null, firstHit = null;
+        const buf = []; let out = 'draw', endT = T, lastShot = -9, shotsSeen = g.stats.shotsFired;
+        for (let f = 0; f < T * 60; f++) {
+          const t = g.time - t0;
+          // 지각할 오차: 마우스가 움직이는 시선(aimYaw, aimPitch)에서 가슴까지, 그리고 총구 방향에서 가슴까지
+          const m = vm.muzzleWorld, tgt = b.chest, cam = g.camera.position;
+          const de = tgt.clone().sub(cam), dist = de.length();
+          let ey = Math.atan2(-de.x, -de.z) - p.aimYaw; while (ey > Math.PI) ey -= 2 * Math.PI; while (ey < -Math.PI) ey += 2 * Math.PI;
+          const ep = Math.atan2(de.y, Math.hypot(de.x, de.z)) - p.aimPitch;
+          const dm = tgt.clone().sub(m).normalize(), gunErr = Math.acos(Math.max(-1, Math.min(1, dm.dot(vm.dirWorld))));
+          buf.push([ey, ep, gunErr, dist]);
+          if (notice === null) {
+            const to = tgt.clone().sub(cam), fwd = V(-Math.sin(p.aimYaw), 0, -Math.cos(p.aimYaw));
+            const inView = to.clone().setY(0).normalize().dot(fwd) > Math.cos(0.8) && L.lineClear(cam, tgt);
+            if (inView || g.stats.botShots > shots0 || g.stats.playerHits > hits0) { notice = t; reactAt = t + 0.25 + rr() * 0.2; }
+          }
+          inp.lmb = false;
+          if (reactAt !== null && t >= reactAt && p.alive) {
+            const [py, pp, pg, pd] = buf[Math.max(0, buf.length - 1 - 6)];
+            const sens = 0.0021 * g.settings.sens * (1 - vm.ads * 0.35), cap = 12 / 60;
+            const sy = Math.max(-cap, Math.min(cap, py * k / 60)) + gauss() * 0.0009, sp = Math.max(-cap, Math.min(cap, pp * k / 60)) + gauss() * 0.0009;
+            inp.dx = -sy / sens; inp.dy = -sp / sens;
+            const tol = Math.atan(0.18 / Math.max(1, pd));
+            // 총이 내려가 있으면 시선이 맞을 때 당긴다(게임에서 방아쇠를 당기면 총이 올라오고 올라온 뒤 나간다). 올라온 뒤에는 총구가 몸통에 있을 때만
+            inp.rmb = pd > 12;
+            inp.lmb = vm.alert < 0.85 ? Math.hypot(py, pp) < tol * 1.5 : pg < tol;
+            // 12 m 밖은 한 발씩 끊어 쏜다(0.22 s 간격). 연사의 반동이 몸통 각보다 커서 사람은 끊어 쏜다
+            if (g.stats.shotsFired > shotsSeen) { shotsSeen = g.stats.shotsFired; lastShot = t; }
+            if (pd > 12 && (t - lastShot < 0.22 || inp.prevL)) inp.lmb = false;
+            inp.prevL = inp.lmb;
+          }
+          if (trace && res.length === 0 && f % 6 === 0) { const q = buf[Math.max(0, buf.length - 7)]; tr.push([+t.toFixed(2), +(Math.hypot(q[0], q[1]) * 57.3).toFixed(2), +(q[2] * 57.3).toFixed(2), +(Math.atan(0.18 / Math.max(1, q[3])) * 57.3).toFixed(2), inp.lmb ? 1 : 0, +vm.alert.toFixed(2), b.state, b.seeing ? 1 : 0, L.lineClear(g.camera.position, b.chest) ? 1 : 0, g.stats.shotsFired - fired0]); }
+          g.tick(1 / 60);
+          if (seenT === null && b.seeing) seenT = g.time - t0;
+          if (shotT === null && g.stats.shotsFired > fired0) shotT = g.time - t0;
+          if (hitT === null && g.stats.hits > ph0) hitT = g.time - t0;
+          if (firstHit === null && g.stats.playerHits > hits0) firstHit = g.time - t0;
+          if (!b.alive) { out = 'win'; endT = g.time - t0; break; }
+          if (!p.alive) { out = 'lose'; endT = g.time - t0; break; }
+        }
+        inp.lmb = inp.rmb = inp.prevL = false; inp.dx = inp.dy = 0;
+        res.push({ D, mode, out, endT: +endT.toFixed(2), seenT: seenT === null ? null : +seenT.toFixed(2), firstHit: firstHit === null ? null : +firstHit.toFixed(2), notice: notice === null ? null : +notice.toFixed(2), shotT: shotT === null ? null : +shotT.toFixed(2), hitT: hitT === null ? null : +hitT.toFixed(2),
+          botShots: g.stats.botShots - shots0, botHits: g.stats.playerHits - hits0, shots: g.stats.shotsFired - fired0, hits: g.stats.hits - ph0, hp: Math.max(0, Math.round(p.hp)) });
+      }
+    }
+    g.noRender = false;
+    g.reset(); g.phase = 'playing';
+    const med = (a) => { const s = a.filter((x) => x !== null).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
+    const table = {};
+    for (const mode of modes) for (const D of dists) {
+      const r = res.filter((x) => x.mode === mode && x.D === D), lose = r.filter((x) => x.out === 'lose');
+      table[mode + D] = { n: r.length, win: r.filter((x) => x.out === 'win').length, lose: lose.length, draw: r.filter((x) => x.out === 'draw').length,
+        winRate: +(r.filter((x) => x.out === 'win').length / Math.max(1, r.length)).toFixed(2),
+        // 봇이 처음 본 뒤 쓰러지기까지(진 판만)
+        deathAfterSeen: med(lose.map((x) => x.seenT === null ? null : x.endT - x.seenT)), quickDeath: lose.filter((x) => x.seenT !== null && x.endT - x.seenT < 1.0).length,
+        botAcc: +(r.reduce((s, x) => s + x.botHits, 0) / Math.max(1, r.reduce((s, x) => s + x.botShots, 0))).toFixed(2),
+        acc: +(r.reduce((s, x) => s + x.hits, 0) / Math.max(1, r.reduce((s, x) => s + x.shots, 0))).toFixed(2),
+        endT: med(r.map((x) => x.endT)), seenT: med(r.map((x) => x.seenT)), firstHit: med(r.map((x) => x.firstHit)) };
+    }
+    return { table, rows: res, trace: tr };
+  },
 };

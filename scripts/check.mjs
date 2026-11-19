@@ -361,7 +361,32 @@ async function main() {
     rec('(제1) 스치는 탄은 그 자리에서 소리가 나고 몸이 움찔한다', n.snaps >= 3 && n.placed === n.snaps && n.peak >= 0.8 && n.peak >= q.peak + 0.5 && f.peak < q.peak + 0.25 && n.br1 >= n.br0 * 1.2 && n.alive,
       `0.5 m: 스침 소리 ${n.snaps}번 중 탄 길에 놓인 것 ${n.placed}, 움찔 ${n.peak}°(0.8 이상), 숨 ${n.br0} → ${n.br1}번/10초(1.2배) / 3.5 m: 스침 소리 ${f.snaps}번, 움찔 ${f.peak}°(쏘지 않은 창 ${q.peak}° + 0.25 미만)`);
   }
+  // 2-11. 난이도(3단계 ④): 교전 표. 봇 하나와 '사람 기준 플레이어'(반응 0.25~0.45 s, 0.1 s 늦은 지각으로 시선을 맞춤, 총구가 몸통에 있을 때 쏨,
+  //  12 m 밖은 조준경으로 끊어 쏨)를 수동 시계로 맞붙인다(src/aiaudit.js duel). 세 상황 × 7, 14, 25 m × 시드 두 개 × 24자리.
+  //  (난1) 먼저 본 쪽이 이긴다: 봇이 경계하지 않고 다른 쪽을 볼 때 거리마다 플레이어 승 80% 이상
+  //  (난2) 마주친 교전은 해볼 만하다: 둘 다 경계하고 서로 화면 안(15~35° 옆)일 때 전체 플레이어 승 40~75%, 거리마다 30% 이상
+  //  (난3) 기습당해도 반응할 틈이 있다: 봇은 경계하며 보고 플레이어는 100° 옆을 볼 때, 봇이 처음 본 뒤 1.0 s 안에 쓰러지는 판 10% 이하, 플레이어 승 15% 이상
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 3단계 ④). CHECK_ONLY=difficulty 이면 이 검사만 돈다
+  async function difficultyChecks() {
+    const T = {};
+    for (const seed of [1, 2]) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=${seed}`);
+      await clickStart(g.page);
+      const R = await g.page.evaluate((seed) => window.__bc.ai('duel', { n: 24, seed }), seed);
+      for (const [k, v] of Object.entries(R.table)) { const t = T[k] || (T[k] = { n: 0, win: 0, lose: 0, draw: 0, quick: 0 }); t.n += v.n; t.win += v.win; t.lose += v.lose; t.draw += v.draw; t.quick += v.quickDeath; }
+      await g.page.close();
+    }
+    const pct = (a, b) => Math.round(100 * a / Math.max(1, b));
+    const sum = (mode, key) => [7, 14, 25].reduce((s, d) => s + T[mode + d][key], 0);
+    const cell = (mode) => [7, 14, 25].map((d) => `${d} m ${pct(T[mode + d].win, T[mode + d].n)}%(${T[mode + d].win}/${T[mode + d].lose}/${T[mode + d].draw})`).join(', ');
+    rec('(난1) 먼저 본 쪽이 이긴다', [7, 14, 25].every((d) => T['first' + d].win >= T['first' + d].n * 0.8), `플레이어 승(승/패/비김) ${cell('first')} (거리마다 80% 이상)`);
+    const ew = sum('even', 'win'), en = sum('even', 'n');
+    rec('(난2) 마주친 교전은 해볼 만하다', ew >= en * 0.4 && ew <= en * 0.75 && [7, 14, 25].every((d) => T['even' + d].win >= T['even' + d].n * 0.3), `전체 ${pct(ew, en)}%(40~75%), ${cell('even')} (거리마다 30% 이상)`);
+    const aq = sum('ambush', 'quick'), an = sum('ambush', 'n'), aw = sum('ambush', 'win');
+    rec('(난3) 기습당해도 반응할 틈이 있다', aq <= an * 0.1 && aw >= an * 0.15, `봇이 본 뒤 1.0 s 안에 쓰러짐 ${aq}/${an} = ${pct(aq, an)}%(10% 이하, 거리별 ${[7, 14, 25].map((d) => T['ambush' + d].quick).join('/')}), 플레이어 승 ${pct(aw, an)}%(15% 이상), ${cell('ambush')}`);
+  }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
+  if (process.env.CHECK_ONLY === 'difficulty') { await difficultyChecks(); return; }
   if (process.env.CHECK_ONLY === 'feedback') { await feedbackChecks(); return; }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
   if (process.env.CHECK_ONLY === 'contact') { await contactChecks(); return; }
@@ -657,7 +682,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

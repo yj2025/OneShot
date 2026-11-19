@@ -5,6 +5,7 @@ import { noise1 } from './rng.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { createBody, Gear, BIND_J } from './body.js';
 import { fabricMaps } from './fabric.js';
+import { DIFF } from './difficulty.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -394,7 +395,7 @@ export class Bot {
   }
 
   damage(part, dir, point, now) {
-    const dmg = part === 'head' ? 100 : part === 'torso' ? 55 + this.rng() * 8 : 34 + this.rng() * 4;
+    const BD = DIFF.botDamage, dmg = part === 'head' ? BD.head : part === 'torso' ? BD.torso + this.rng() * BD.torsoSpread : BD.limb + this.rng() * BD.limbSpread;
     this.hp -= dmg;
     this.alerted = true;
     this.hitFlinch = 1; this.flinchDir.copy(dir).setY(0).normalize();
@@ -405,7 +406,7 @@ export class Bot {
     this.lastKnown = this.g.player.pos.clone();
     if (this.rng() < 0.55 || !this.seekCover(now)) {
       this.state = 'engage'; this.path = null; this.lastSeen = now;
-      this.shotCool = Math.min(this.shotCool, 0.12 + this.rng() * 0.25); this.aimErr = Math.max(this.aimErr, 0.06);
+      const HR = DIFF.hitReply; this.shotCool = Math.min(this.shotCool, HR.base + this.rng() * HR.spread); this.aimErr = Math.max(this.aimErr, HR.err);
     }
     return false;
   }
@@ -690,8 +691,8 @@ export class Bot {
           this.seeing = true;
           // 사람 같은 반응 시간 편차
           const d = this.pos.distanceTo(p.pos);
-          this.reaction = 0.22 + r() * 0.42 + (this.alerted ? 0 : 0.3) + d * 0.006 + (r() < 0.12 ? 0.35 : 0);
-          this.aimErr = 0.05 + r() * 0.05 + (p.sprinting ? 0.04 : 0);
+          const RE = DIFF.react; this.reaction = RE.base + r() * RE.spread + (this.alerted ? 0 : RE.unalerted) + d * RE.perM + (r() < RE.slowP ? RE.slow : 0);
+          this.aimErr = DIFF.aim.start + r() * DIFF.aim.startSpread + (p.sprinting ? DIFF.aim.sprint : 0);
           this.alerted = true;
           if (this.state !== 'tocover' && this.state !== 'cover') { this.state = 'engage'; this.path = null; this.burstLeft = 0; this.shotCool = this.reaction; }
           for (const b of g.bots) if (b !== this && b.alive) b.hear(p.pos, 18, now);
@@ -699,7 +700,7 @@ export class Bot {
         // 이미 보고 있는 채 엄폐에서 나와 우회(investigate)하거나 수색하는 봇: 보던 것을 놓치지 않았으니 가까워지거나 길이 끝나면 교전한다.
         // 전에는 '처음 볼 때'만 교전으로 바꿔서, 엄폐 중에 본 플레이어에게 우회해 걸어가 0.6 m 옆에 선 채 쏘지 않았다(3단계 ②, 검사 (z))
         else if (this.state === 'patrol' || this.state === 'search' || (this.state === 'investigate' && (!this.path || this.pos.distanceTo(p.pos) < 8))) {
-          this.state = 'engage'; this.path = null; this.burstLeft = 0; this.shotCool = Math.max(this.shotCool, 0.15 + r() * 0.25);
+          this.state = 'engage'; this.path = null; this.burstLeft = 0; this.shotCool = Math.max(this.shotCool, DIFF.reengage.base + r() * DIFF.reengage.spread);
         }
       } else if (this.seeing) {
         this.seeing = false;
@@ -766,7 +767,8 @@ export class Bot {
           this.searchN = (this.searchN || 0) + 1; if (!this.searchSince) this.searchSince = now;
           const from = this.searchFrom || this.lastKnown;
           let t;
-          if (!from || now - Math.max(this.lastSeen, this.searchSince) > 18 || this.searchN > 3) { const a = r() * Math.PI * 2, e = 2 + r() * 4; t = V(p.pos.x + Math.cos(a) * e, p.pos.y, p.pos.z + Math.sin(a) * e); }
+          const H = DIFF.hunt;
+          if (!from || now - Math.max(this.lastSeen, this.searchSince) > H.after || this.searchN > H.tries) { const a = r() * Math.PI * 2, e = H.rMin + r() * (H.rMax - H.rMin); t = V(p.pos.x + Math.cos(a) * e, p.pos.y, p.pos.z + Math.sin(a) * e); }
           else t = from.clone().add(V((r() - 0.5) * 8, 0, (r() - 0.5) * 8));
           this.lastKnown = t; this.state = 'investigate'; this.timer = 0.5; this.path = null;
         }
@@ -779,13 +781,15 @@ export class Bot {
         faceYaw = Math.atan2(-(tgt.x - this.pos.x), -(tgt.z - this.pos.z));
         // 조준 오차는 시간이 지나며 줄어든다
         const d = this.pos.distanceTo(p.pos);
-        const floorErr = 0.018 + d * 0.0009;
-        this.aimErr += (floorErr - this.aimErr) * (1 - Math.exp(-dt * 1.1));
+        const floorErr = DIFF.aim.floor + d * DIFF.aim.floorPerM;
+        this.aimErr += (floorErr - this.aimErr) * (1 - Math.exp(-dt * DIFF.aim.settle));
         if (this.seeing && this.shotCool <= 0 && Math.abs(angDiff(this.aimYaw, faceYaw)) < 0.2) {
-          if (this.burstLeft <= 0) { this.burstLeft = 2 + Math.floor(r() * 4); }
+          const B = DIFF.burst;
+          if (this.burstLeft <= 0) { this.burstLeft = B.min + Math.floor(r() * B.extra); }
           this.fire(now);
           this.burstLeft--;
-          this.shotCool = this.burstLeft > 0 ? 0.1 + r() * 0.06 : 0.45 + r() * 0.8;
+          this.shotCool = this.burstLeft > 0 ? B.gap + r() * B.gapSpread : B.pause + r() * B.pauseSpread;
+          if (this.hitPlayer) { this.hitPlayer = false; this.burstLeft = 0; this.shotCool = DIFF.assess.base + r() * DIFF.assess.spread; }
         }
         // 가끔 옆걸음
         if (this.seeing && r() < dt * 0.5) this.strafe = (r() - 0.5) * 2;
@@ -795,7 +799,7 @@ export class Bot {
           this.searchFrom = this.lastKnown ? this.lastKnown.clone() : null; this.searchN = 0; this.searchSince = now;
         }
         // 제압당하면 조준이 흐트러진다
-        if (this.suppFelt > 0.3) this.aimErr = Math.max(this.aimErr, 0.03 + this.suppFelt * 0.05);
+        if (this.suppFelt > 0.3) this.aimErr = Math.max(this.aimErr, DIFF.aim.suppBase + this.suppFelt * DIFF.aim.suppK);
         break;
       }
       case 'tocover': {
@@ -879,7 +883,7 @@ export class Bot {
     const target = V(p.pos.x, p.pos.y + 1.15 - p.crouch * 0.3, p.pos.z).add(V((r() - 0.5) * 0.2, (r() - 0.5) * 0.3, (r() - 0.5) * 0.2));
     const dir = target.clone().sub(m).normalize();
     const moving = Math.hypot(p.vel.x, p.vel.z);
-    const err = this.aimErr * (1 + moving * 0.22 + (p.crouch > 0.5 ? 0.25 : 0)) * (this.state === 'cover' ? 1.4 : 1);
+    const A = DIFF.aim, err = this.aimErr * (1 + moving * A.moving + (p.crouch > 0.5 ? A.crouch : 0)) * (this.state === 'cover' ? A.cover : 1);
     const right = new THREE.Vector3().crossVectors(dir, UP).normalize(); const up2 = new THREE.Vector3().crossVectors(right, dir);
     dir.addScaledVector(right, r.gauss() * err).addScaledVector(up2, r.gauss() * err * 0.8).normalize();
     g.botShot(this, m, dir);

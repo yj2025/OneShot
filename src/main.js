@@ -1,6 +1,7 @@
 // 잿빛 훈련장 — 바디캠 스타일 1인칭 슈터
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
+import { DIFF } from './difficulty.js';
 import { buildTextures } from './textures.js';
 import { Level, FL } from './level.js';
 import { FX } from './fx.js';
@@ -379,7 +380,8 @@ class Game {
     }
     if (hitP) {
       this.stats.playerHits++;
-      p.hp -= 36 + r() * 8;
+      bot.hitPlayer = true;   // 명중 뒤 확인(difficulty.js assess)
+      p.hp -= DIFF.playerDamage.base + r() * DIFF.playerDamage.spread;
       p.hit(dir, Math.min(1, Math.max(0, 1 - p.hp / 100)));
       this.hitFx = 1;
       this.sound.play('bodyHit', { gain: 1.0, send: 0.1 });
@@ -415,7 +417,8 @@ class Game {
     this.lastDt = dt;
     this.time += dt;
     if (this.phase === 'playing') this.update(dt);
-    this.renderFrame(dt);
+    // 교전 표(3단계 ④, aiaudit 'duel')는 수천 판을 수동 시계로 돌리므로 화면을 그리지 않는다. 게임의 상태는 update에서 모두 정해진다
+    if (!this.noRender) this.renderFrame(dt);
     this.input.endFrame();
   }
 
