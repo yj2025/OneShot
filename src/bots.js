@@ -639,7 +639,13 @@ export class Bot {
   }
 
   // grid: 순찰처럼 아무 자리로나 갈 때 자리 격자 위의 가장 짧은 길(배치가 길목 점이 아닌 자리에 순찰 점을 둔다, 3단계 ②)
+  // 길 짜기에 든 시간을 성능 측정(__bc.perfStart)에 넘긴다(4단계 ①, 교전 중 끊김의 출처 가리기)
   planTo(target, flank = false, grid = false) {
+    const t0 = performance.now(), r = this.planToInner(target, flank, grid);
+    this.g.planMs = (this.g.planMs || 0) + performance.now() - t0;
+    return r;
+  }
+  planToInner(target, flank = false, grid = false) {
     const L = this.g.level, p = this.g.player;
     // 우회: 사람이 설 수 있는 자리의 격자(0.75 m) 위에서, 위협의 눈에게 서 있는 가슴이 드러나는 자리를 1 m당 10 m 더 걷는 것으로 쳐서 길을 짠다
     // (위협 6 m 안은 어차피 드러나므로 뺀다). 가림은 보이는 형상(BVH)으로 본다. 길목 점 90개 그래프로는 벽과 방벽을 따라 숨는 길을 나타낼 수 없었다(PROGRESS.md 3단계 ①)

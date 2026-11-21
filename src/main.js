@@ -183,6 +183,10 @@ class Game {
     this.applyQuality();
     this.reset();
     await new Promise(r => setTimeout(r, 0));
+    // 플레이 중에만 보이는 물체(숨겨 둔 권총, 화염 판, 연기와 먼지, 탄흔·파편·탄피 하나씩 등)도 셰이더를 지금 만든다. compile은 보이는 물체만 다뤄서,
+    // 그것들은 처음 보이는 프레임에 컴파일되며 수십 ms 멈췄다(4단계 ① 검사 (성1)). 광원은 건드리지 않는다(광원 수가 셰이더를 바꾼다)
+    const hiddenWarm = [];
+    this.scene.traverse((o) => { if (!o.visible && !o.isLight) { hiddenWarm.push(o); o.visible = true; } });
     this.renderer.compile(this.scene, this.camera);
     // 반사 프로브를 한 바퀴 그리고 다시 컴파일해 PMREM 셰이더까지 만들어 둔다. 안 하면 첫 갱신 프레임이 40~70 ms 걸렸다
     if (this.probe.on) {
@@ -197,7 +201,7 @@ class Game {
       R.setRenderTarget(this.post.rtScene); R.compile(this.scene, this.camera); R.setRenderTarget(prevT);
       const seen = new Set();
       const up = (tx) => { if (tx && tx.isTexture && !tx.isRenderTargetTexture && !seen.has(tx)) { seen.add(tx); R.initTexture(tx); } };
-      this.scene.traverse((o) => { for (const m of o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : []) { for (const v of Object.values(m)) up(v); if (m.uniforms) for (const u of Object.values(m.uniforms)) up(u && u.value); } });
+      this.scene.traverse((o) => { for (const t of o.userData.warmTextures || []) up(t); for (const m of o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : []) { for (const v of Object.values(m)) up(v); if (m.uniforms) for (const u of Object.values(m.uniforms)) up(u && u.value); } });
       // 정점 버퍼도 올린다. compile과 initTexture는 지오메트리를 올리지 않아, 주 카메라가 아직 보지 않은 물체(창밖 원경 등)를 반사 프로브가
       // 처음 그리는 프레임에 그 업로드가 몰렸다(창문을 넘는 자리의 +Z 면 한 장이 45~57 ms). 절두체 컬링을 끄고 장면을 한 번 그린다(로딩 중 한 번)
       const culled = [];
@@ -205,6 +209,7 @@ class Game {
       R.setRenderTarget(this.post.rtScene); R.render(this.scene, this.camera); R.setRenderTarget(prevT);
       for (const o of culled) o.frustumCulled = true;
     }
+    for (const o of hiddenWarm) o.visible = false;
     this.setLoad(1, '준비 완료');
     this.bindUI();
     this.phase = 'menu';
@@ -242,7 +247,14 @@ class Game {
     $('set-sens').oninput = (e) => { S.sens = +e.target.value; sync(); saveSettings(S); };
     $('set-shake').oninput = (e) => { S.shake = +e.target.value; sync(); saveSettings(S); };
     $('set-blur').oninput = (e) => { S.blur = +e.target.value; sync(); saveSettings(S); };
-    $('set-quality').onchange = (e) => { S.quality = e.target.value; sync(); saveSettings(S); this.applyQuality(); };
+    // 품질은 불러올 때 한 번 정한다. 형상의 양(닳은 모서리, 나무, 낙엽)은 레벨을 만들 때 정해져서, 메뉴에서 빛과 해상도만 바꾸면
+    // 반만 적용되고 바뀐 조합의 셰이더가 플레이 중에 컴파일됐다(4단계 ① 검사 (성3)). 바꾸면 저장하고 다시 불러온다
+    $('set-quality').onchange = (e) => {
+      S.quality = e.target.value; sync(); saveSettings(S);
+      const u = new URL(location.href); if (u.searchParams.has('quality')) u.searchParams.set('quality', S.quality);
+      $('quality-note').textContent = '품질을 바꾸는 중입니다. 다시 불러옵니다…';
+      setTimeout(() => location.replace(u.toString()), 60);
+    };
     let back = 'menu';
     const show = (id) => { for (const s of ['menu', 'pause', 'settings', 'end']) $(s).classList.toggle('on', s === id); };
     $('btn-settings').onclick = () => { back = 'menu'; show('settings'); };
@@ -416,9 +428,13 @@ class Game {
   tick(dt) {
     this.lastDt = dt;
     this.time += dt;
+    // 성능 측정 중이면 프레임마다 CPU 쪽 시간을 나눠 적는다: 갱신 전체, 봇, 봇의 길 짜기, 그리기 제출(4단계 ①)
+    const pf = this.perf, t0 = pf ? performance.now() : 0; this.planMs = 0; this.botMs = 0;
     if (this.phase === 'playing') this.update(dt);
+    const t1 = pf ? performance.now() : 0;
     // 교전 표(3단계 ④, aiaudit 'duel')는 수천 판을 수동 시계로 돌리므로 화면을 그리지 않는다. 게임의 상태는 update에서 모두 정해진다
     if (!this.noRender) this.renderFrame(dt);
+    if (pf) pf.cpu.push([t1 - t0, this.botMs, this.planMs, performance.now() - t1, this.renderer.info.programs?.length || 0, this.renderer.info.memory.geometries, this.renderer.info.memory.textures, this.player?.alive ? 1 : 0, +Math.hypot(this.player?.vel.x || 0, this.player?.vel.z || 0).toFixed(1), +(this.vm?.ads || 0).toFixed(1), this.stats.deaths, this.stats.playerHits, this.stats.shotsFired, this.phase]);
     this.input.endFrame();
   }
 
@@ -481,7 +497,7 @@ class Game {
     { const re = vm.carry.takeReaction(); if (p.alive) p.recoilReaction(re.rot, re.pos, this.settings.shake); }
     if (inp.pressed('KeyR') && vm.ammo === 0 && !vm.reload) vm.startReload();
     // 봇
-    for (const b of this.bots) b.update(dt, this.time);
+    { const tb = performance.now(); for (const b of this.bots) b.update(dt, this.time); this.botMs = performance.now() - tb; }
     this.level.update(this.time, dt);
     this.fx.cameraQuat = this.camera.quaternion;
     this.fx.update(dt);
@@ -737,7 +753,8 @@ class Game {
             handL: vm.handLWorld ? (() => { const v = vm.handLWorld.clone().project(g.camera); return { x: vm.handLWorld.x, y: vm.handLWorld.y, z: vm.handLWorld.z, ndc: [v.x, v.y, v.z], planted: !!vm.planted }; })() : null },
           bots: g.bots.map(b => ({ x: b.pos.x, y: b.pos.y, z: b.pos.z, alive: b.alive, state: b.state })),
           stats: { ...g.stats }, radPerPixel: 0.0021 * g.settings.sens * (1 - vm.ads * 0.35),
-          renderer: (() => { const gl = g.renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info'); return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; })(),
+          // 렌더러 이름은 한 번만 묻는다: gl.getParameter는 GPU를 기다리게 해서 매번 부르면 측정이 끊김을 만든다
+          renderer: g.rendererName ??= (() => { const gl = g.renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info'); return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; })(),
         };
       },
       // 자동 플레이 도우미: 다음 목표 방향만 계산한다 (조작은 실제 입력으로)
@@ -836,8 +853,15 @@ class Game {
         g.bots.forEach((b, i) => { for (const k of ['grp', 'group', 'root', 'mesh']) if (b[k] && b[k].isObject3D) names.set(b[k], 'bot' + i); });
         if (g.fx) for (const [k, v] of Object.entries(g.fx)) if (v && v.isObject3D) names.set(v, 'fx.' + k);
         return { scope: g.scope.diag(g.scene, names), main: { calls: g.post.sceneCalls, tris: g.post.sceneTris } }; },
-      perfStart() { g.perf = { frames: [], t0: performance.now(), d0: g.distance }; },
-      perfStop() { const r = g.perf; g.perf = null; return { frames: r.frames.slice(2), seconds: (performance.now() - r.t0) / 1000, renderScale: SCALE[g.settings.quality], canvas: `${innerWidth}x${innerHeight}`, distance: g.distance - r.d0 }; },
+      // 품질 점검(4단계 ①): 메뉴의 품질 고르기를 실제 UI 경로로 바꾸고, 그리는 일의 양(레벨 삼각형, 켜진 형광등, 조준경 해상도, 렌더 배율)을 읽는다
+      programIds() { return (g.renderer.info.programs || []).map((p) => p.id); },
+      setQuality(q) { const el = document.getElementById('set-quality'); el.value = q; el.dispatchEvent(new Event('change')); return g.settings.quality; },
+      renderInfo() {
+        let tris = 0; g.level.group.traverse((o) => { if (o.isMesh && o.visible) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3 * (o.isInstancedMesh ? o.count : 1); });
+        return { quality: g.settings.quality, levelTris: Math.round(tris), lights: g.level.fixtures.filter((f) => f.light.visible).length, scope: g.scope.size, scale: SCALE[g.settings.quality], programs: g.renderer.info.programs?.length };
+      },
+      perfStart() { g.perf = { frames: [], cpu: [], t0: performance.now(), d0: g.distance }; },
+      perfStop() { const r = g.perf; g.perf = null; return { frames: r.frames.slice(2), cpu: r.cpu.slice(1), seconds: (performance.now() - r.t0) / 1000, renderScale: SCALE[g.settings.quality], canvas: `${innerWidth}x${innerHeight}`, distance: g.distance - r.d0 }; },
       async audioTest() { return g.sound.offlineStats(); },
       // 수동 시계에서 1/60초짜리 프레임을 n번 진행한다 (입력은 그 사이에 실제 이벤트로 넣는다)
       // 봇의 관절 15개와 발 디딤 상태(검사 (r)(s)용, 2단계 ②)

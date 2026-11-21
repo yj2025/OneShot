@@ -1,9 +1,11 @@
 // npm run perf: 정해진 경로를 32초 돌며 프레임 시간을 재서 out/perf.json에 저장
 // 이어서 소총 조준경을 들여다본 채 같은 경로를 24초 더 돌며, 조준경 시점 렌더링을 2초마다 켜고 끈다.
 // 켠 구간과 끈 구간의 차이가 조준경 렌더링 하나의 비용이다(장면과 자세가 같은 상태에서 잰다)
+// 끝으로 실제 시간 교전(high, 시드 7·21, 자동 플레이로 최대 60초)을 잰다. 정해진 경로에는 길 짜기, 탄흔, 파편, 화염, 쓰러짐이 없어서
+// 교전 중에만 나는 끊김(4단계 ①: 화염 재질의 셰이더 재컴파일, 처음 쓰는 무늬 업로드)을 놓쳤다. 기준은 p99 ≤ 16.7 ms, 33 ms 넘는 프레임 0.1% 이하
 import fs from 'node:fs';
 import path from 'node:path';
-import { OUT, ensureDir, build, launch, openGame, clickStart, sleep } from './lib.mjs';
+import { OUT, ensureDir, build, launch, openGame, clickStart, makeMouse, makeAutoPilot, sleep } from './lib.mjs';
 
 const W = 1920, H = 1080;
 const TARGET = { gpu: '데스크톱 RTX 5060 Ti', resolution: '1920x1080', fps: 60, frameMs: 16.7 };
@@ -46,14 +48,34 @@ for (const quality of ['high', 'medium', 'low']) {
   console.log(`  ${quality}: 평균 ${mean.toFixed(2)} ms (${(1000 / mean).toFixed(0)} fps), p95 ${q(0.95).toFixed(2)} ms, 최악 ${ft[ft.length - 1].toFixed(2)} ms, 프레임 ${ft.length}, 이동 ${r.distance.toFixed(0)} m`);
   await page.close();
 }
+const combat = [];
+for (const seed of ['7', '21']) {
+  const { page } = await openGame(L.context, `test=1&seed=${seed}&quality=high`);
+  await clickStart(page);
+  const mouse = makeMouse(page, W, H); await mouse.center();
+  const pilot = makeAutoPilot(page, mouse);
+  await sleep(800);
+  await page.evaluate(() => window.__bc.perfStart());
+  const t0 = Date.now(); let s;
+  while (Date.now() - t0 < 60000) { s = await pilot.step(Date.now() - t0); if (s.phase === 'won') break; await sleep(30); }
+  const r = await page.evaluate(() => window.__bc.perfStop());
+  await pilot.releaseAll();
+  const ft = r.frames.slice().sort((a, b) => a - b), q = (p) => ft[Math.min(ft.length - 1, Math.floor(p * ft.length))];
+  const mean = ft.reduce((a, b) => a + b, 0) / ft.length, over33 = ft.filter((x) => x > 33.4).length;
+  const c = { seed, frames: ft.length, seconds: +r.seconds.toFixed(1), phase: s.phase, kills: s.kills, deaths: s.stats.deaths, meanMs: +mean.toFixed(2), p99Ms: +q(0.99).toFixed(2), worstMs: +ft[ft.length - 1].toFixed(2), over33, over33Pct: +(over33 / ft.length * 100).toFixed(3) };
+  c.ok = c.p99Ms <= TARGET.frameMs && c.over33Pct <= 0.1;
+  combat.push(c);
+  console.log(`  교전 시드 ${seed}: ${c.seconds} s, 평균 ${c.meanMs} ms, p99 ${c.p99Ms} ms, 최악 ${c.worstMs} ms, 33 ms 넘음 ${over33}/${ft.length} (${c.over33Pct}%), ${s.phase} 제압 ${s.kills} 사망 ${s.stats.deaths} → ${c.ok ? '통과' : '미달'}`);
+  await page.close();
+}
 const res = {
   renderer: L.renderer, browserMode: L.mode, software: L.software,
   note: L.software ? '소프트웨어 렌더러에서 잰 값 — 참고용' : '실제 GPU에서 잰 값(vsync 해제). 목표 기기(데스크톱 RTX 5060 Ti)가 아닌 GPU에서 쟀다면 추정치다.',
-  resolution: `${W}x${H}`, target: TARGET, runs,
-  meetsTarget: runs[0].p95Ms <= TARGET.frameMs && runs[0].scope.onP95Ms <= TARGET.frameMs,
+  resolution: `${W}x${H}`, target: TARGET, runs, combat,
+  meetsTarget: runs[0].p95Ms <= TARGET.frameMs && runs[0].scope.onP95Ms <= TARGET.frameMs && combat.every((c) => c.ok),
   measuredAt: new Date().toISOString(),
 };
 ensureDir(OUT);
 fs.writeFileSync(path.join(OUT, 'perf.json'), JSON.stringify(res, null, 2));
 await L.browser.close();
-console.log(`out/perf.json 저장. 목표(high, p95 ≤ ${TARGET.frameMs} ms): ${res.meetsTarget ? '충족' : '미달'}`);
+console.log(`out/perf.json 저장. 목표(high, p95 ≤ ${TARGET.frameMs} ms, 교전 p99 ≤ ${TARGET.frameMs} ms·33 ms 넘음 0.1% 이하): ${res.meetsTarget ? '충족' : '미달'}`);

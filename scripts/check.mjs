@@ -385,6 +385,58 @@ async function main() {
     const aq = sum('ambush', 'quick'), an = sum('ambush', 'n'), aw = sum('ambush', 'win');
     rec('(난3) 기습당해도 반응할 틈이 있다', aq <= an * 0.1 && aw >= an * 0.15, `봇이 본 뒤 1.0 s 안에 쓰러짐 ${aq}/${an} = ${pct(aq, an)}%(10% 이하, 거리별 ${[7, 14, 25].map((d) => T['ambush' + d].quick).join('/')}), 플레이어 승 ${pct(aw, an)}%(15% 이상), ${cell('ambush')}`);
   }
+  // 2-12. 품질과 끊김(4단계 ①)
+  //  (성1) 플레이 중에 셰이더를 만들지 않는다: 불러온 뒤 두 무기 사격(봇, 땅, 벽, 철망에 탄흔과 파편과 화염), 조준경, 재장전, 무기 바꾸기,
+  //   봇 쓰러뜨리기, 플레이어 쓰러짐과 다시 시작을 수동 시계로 거치는 동안 한 번이라도 새로 생긴 셰이더 프로그램이 0이다. 새 셰이더는 그 프레임을 수십 ms 멈춘다
+  //  (성3) 메뉴에서 바꾼 품질은 처음부터 그 품질로 불러온 것과 같다(레벨 삼각형, 켜진 형광등, 조준경 해상도, 렌더 배율)
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 4단계 ①). CHECK_ONLY=quality 이면 이 검사만 돈다
+  async function qualityChecks() {
+    {
+      const g = await openGame(L.context, 'test=1&clock=manual&seed=3&vp=0,16,0,0&bots=0,0,10,3.14159,idle');
+      const P = g.page; await clickStart(P);
+      const step = (n) => P.evaluate((k) => window.__bc.step(k), n);
+      await step(30);
+      const base = new Set(await P.evaluate(() => window.__bc.programIds()));
+      const fresh = new Map();
+      const watch = async (n, label) => { for (let i = 0; i < n; i += 5) { await step(5); for (const id of await P.evaluate(() => window.__bc.programIds())) if (!base.has(id) && !fresh.has(id)) fresh.set(id, label); } };
+      const mouse = makeMouse(P, 1280, 720); await mouse.center();
+      const fire = async (n, label) => { await P.mouse.down(); await watch(n, label); await P.mouse.up(); await watch(30, label); };
+      await fire(40, '소총으로 봇');
+      await mouse.move(0, 160); await fire(20, '소총으로 땅'); await mouse.move(-350, -160); await mouse.move(-350, 0); await fire(20, '소총으로 옆');
+      await mouse.move(350, 0); await mouse.move(350, 0);
+      await P.mouse.down({ button: 'right' }); await watch(60, '조준경'); await fire(10, '조준경 사격'); await P.mouse.up({ button: 'right' }); await watch(30, '조준경');
+      await P.keyboard.press('KeyR'); await watch(180, '재장전');
+      await P.keyboard.press('Digit2'); await watch(90, '권총으로 바꿈');
+      for (let k = 0; k < 4; k++) { await P.mouse.down(); await watch(5, '권총'); await P.mouse.up(); await watch(15, '권총'); }
+      for (let k = 0; k < 4; k++) await mouse.move(350, 0); for (let k = 0; k < 3; k++) { await P.mouse.down(); await watch(5, '권총 뒤쪽'); await P.mouse.up(); await watch(15, '권총 뒤쪽'); }
+      const kills = (await P.evaluate(() => window.__bc.state())).stats.kills;   // 다시 시작하면 0이 되므로 쓰러지기 전에 읽는다
+      for (let k = 0; k < 4; k++) { await P.evaluate(() => window.__bc.shootPlayer(0.4, 8, 0)); await watch(20, '맞음'); }
+      await watch(240, '쓰러짐과 다시 시작');
+      const st = await P.evaluate(() => window.__bc.state());
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close();
+      const by = {}; for (const l of fresh.values()) by[l] = (by[l] || 0) + 1;
+      rec('(성1) 플레이 중에 셰이더를 새로 만들지 않는다', fresh.size === 0 && kills >= 1 && st.stats.deaths >= 1,
+        `새 셰이더 ${fresh.size}개${fresh.size ? ' (' + Object.entries(by).map(([k, v]) => `${k} ${v}`).join(', ') + ')' : ''}, 불러온 뒤 ${base.size}개. 거친 일: 발사 ${st.stats.shotsFired}, 봇 쓰러짐 ${kills}, 플레이어 쓰러짐 ${st.stats.deaths}`);
+    }
+    {
+      const read = async (q, change) => {
+        const g = await openGame(L.context, `test=1&clock=manual&seed=5&quality=${q}`); const P = g.page; await clickStart(P);
+        if (change) {
+          await Promise.all([P.waitForEvent('framenavigated', { timeout: 8000 }).catch(() => null), P.evaluate((c) => window.__bc.setQuality(c), change)]);
+          await P.waitForFunction(() => window.__bc && window.__bc.ready, null, { timeout: 120000 });
+          await P.evaluate(() => window.__bc.step(5));
+        }
+        const r = await P.evaluate(() => window.__bc.renderInfo());
+        await P.evaluate(() => { try { localStorage.removeItem('bc-settings'); } catch (e) {} });   // 저장된 품질이 뒤의 검사에 남지 않게
+        extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close(); return r;
+      };
+      const fresh = await read('low'), changed = await read('high', 'low');
+      const same = ['quality', 'levelTris', 'lights', 'scope', 'scale'].every((k) => fresh[k] === changed[k]);
+      rec('(성3) 메뉴에서 바꾼 품질은 처음부터 그 품질로 불러온 것과 같다', same,
+        `처음부터 low: 삼각형 ${fresh.levelTris}, 형광등 ${fresh.lights}, 조준경 ${fresh.scope}, 배율 ${fresh.scale} / high에서 low로 바꿈: 품질 ${changed.quality}, 삼각형 ${changed.levelTris}, 형광등 ${changed.lights}, 조준경 ${changed.scope}, 배율 ${changed.scale}`);
+    }
+  }
+  if (process.env.CHECK_ONLY === 'quality') { await qualityChecks(); return; }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
   if (process.env.CHECK_ONLY === 'difficulty') { await difficultyChecks(); return; }
   if (process.env.CHECK_ONLY === 'feedback') { await feedbackChecks(); return; }
@@ -682,7 +734,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

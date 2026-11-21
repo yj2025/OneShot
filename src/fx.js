@@ -53,6 +53,9 @@ export class FX {
     }
     this.chipGeo = new THREE.BoxGeometry(0.02, 0.012, 0.016);
     this.chips = [];
+    // 파편 재질은 색마다 하나를 만들어 두고 함께 쓴다(전에는 조각마다 만들고 버렸다)
+    this.chipMats = new Map();
+    for (const d of Object.values(DUST)) if (d.chips) this.chipMat(d.chipColor);
     // 탄피
     this.casingGeo = { rifle: new THREE.CylinderGeometry(0.0048, 0.0048, 0.045, 6), pistol: new THREE.CylinderGeometry(0.005, 0.005, 0.019, 6) };
     this.casingMat = bcMaterial({ color: 0xb08a3c, metalness: 0.9, roughness: 0.35 }, { grime: 0 });
@@ -63,6 +66,17 @@ export class FX {
     this.flashTex = makeFlashTextures(7);
     this.plumeGeo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
     this.flashes = [];
+    // 화염 판은 불러올 때 만들어 두고 돌려 쓴다(4단계 ①). 전에는 발마다 재질을 새로 만들고 꺼지면 버려서, 재질이 모두 사라지면
+    // 셰이더 프로그램도 풀렸다가 다음 발에 다시 컴파일되며 그 프레임이 37~153 ms 멈췄다(쉬었다 처음 쏘는 발마다)
+    this.flashPool = [];
+    for (let i = 0; i < 12; i++) {
+      const star = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex.stars[0], blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+      const plume = new THREE.Mesh(this.plumeGeo, new THREE.MeshBasicMaterial({ map: this.flashTex.plumes[0], blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide }));
+      star.renderOrder = plume.renderOrder = 4; star.visible = plume.visible = false;
+      scene.add(star, plume); this.flashPool.push({ star, plume });
+    }
+    // 발마다 갈아 끼우는 무늬도 불러올 때 GPU에 올린다(userData.warmTextures는 main의 예열이 읽는다). 안 하면 처음 쓰이는 무늬마다 교전 중에 올라갔다
+    this.flashPool[0].star.userData.warmTextures = [...this.flashTex.stars, ...this.flashTex.plumes];
     this.flashLights = {};
     for (const k of ['player', 'bot']) {
       const l = new THREE.PointLight(FLASH_LIGHT_COLOR, 0, 12, 2);
@@ -77,6 +91,14 @@ export class FX {
     this.bounceL = { age: 1, life: 0, peak: 0 };
     this.cameraPos = null;
     this.dummy = new THREE.Object3D();
+    // 셰이더 미리 만들기용: 불러올 때만 보이는 탄흔, 파편, 탄피 하나씩(main.js가 숨은 물체를 모두 잠깐 보이게 해 컴파일한다)
+    this.warm = [new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01), this.holeMat), new THREE.Mesh(this.chipGeo, this.chipMats.values().next().value), new THREE.Mesh(this.casingGeo.rifle, this.casingMat)];
+    for (const w of this.warm) { w.visible = false; scene.add(w); }
+  }
+  chipMat(color) {
+    let m = this.chipMats.get(color);
+    if (!m) { m = bcMaterial({ color, roughness: 1 }, { grime: 0 }); this.chipMats.set(color, m); }
+    return m;
   }
 
   // 품질 '낮음'에서는 되비침 광원을 끈다. 켜 두면 세기가 0이어도 모든 재질의 점광원 반복이 한 번 늘어난다.
@@ -113,14 +135,14 @@ export class FX {
       this.particles.push({ m, v, life: p.life * (0.5 + this.rng() * 0.8), age: 0, s0: s * 0.4, s1: s * (2.0 + this.rng()), op: p.spark && i < 2 ? 1 : 0.55, drag: 3.5, grav: p.spark ? -6 : -0.4, rot: this.rng() * 6 });
     }
     for (let i = 0; i < (p.chips || 0); i++) {
-      const mm = new THREE.Mesh(this.chipGeo, bcMaterial({ color: p.chipColor, roughness: 1 }, { grime: 0 }));
+      const mm = new THREE.Mesh(this.chipGeo, this.chipMat(p.chipColor));
       mm.position.copy(point).addScaledVector(normal, 0.02);
       const v = normal.clone().multiplyScalar(1.5 + this.rng() * 2.5).add(new THREE.Vector3(this.rng() - 0.5, this.rng(), this.rng() - 0.5).multiplyScalar(2.2));
       mm.scale.setScalar(0.5 + this.rng() * 1.5);
       this.scene.add(mm);
       this.chips.push({ m: mm, v, age: 0, spin: new THREE.Vector3(this.rng() * 20, this.rng() * 20, this.rng() * 20), rest: false });
     }
-    if (this.chips.length > 120) { const c = this.chips.splice(0, this.chips.length - 120); c.forEach(o => { this.scene.remove(o.m); o.m.material.dispose(); }); }
+    if (this.chips.length > 120) { const c = this.chips.splice(0, this.chips.length - 120); c.forEach(o => this.scene.remove(o.m)); }
   }
 
   casing(pos, vel, kind) {
@@ -139,22 +161,24 @@ export class FX {
     const life = FRAME * (1 + r() * 0.2);
     const glow = F.glow[0] + r() * (F.glow[1] - F.glow[0]);
     // 정면 별꼴: 총구에 붙은 카메라 쪽 판
-    const star = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex.stars[Math.floor(r() * 4)], blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    // 쓰지 않는 판(없으면 가장 오래된 것)을 꺼내 쓴다
+    const slot = this.flashPool.find((q) => !q.star.visible) || this.flashes.shift();
+    if (slot.age !== undefined) { slot.star.visible = slot.plume.visible = false; }
+    const star = slot.star;
+    star.material.map = this.flashTex.stars[Math.floor(r() * 4)]; star.visible = true;
     star.material.color.setRGB(glow, glow, glow);
     star.material.rotation = r() * Math.PI * 2;
     const k = F.star[0] + r() * (F.star[1] - F.star[0]);
     star.scale.set(k, k, 1);
     star.position.copy(pos).addScaledVector(dir, 0.015);
-    star.renderOrder = 4;
     // 옆에서 본 불꽃: 총열 축을 따라 앞으로 뻗고, 축을 중심으로 돌아 카메라를 향한다(update에서)
-    const plume = new THREE.Mesh(this.plumeGeo, new THREE.MeshBasicMaterial({ map: this.flashTex.plumes[Math.floor(r() * 4)], blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide }));
+    const plume = slot.plume;
+    plume.material.map = this.flashTex.plumes[Math.floor(r() * 4)]; plume.visible = true;
     const pg = glow * F.plumeGlow;
     plume.material.color.setRGB(pg, pg, pg);
     plume.position.copy(pos);
     plume.userData.len = F.plume[0] + r() * (F.plume[1] - F.plume[0]);
     plume.userData.wid = F.width * (0.8 + r() * 0.4);
-    plume.renderOrder = 4;
-    this.scene.add(star, plume);
     this.flashes.push({ star, plume, dir: dir.clone(), age: 0, life, glow, pg });
     this.orientPlume(plume, dir);
     // 빛: 화염과 같은 시간 동안
@@ -234,7 +258,7 @@ export class FX {
     // 화염과 빛은 카메라 한 프레임(1/30초) 동안 켜져 있다가 끝에서 빠르게 꺼진다
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       const f = this.flashes[i]; f.age += dt;
-      if (f.age > f.life) { this.scene.remove(f.star, f.plume); f.star.material.dispose(); f.plume.material.dispose(); this.flashes.splice(i, 1); continue; }
+      if (f.age > f.life) { f.star.visible = f.plume.visible = false; this.flashes.splice(i, 1); continue; }
       const e = flashEnv(f.age, f.life);
       f.star.material.color.setScalar(f.glow * e); f.plume.material.color.setScalar(f.pg * e);
       this.orientPlume(f.plume, f.dir);
@@ -247,12 +271,12 @@ export class FX {
   }
 
   clear() {
-    for (const f of this.flashes) { this.scene.remove(f.star, f.plume); f.star.material.dispose(); f.plume.material.dispose(); }
+    for (const f of this.flashes) { f.star.visible = f.plume.visible = false; }
     this.flashes = [];
     for (const L of Object.values(this.flashLights)) { L.age = 1; L.light.intensity = 0; }
     this.bounceL.age = 1; this.bounce.intensity = 0;
     for (const d of this.decals) { this.scene.remove(d); d.geometry.dispose(); }
-    for (const c of this.chips) { this.scene.remove(c.m); c.m.material.dispose(); }
+    for (const c of this.chips) this.scene.remove(c.m);
     for (const c of this.casings) this.scene.remove(c.m);
     this.decals = []; this.chips = []; this.casings = [];
   }
