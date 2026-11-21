@@ -216,6 +216,12 @@ export class FX {
     m.scale.set(m.userData.wid, m.userData.len, 1);
   }
 
+  // 성능 측정용: 보이는 먼지 판이 화면을 몇 번 덮는지(판마다 화면 넓이에 대한 비율의 합, 화면 밖 판도 넣은 어림값)
+  puffCover(cam) {
+    let sum = 0; const k = 2 * Math.tan(cam.fov * Math.PI / 360);
+    for (const p of this.particles) { const d = Math.max(0.05, p.m.position.distanceTo(cam.position)); const f = p.m.scale.x / (d * k); sum += Math.min(4, f * f / cam.aspect); }
+    return sum;
+  }
   update(dt) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];

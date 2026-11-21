@@ -13,7 +13,8 @@
     "score": "node scripts/score.mjs",
     "ab": "node scripts/ab.mjs",
     "perf": "node scripts/perf.mjs",
-    "audio": "node scripts/audio.mjs"
+    "audio": "node scripts/audio.mjs",
+    "browsers": "node scripts/browsers.mjs"
   },
   "type": "module",
   "dependencies": {

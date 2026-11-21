@@ -156,6 +156,11 @@
 - 검사: check의 (성1)(새 셰이더 0)과 (성3)(메뉴에서 바꾼 품질 = 처음부터 그 품질), `npm run perf`의 교전 두 판(시드 7·21).
 - 시험용 진입 경로에서 매 프레임 부르는 함수에 `gl.getParameter` 같은 GPU 동기 호출을 넣지 않는다. 측정이 끊김을 만든다.
 
+## 브라우저에 요청하는 것 (2026-11-21 4단계 ②)
+- WebGL2, 부동소수 렌더 타깃, 포인터 잠금, 그래픽 장치 유지는 결과를 확인하고, 안 되면 화면에 한국어로 이유와 할 일을 적는다. 잡히지 않은 예외나 멈춘 화면으로 두지 않는다.
+- 포인터 잠금은 `lockPointer()` 하나가 맡는다(pointerlockchange·pointerlockerror로 판정, unadjustedMovement 미지원이면 옵션 없이 다시). 잠금이 된 다음에만 메뉴를 닫고 소리를 켠다.
+- 검사: `npm run browsers`(BC_BROWSERS로 브라우저, BC_ONLY로 항목을 고른다). 성능 측정은 BC_CHANNEL로 브라우저를 고른다. BC_GPU=1 node scripts/_combatperf.mjs는 GPU 구간 시간(EXT_disjoint_timer_query_webgl2, src/gputime.js)을 함께 적는다.
+
 ## 소리 (WebAudio, 전부 합성)
 - 총성 = 크랙(노이즈) + 몸체(저음 하강) + 기계음, 공간별 절차 IR 컨볼루션(실외 짧음, 방, 복도, 큰 홀). 근접 총성은 웨이브쉐이퍼로 찌그러짐 + 주변음 덕킹.
 - 재질별 발소리(콘크리트, 자갈, 금속, 나무, 물), 숨소리, 장비 스침, 빠른 회전 시 바람.

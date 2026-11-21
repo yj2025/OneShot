@@ -331,8 +331,10 @@ export class Post {
   run(mat, target) { this.quad.material = mat; this.r.setRenderTarget(target); this.r.render(this.scene, this.cam); }
 
   render(scene, camera, dt) {
-    const R = this.r, P = this.params;
+    const R = this.r, P = this.params, gt = this.gt || { mark() {} };
+    gt.mark('장면');
     R.setRenderTarget(this.rtScene); R.render(scene, camera);
+    gt.mark('노출·번짐');
     this.sceneCalls = R.info.render.calls; this.sceneTris = R.info.render.triangles;
     // 노출 측정
     const a0 = this.rtAdapt[this.ping], a1 = this.rtAdapt[1 - this.ping];
@@ -351,6 +353,7 @@ export class Post {
       this.mBlur.uniforms.tIn.value = B.texture; this.mBlur.uniforms.uDir.value.set(0, 1 / A.height); this.run(this.mBlur, A);
     }
     // 차폐
+    gt.mark('차폐');
     if (this.aoEnabled) {
       const A = this.mAO.uniforms; A.tDepth.value = this.rtScene.depthTexture; A.uProj.value.copy(camera.projectionMatrix); A.uInvProj.value.copy(camera.projectionMatrixInverse);
       A.uRes.value.set(this.rtAO[0].width, this.rtAO[0].height); A.uFrame.value = this.frame % 64;
@@ -369,7 +372,9 @@ export class Post {
     U.uKey.value = P.key; U.uFlash.value = P.flash; U.uRimShift.value.copy(P.rim); U.uHit.value = P.hit; U.uDead.value = P.dead;
     U.uFrame.value = (this.frame++ % 997); U.uTime.value += dt;
     U.uGhost.value = Math.min(0.3, 0.06 + P.blurVec.length() * 3.5 * P.blur);
+    gt.mark('렌즈·센서');
     this.run(this.mCam, cur);
+    gt.mark('압축');
     // 압축
     this.mCodec.uniforms.tIn.value = cur.texture; this.mCodec.uniforms.uQ.value = P.q;
     this.run(this.mCodec, null);

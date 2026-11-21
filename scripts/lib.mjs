@@ -48,11 +48,14 @@ async function probeRenderer(browser) {
 }
 
 // 헤드리스(새 모드)로 먼저 띄우고, 소프트웨어 렌더러면 창 모드로 다시 시도한다.
-export async function launch({ width = 1280, height = 720, vsync = false } = {}) {
+// 브라우저는 channel(또는 환경 변수 BC_CHANNEL)로 고른다: chromium(Playwright 내장, 기본), chrome, msedge(설치된 것). headed: true면 처음부터 창으로 띄운다
+export const CHANNEL = process.env.BC_CHANNEL || 'chromium';
+export async function launch({ width = 1280, height = 720, vsync = false, channel = CHANNEL, headed = false } = {}) {
   const args = vsync ? GPU_ARGS.filter(a => !/vsync|frame-rate/.test(a)) : GPU_ARGS;
+  const ch = channel === 'chromium' ? undefined : channel;
   const attempts = [
-    { headless: true, channel: 'chromium', label: 'headless-new' },
-    { headless: false, label: 'headed' },
+    ...(headed ? [] : [{ headless: true, channel: ch || 'chromium', label: 'headless-new' }]),
+    { headless: false, channel: ch, label: 'headed' },
   ];
   let last;
   for (const a of attempts) {
@@ -63,6 +66,7 @@ export async function launch({ width = 1280, height = 720, vsync = false } = {})
     if (a !== attempts[attempts.length - 1]) await browser.close();
   }
   const context = await last.browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+  last.browserVersion = last.browser.version(); last.channel = channel;
   return { ...last, context };
 }
 
