@@ -1,5 +1,7 @@
 // 잿빛 훈련장 — 바디캠 스타일 1인칭 슈터
 import { controlsHTML } from './controls.js';
+import { FrameStats, reportText, defaultQuality, isSoftwareRenderer, slowHint, copyText } from './report.js';
+import THREE_LICENSE from '../node_modules/three/LICENSE?raw';
 import { GpuTimer } from './gputime.js';
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
@@ -20,7 +22,10 @@ import { OSD } from './osd.js';
 import { bakeLight, skyGain, volUniforms, probeLight } from './lightbake.js';
 import { bcMaterial, setBodyArms } from './materials.js';
 
-const Q = new URLSearchParams(location.search);
+// 공개용 빌드(npm run release, 4단계 ④)는 주소의 매개변수를 읽지 않는다: 시험용 진입 경로(test, clock, view, tour, vp …)와 window.__bc가 열리지 않는다
+const RELEASE = __RELEASE__;
+const VERSION = __VERSION__;
+const Q = new URLSearchParams(RELEASE ? '' : location.search);
 const TEST = Q.get('test') === '1';
 // 수동 시계(테스트 촬영 전용): 게임 시간이 __bc.step()으로만 흐른다. 같은 빌드가 매번 같은 화면을 내게 하려는 것이다.
 const MANUAL = TEST && Q.get('clock') === 'manual';
@@ -70,6 +75,7 @@ function loadSettings() {
   if (Q.get('quality')) s.quality = Q.get('quality');
   return s;
 }
+function hasSavedSettings() { try { return !!localStorage.getItem('bc-settings'); } catch (e) { return false; } }
 function saveSettings(s) { try { localStorage.setItem('bc-settings', JSON.stringify(s)); } catch (e) {} }
 const SCALE = { high: 1.0, medium: 0.8, low: 0.62 };
 
@@ -112,6 +118,10 @@ class Game {
     this.rng = mulberry32(SEED);
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     this.renderer.setPixelRatio(1);
+    // 그래픽 장치 이름. 저장된 설정이 없으면(처음 열 때) 소프트웨어 렌더러는 품질 낮음으로 시작한다(4단계 ④)
+    this.gpuName = rendererName(this.renderer.getContext());
+    if (!hasSavedSettings() && !Q.get('quality')) this.settings.quality = defaultQuality(this.gpuName);
+    this.frames = new FrameStats();   // 플레이 중 프레임 시간(플레이 기록과 느릴 때의 안내)
     this.gt = new GpuTimer(this.renderer.getContext());   // 성능 측정 때만 켜는 GPU 구간 시간
     // 그래픽 장치를 잃으면(드라이버 재시작, 브라우저가 GPU 프로세스를 다시 띄움) 그리기를 멈추고 새로 고치라고 알린다(4단계 ②)
     this.canvas.addEventListener('webglcontextlost', (e) => {
@@ -136,7 +146,7 @@ class Game {
     this.perf = null;
     this.hitFx = 0; this.flash = 0; this.deadFade = 0;
     this.distance = 0;
-    window.__bc = this.api();
+    if (!RELEASE) window.__bc = this.api();
   }
 
   setLoad(p, msg) { $('load-fill').style.width = `${Math.round(p * 100)}%`; if (msg) $('load-msg').textContent = msg; }
@@ -227,7 +237,7 @@ class Game {
     $('loading').classList.remove('on'); $('menu').classList.add('on');
     this.last = performance.now();
     if (MANUAL) this.tick(1 / 60); else requestAnimationFrame((t) => this.frame(t));
-    window.__bc.ready = true;
+    if (!RELEASE) window.__bc.ready = true;
   }
 
   resize() {
@@ -269,7 +279,16 @@ class Game {
       setTimeout(() => location.replace(u.toString()), 60);
     };
     let back = 'menu';
-    const show = (id) => { for (const s of ['menu', 'pause', 'settings', 'end']) $(s).classList.toggle('on', s === id); };
+    const show = (id) => { for (const s of ['menu', 'pause', 'settings', 'end', 'about']) $(s).classList.toggle('on', s === id); };
+    // 버전, 정보(라이선스), 플레이 기록 복사, 소프트웨어 렌더러 안내(4단계 ④)
+    $('version').textContent = `버전 ${VERSION}`;
+    for (const el of document.querySelectorAll('.ver-inline')) el.textContent = `버전 ${VERSION}`;
+    document.querySelector('#about .lic').textContent = THREE_LICENSE.trim();
+    $('btn-about').onclick = () => show('about');
+    $('btn-about-back').onclick = () => show('menu');
+    bindCopyButtons();
+    $('menu').querySelector('.perf-hint').textContent = isSoftwareRenderer(this.gpuName)
+      ? `이 브라우저는 GPU 가속 없이 그리고 있습니다(${this.gpuName}). 매우 느릴 수 있어 품질 낮음으로 시작합니다. 브라우저 설정에서 하드웨어 가속을 켜고 다시 열어 주세요.` : '';
     $('btn-settings').onclick = () => { back = 'menu'; show('settings'); };
     $('btn-settings2').onclick = () => { back = 'pause'; show('settings'); };
     $('btn-settings-back').onclick = () => show(back);
@@ -326,7 +345,18 @@ class Game {
     this.phase = 'playing';
     this.input.down.clear(); this.input.lmb = this.input.rmb = false;
   }
-  pause() { if (this.phase !== 'playing') return; this.phase = 'paused'; this.show('pause'); this.sound.ctx?.suspend(); }
+  pause() { if (this.phase !== 'playing') return; this.phase = 'paused'; this.updateReports(); this.show('pause'); this.sound.ctx?.suspend(); }
+  // 플레이 기록(4단계 ④): 일시정지·종료·오류 화면에서 보이고 복사할 수 있다. 아무 데도 보내지 않는다
+  reportInfo(error = null) {
+    const sc = SCALE[this.settings.quality] || 1;
+    return { version: VERSION, renderer: this.gpuName, quality: this.settings.quality, view: [innerWidth, innerHeight], render: [Math.round(innerWidth * sc), Math.round(innerHeight * sc)], dpr: devicePixelRatio,
+      round: Math.max(0, this.round ?? 0), kills: (this.bots || []).filter((b) => !b.alive).length, bots: (this.bots || []).length, deaths: this.stats.deaths, playTime: this.playTime,
+      shots: this.stats.shotsFired, hits: this.stats.playerHits, frames: this.frames.summary(), settings: this.settings, error };
+  }
+  updateReports() {
+    const text = reportText(this.reportInfo()), hint = slowHint(this.frames, this.settings.quality);
+    for (const id of ['pause', 'end']) { $(id).querySelector('.report textarea').value = text; $(id).querySelector('.perf-hint').textContent = hint; }
+  }
 
   reset() {
     this.fx?.clear();
@@ -470,6 +500,7 @@ class Game {
     requestAnimationFrame((t) => this.frame(t));
     let dt = (now - this.last) / 1000; this.last = now;
     if (this.perf) this.perf.frames.push(dt * 1000);
+    if (this.phase === 'playing') this.frames.add(dt * 1000);
     this.tick(Math.min(dt, 0.05));
   }
 
@@ -605,6 +636,7 @@ class Game {
     this.phase = 'won';
     const t = this.playTime, m = Math.floor(t / 60), s = Math.floor(t % 60);
     $('end-text').innerHTML = `상대 네 명을 모두 제압했습니다.<br>소요 시간 ${m}분 ${s}초 · 발사 ${this.stats.shotsFired}발 · 피격 ${this.stats.playerHits}회`;
+    this.updateReports();
     this.show('end');
     if (!TEST) document.exitPointerLock?.();
   }
@@ -1087,6 +1119,45 @@ const VIEWS = [
   { pos: [9.0, 10.6], yaw: 0.0, pitch: -0.08 },
 ];
 
+function rendererName(gl) {
+  try { const ext = gl.getExtension('WEBGL_debug_renderer_info'); return String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { return ''; }
+}
+// 플레이 기록 복사 단추: 단추가 든 .report의 글 상자를 복사한다
+function bindCopyButtons() {
+  for (const b of document.querySelectorAll('.report button.copy')) {
+    if (b.dataset.bound) continue; b.dataset.bound = '1';
+    b.onclick = async () => {
+      const ta = b.parentElement.querySelector('textarea'), label = '플레이 기록 복사';
+      const ok = await copyText(ta.value, ta);
+      if (!ok) b.parentElement.querySelector('details').open = true;
+      b.textContent = ok ? '복사했습니다' : '복사하지 못했습니다. 기록을 골라 직접 복사해 주세요';
+      setTimeout(() => { b.textContent = label; }, 2000);
+    };
+  }
+}
+// 잡히지 않은 오류와 거부된 promise(4단계 ④): 플레이를 멈추고 화면에 알리며, 오류가 든 플레이 기록을 복사할 수 있게 한다.
+// 콘솔에는 그대로 남는다(검사가 콘솔 오류를 센다). 같은 접속에서 다섯 번까지만 띄운다
+let GAME = null, errorCount = 0;
+function showError(err) {
+  if (++errorCount > 5) return;
+  const text = String(err && (err.stack || err.message) || err || '알 수 없는 오류');
+  const msg = text.split('\n').slice(0, 3).map((s) => s.trim()).join(' / ').slice(0, 400);
+  try {
+    if (GAME && GAME.phase === 'playing') { GAME.pause(); if (!TEST) document.exitPointerLock?.(); }
+    let report;
+    try { report = reportText(GAME ? GAME.reportInfo(msg) : { version: VERSION, renderer: '', quality: '', view: [innerWidth, innerHeight], render: [0, 0], dpr: devicePixelRatio, round: 0, kills: 0, bots: 0, deaths: 0, playTime: 0, shots: 0, hits: 0, frames: null, settings: { sens: 1, shake: 1, blur: 1 }, error: msg }); }
+    catch (e) { report = `잿빛 훈련장 플레이 기록
+버전: ${VERSION}
+오류: ${msg}`; }
+    const el = $('error'); el.querySelector('.msg').textContent = msg; el.querySelector('.report textarea').value = report;
+    bindCopyButtons();
+    el.querySelector('button.close').onclick = () => el.classList.remove('on');
+    el.classList.add('on');
+  } catch (e) { /* 알림을 띄우다 난 오류는 삼킨다(되풀이 방지) */ }
+}
+addEventListener('error', (e) => showError(e.error || e.message));
+addEventListener('unhandledrejection', (e) => showError(e.reason));
+
 // 브라우저가 못 하는 일은 로딩 화면에 이유와 할 일을 적고 멈춘다(4단계 ②). 전에는 WebGL2가 없으면 잡히지 않은 예외가 나고 '준비 중…'에 멈췄다
 function fatal(text) { const m = $('load-msg'); m.textContent = text; m.classList.add('fatal'); $('loading').classList.add('on'); }
 // 화면은 반정밀도 부동소수 렌더 타깃(장면, 노출, 번짐, 조준경, 빛 굽기)에 그린다. 그 렌더 타깃을 못 쓰면 오류 없이 까만 화면이 되므로 미리 확인한다
@@ -1103,6 +1174,6 @@ if (support === 'no-webgl2') fatal('이 브라우저에서는 WebGL 2를 쓸 수
 else if (support === 'no-half-float') fatal('이 브라우저의 WebGL 2는 부동소수 렌더 타깃(EXT_color_buffer_float)을 지원하지 않아 화면을 그릴 수 없습니다. 최신 데스크톱 Chrome, Edge, Firefox로 열어 주세요.');
 else {
   let game = null;
-  try { game = new Game(); } catch (e) { console.error(e); fatal('그래픽 장치를 준비하지 못해 훈련장을 열 수 없습니다(WebGL 2 초기화 실패). 브라우저를 다시 시작하거나 하드웨어 가속이 켜져 있는지 확인해 주세요.'); }
+  try { game = GAME = new Game(); } catch (e) { console.error(e); fatal('그래픽 장치를 준비하지 못해 훈련장을 열 수 없습니다(WebGL 2 초기화 실패). 브라우저를 다시 시작하거나 하드웨어 가속이 켜져 있는지 확인해 주세요.'); }
   game?.load().catch((e) => { console.error(e); fatal('불러오기 실패: ' + e.message); });
 }

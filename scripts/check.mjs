@@ -572,6 +572,183 @@ async function main() {
     }
   }
   if (process.env.CHECK_ONLY === 'controls') { await controlsChecks(); return; }
+  // 2-14. 공개용 빌드(4단계 ④). 남에게 건네는 파일은 `npm run release`가 release/에 만든다(같은 소스를 공개 모드로 빌드)
+  //  (공1) release/에 파일 하나, 외부 요청·콘솔 오류 없음, 메뉴에 package.json 버전과 지금 커밋, three.js 라이선스 전문이 파일에 있고 '정보'에서 보인다
+  //  (공2) 공개 빌드는 시험용 진입 경로가 듣지 않는다(__bc 없음, 보통 메뉴). 잠금 흉내로 시작, W로 걷기, Esc 일시정지, 계속이 되고 콘솔 오류가 없다
+  //  (공3) 일시정지와 종료 화면의 플레이 기록: 버전·브라우저·GPU·품질·해상도·판 결과·프레임 시간. 평균 프레임 시간이 perfStart/perfStop과 20% 안. 복사 단추 = 클립보드
+  //  (공4) 잡히지 않은 오류와 거부된 promise를 화면에 알리고, 그 기록에 오류 내용과 버전이 있다
+  //  (공5) 처음 품질: 소프트웨어 렌더러면 낮음, GPU면 높음, 저장된 설정이 있으면 그것. 최근 프레임이 느리면 일시정지 화면에 품질 안내, 빠르면 없음
+  //  (공6) README에 공개 파일로 실행하는 법과 플레이 기록을 보내는 법
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 4단계 ④). CHECK_ONLY=release 이면 이 검사만 돈다
+  async function releaseChecks() {
+    const { execSync } = await import('node:child_process');
+    const { pathToFileURL } = await import('node:url');
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    const head = execSync('git rev-parse --short HEAD', { cwd: ROOT }).toString().trim();
+    const RDIR = path.join(ROOT, 'release');
+    let rfile = null, rfiles = [], rerr = '';
+    try {
+      if (!pkg.scripts.release) throw new Error('npm run release가 없다');
+      execSync('npm run release', { cwd: ROOT, stdio: 'pipe' });
+      rfiles = fs.existsSync(RDIR) ? fs.readdirSync(RDIR) : [];
+      if (rfiles.length === 1 && rfiles[0].endsWith('.html')) rfile = path.join(RDIR, rfiles[0]);
+    } catch (e) { rerr = String(e.message || e).split('\n')[0].slice(0, 160); }
+    // 잠금 흉내: 게임이 요청하면 잠기고, exitPointerLock이면 풀린다(실제 Esc와 같은 사건)
+    const lockStub = () => {
+      let el = null;
+      Object.defineProperty(Document.prototype, 'pointerLockElement', { configurable: true, get() { return el; } });
+      const change = () => document.dispatchEvent(new Event('pointerlockchange'));
+      Element.prototype.requestPointerLock = function () { el = this; queueMicrotask(change); return Promise.resolve(); };
+      Document.prototype.exitPointerLock = function () { if (el) { el = null; queueMicrotask(change); } };
+    };
+    const openFile = async (ctx, file, query = '', init = null) => {
+      const page = await ctx.newPage(); const errors = [], external = [];
+      if (init) await page.addInitScript(init.fn, init.arg);
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+      page.on('pageerror', (e) => errors.push(String(e)));
+      page.on('request', (r) => { if (!/^(file|data|blob|about):/i.test(r.url())) external.push(r.url()); });
+      await page.goto(pathToFileURL(file).href + (query ? '?' + query : ''));
+      await page.waitForSelector('#btn-start', { state: 'visible', timeout: 120000 }).catch(() => {});
+      return { page, errors, external };
+    };
+    const MIT = fs.readFileSync(path.join(ROOT, 'node_modules/three/LICENSE'), 'utf8').replace(/\r\n/g, '\n').trim();
+    const flat = (s) => s.replace(/\s+/g, ' ').trim();
+    // (공1)
+    {
+      let ok = false, d = rerr || `release/ 파일 [${rfiles.join(', ')}]`;
+      if (rfile) {
+        const ctx = await L.browser.newContext({ viewport: { width: W, height: H } });
+        const r = await openFile(ctx, rfile);
+        const ver = await r.page.evaluate(() => document.getElementById('version')?.innerText || '');
+        const html = fs.readFileSync(rfile, 'utf8').replace(/\r\n/g, '\n');
+        const inFile = html.includes(MIT);
+        let shown = '';
+        if (await r.page.isVisible('#btn-about')) { await r.page.click('#btn-about'); await sleep(300); shown = await r.page.evaluate(() => document.getElementById('about')?.innerText || ''); }
+        const shownOk = flat(shown).includes(flat(MIT));
+        await sleep(1500);
+        ok = ver.includes(pkg.version) && ver.includes(head) && inFile && shownOk && r.errors.length === 0 && r.external.length === 0;
+        d = `${rfiles[0]} ${(fs.statSync(rfile).size / 1024).toFixed(0)} KB, 메뉴 버전 "${ver}" (package ${pkg.version}, 커밋 ${head}), three.js 라이선스 전문 파일 ${inFile ? '있음' : '없음'}·정보 화면 ${shownOk ? '보임' : '안 보임'}, 콘솔 오류 ${r.errors.length}${r.errors.length ? ' ' + r.errors[0].slice(0, 100) : ''}, 외부 요청 ${r.external.length}`;
+        await ctx.close();
+      }
+      rec('(공1) 공개 파일 하나, 버전과 라이선스가 보인다', ok, d);
+    }
+    // (공2)
+    {
+      let ok = false, d = '공개 파일이 없다';
+      if (rfile) {
+        const ctx = await L.browser.newContext({ viewport: { width: W, height: H } });
+        const t = await openFile(ctx, rfile, 'test=1&clock=manual&view=3&tour=1&vp=0,16,0,0');
+        const hooks = await t.page.evaluate(() => ({ bc: typeof window.__bc, menu: document.getElementById('menu').classList.contains('on') }));
+        await t.page.close();
+        const r = await openFile(ctx, rfile, '', { fn: lockStub });
+        const P2 = r.page; await P2.bringToFront();
+        await P2.click('#btn-start'); await sleep(1500);
+        const scr = () => P2.evaluate(() => ['menu', 'pause', 'end', 'settings'].filter((id) => document.getElementById(id).classList.contains('on')).join(',') || 'play');
+        const s0 = await scr();
+        const shot = async () => (await P2.screenshot({ type: 'png' }));
+        const A = await shot(); await P2.keyboard.down('KeyW'); await sleep(1500); await P2.keyboard.up('KeyW'); await sleep(300); const B = await shot();
+        const sharp = (await import('sharp')).default;
+        const ra = await sharp(A).removeAlpha().raw().toBuffer(), rb = await sharp(B).removeAlpha().raw().toBuffer();
+        let diff = 0; for (let i = 0; i < ra.length; i += 3) diff += (Math.abs(ra[i] - rb[i]) + Math.abs(ra[i + 1] - rb[i + 1]) + Math.abs(ra[i + 2] - rb[i + 2])) / 3; diff /= ra.length / 3;
+        await P2.evaluate(() => document.exitPointerLock()); await sleep(600); const s1 = await scr();
+        if (await P2.isVisible('#btn-resume')) await P2.click('#btn-resume'); await sleep(1200); const s2 = await scr();
+        ok = hooks.bc === 'undefined' && hooks.menu && s0 === 'play' && diff > 6 && s1 === 'pause' && s2 === 'play' && r.errors.length === 0 && r.external.length === 0;
+        d = `시험 경로로 열면 __bc ${hooks.bc}, 메뉴 ${hooks.menu ? '뜸' : '안 뜸'} / 시작 → ${s0}, W 1.5초 화면 차이 ${diff.toFixed(1)}, Esc → ${s1}, 계속 → ${s2} / 콘솔 오류 ${r.errors.length}${r.errors.length ? ' ' + r.errors[0].slice(0, 100) : ''}, 외부 요청 ${r.external.length}`;
+        await ctx.close();
+      }
+      rec('(공2) 공개 빌드: 시험 경로가 듣지 않고 실제 경로로 플레이된다', ok, d);
+    }
+    // (공3) 검사용 빌드(dist)에서 잰다. 실시간 시계
+    {
+      const ctx = await L.browser.newContext({ viewport: { width: W, height: H }, permissions: ['clipboard-read', 'clipboard-write'] });
+      const g = await openGame(ctx, 'test=1&seed=7'); const P3 = g.page; await clickStart(P3);
+      const has = await P3.evaluate(() => !!window.__bc.game()?.frames);
+      let ok = false, d = '플레이 기록(프레임 통계)이 없다';
+      const report = (id) => P3.evaluate((i) => document.querySelector(`#${i} .report textarea`)?.value || '', id);
+      if (has) {
+        await sleep(1000);
+        await P3.evaluate(() => { window.__bc.game().frames.reset(); window.__bc.perfStart(); });
+        await sleep(5000);
+        const pf = await P3.evaluate(() => { const r = window.__bc.perfStop(); window.__bc.game().pause(); return r; });
+        await sleep(300);
+        const txt = await report('pause');
+        const avgP = pf.frames.reduce((a, b) => a + b, 0) / pf.frames.length;
+        const m = txt.match(/평균 ([\d.]+) ms/); const avgR = m ? +m[1] : NaN;
+        const fields = ['버전', '브라우저', 'GPU', '품질', '화면', '판', '프레임'].filter((k) => !new RegExp(`^${k}`, 'm').test(txt));
+        let clip = '';
+        if (await P3.isVisible('#pause .report button')) { await P3.click('#pause .report button'); await sleep(300); clip = (await P3.evaluate(() => navigator.clipboard.readText()).catch((e) => 'ERR ' + e)).replace(/\r\n/g, '\n'); }   // Windows 클립보드는 줄바꿈을 CRLF로 바꾼다
+        // 종료 화면에도 같은 기록이 나온다
+        await P3.evaluate(() => window.__bc.game().win()); await sleep(300);
+        const end = await report('end');
+        const agree = Math.abs(avgR - avgP) / avgP <= 0.2;
+        ok = fields.length === 0 && agree && clip === txt && /판/.test(end) && end.includes('버전');
+        d = `빠진 줄 [${fields.join(', ')}], 기록 평균 ${avgR} ms ↔ perf 평균 ${avgP.toFixed(2)} ms (${pf.frames.length}프레임), 복사 ${clip === txt ? '같음' : '다름 "' + clip.slice(0, 40) + '"'}, 종료 화면 기록 ${end ? '있음' : '없음'} / 기록: ${txt.replace(/\n/g, ' | ').slice(0, 300)}`;
+      }
+      extraExternal.push(...g.external);
+      rec('(공3) 플레이 기록: 필요한 사실과 맞는 프레임 통계, 복사', ok, d);
+      // (공4) 같은 판에서 오류를 일으킨다(이 페이지의 콘솔 오류는 일부러 낸 것이라 집계하지 않는다)
+      {
+        const before = g.errors.length;
+        await P3.evaluate(() => { setTimeout(() => { throw new Error('검사용 오류 ㄱ'); }, 0); });
+        await sleep(500);
+        const a = await P3.evaluate(() => ({ on: document.getElementById('error')?.classList.contains('on') || false, t: document.querySelector('#error .report textarea')?.value || '' }));
+        if (await P3.isVisible('#error button.close')) await P3.click('#error button.close');
+        await P3.evaluate(() => { Promise.reject(new Error('검사용 거부 ㄴ')); });
+        await sleep(500);
+        const b = await P3.evaluate(() => ({ on: document.getElementById('error')?.classList.contains('on') || false, t: document.querySelector('#error .report textarea')?.value || '' }));
+        const ok4 = a.on && a.t.includes('검사용 오류 ㄱ') && a.t.includes('버전') && b.on && b.t.includes('검사용 거부 ㄴ');
+        const injected = g.errors.slice(before);
+        g.errors.splice(before);   // 일부러 낸 오류는 빼고, 그 밖의 오류만 남긴다
+        extraErrors.push(...g.errors, ...injected.filter((e) => !/검사용 (오류 ㄱ|거부 ㄴ)/.test(e)));
+        rec('(공4) 잡히지 않은 오류와 거부된 promise를 화면에 알린다', ok4, `오류: 화면 ${a.on ? '뜸' : '안 뜸'}, 기록에 내용 ${a.t.includes('검사용 오류 ㄱ')}·버전 ${a.t.includes('버전')} / 거부: 화면 ${b.on ? '뜸' : '안 뜸'}, 기록에 내용 ${b.t.includes('검사용 거부 ㄴ')}`);
+      }
+      await ctx.close();
+    }
+    // (공5) 처음 품질과 느릴 때의 안내. 저장소를 나누려고 경우마다 새 문맥을 연다
+    {
+      const fakeGpu = (name) => {
+        for (const C of [WebGL2RenderingContext, WebGLRenderingContext]) {
+          const gp = C.prototype.getParameter;
+          C.prototype.getParameter = function (p) { return p === 0x9246 ? name : gp.call(this, p); };
+        }
+      };
+      const qualityOf = async (init, saved) => {
+        const ctx = await L.browser.newContext({ viewport: { width: W, height: H } });
+        const page = await ctx.newPage();
+        if (saved) await page.addInitScript((s) => { try { localStorage.setItem('bc-settings', JSON.stringify(s)); } catch (e) {} }, saved);
+        if (init) await page.addInitScript(fakeGpu, init);
+        const errs = []; page.on('pageerror', (e) => errs.push(String(e)));
+        await page.goto(pathToFileURL(path.join(ROOT, 'dist', 'index.html')).href + '?test=1&seed=7');
+        await page.waitForFunction(() => window.__bc && window.__bc.ready, null, { timeout: 120000 }).catch(() => {});
+        const q = await page.evaluate(() => window.__bc.game()?.settings.quality || '?');
+        const hint = await page.evaluate(() => document.querySelector('#menu .perf-hint')?.innerText || '');
+        await ctx.close(); return { q, hint, errs: errs.length };
+      };
+      const sw = await qualityOf('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)');
+      const llvm = await qualityOf('llvmpipe (LLVM 15.0.7, 256 bits)');
+      const ms = await qualityOf('ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)');
+      const gpu = await qualityOf(null);
+      const kept = await qualityOf('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)', { sens: 1, shake: 1, blur: 1, quality: 'medium' });
+      // 느릴 때 안내: 프레임 통계에 넣은 값으로 판단을 본다
+      const hintFor = async (ms) => {
+        const ctx = await L.browser.newContext({ viewport: { width: W, height: H } });
+        const g = await openGame(ctx, 'test=1&clock=manual&seed=7'); await clickStart(g.page);
+        const r = await g.page.evaluate((v) => { const G = window.__bc.game(); if (!G?.frames) return null; G.frames.reset(); for (let i = 0; i < 700; i++) G.frames.add(v); G.pause(); return document.querySelector('#pause .perf-hint')?.innerText || ''; }, ms);
+        extraErrors.push(...g.errors); await ctx.close(); return r;
+      };
+      const slow = await hintFor(30), fast = await hintFor(9);
+      const ok = sw.q === 'low' && llvm.q === 'low' && ms.q === 'low' && gpu.q === 'high' && kept.q === 'medium' && !!sw.hint && !gpu.hint && !!slow && fast === '' && slow !== null;
+      rec('(공5) 처음 품질은 렌더러를 따르고, 느리면 품질 안내가 뜬다', ok,
+        `SwiftShader ${sw.q}${sw.hint ? '(안내 있음)' : ''}, llvmpipe ${llvm.q}, Basic Render ${ms.q}, 이 GPU ${gpu.q}${gpu.hint ? '(안내 있음)' : ''}, 저장된 보통 + SwiftShader → ${kept.q} / 30 ms 프레임 안내 "${(slow || '').slice(0, 60)}", 9 ms 프레임 안내 "${fast || ''}"`);
+    }
+    // (공6) README
+    {
+      const t = fs.existsSync(path.join(ROOT, 'README.md')) ? fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8') : '';
+      const a = /npm run release/.test(t) && /release\//.test(t), b = /플레이 기록/.test(t) && /복사/.test(t);
+      rec('(공6) README: 공개 파일과 플레이 기록 보내는 법', a && b, `공개 파일(npm run release, release/) ${a ? '있음' : '없음'}, 플레이 기록 보내는 법 ${b ? '있음' : '없음'}`);
+    }
+  }
+  if (process.env.CHECK_ONLY === 'release') { await releaseChecks(); return; }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
   if (process.env.CHECK_ONLY === 'difficulty') { await difficultyChecks(); return; }
   if (process.env.CHECK_ONLY === 'feedback') { await feedbackChecks(); return; }
@@ -869,7 +1046,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

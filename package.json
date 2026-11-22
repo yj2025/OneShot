@@ -1,6 +1,6 @@
 {
   "name": "oneshot",
-  "version": "1.0.0",
+  "version": "0.9.0",
   "directories": {
     "doc": "docs"
   },
@@ -15,7 +15,8 @@
     "perf": "node scripts/perf.mjs",
     "audio": "node scripts/audio.mjs",
     "browsers": "node scripts/browsers.mjs",
-    "readme": "node scripts/readme.mjs"
+    "readme": "node scripts/readme.mjs",
+    "release": "node scripts/release.mjs"
   },
   "type": "module",
   "dependencies": {
