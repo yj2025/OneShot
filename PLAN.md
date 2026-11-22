@@ -161,6 +161,10 @@
 - 포인터 잠금은 `lockPointer()` 하나가 맡는다(pointerlockchange·pointerlockerror로 판정, unadjustedMovement 미지원이면 옵션 없이 다시). 잠금이 된 다음에만 메뉴를 닫고 소리를 켠다.
 - 검사: `npm run browsers`(BC_BROWSERS로 브라우저, BC_ONLY로 항목을 고른다). 성능 측정은 BC_CHANNEL로 브라우저를 고른다. BC_GPU=1 node scripts/_combatperf.mjs는 GPU 구간 시간(EXT_disjoint_timer_query_webgl2, src/gputime.js)을 함께 적는다.
 
+## 조작표 (src/controls.js, 2026-11-22 4단계 ③)
+- 게임이 읽는 입력과 그 안내는 조작표 한 곳에서 정한다. 메뉴와 일시정지 화면의 안내(`controlsHTML`), README의 조작 부분(`controlsMarkdown`, `npm run readme`)이 여기서 만들어진다.
+- 조작을 더하거나 바꾸면 표부터 고친다. check의 (안1)이 코드가 읽는 키 이름·마우스 입력과 표를 맞추고, (안3)이 표의 항목마다 실제로 해 본다(항목에 확인이 없으면 실패). (안4)가 README의 조작 부분, `npm run` 명령, 적힌 파일을 확인한다.
+
 ## 소리 (WebAudio, 전부 합성)
 - 총성 = 크랙(노이즈) + 몸체(저음 하강) + 기계음, 공간별 절차 IR 컨볼루션(실외 짧음, 방, 복도, 큰 홀). 근접 총성은 웨이브쉐이퍼로 찌그러짐 + 주변음 덕킹.
 - 재질별 발소리(콘크리트, 자갈, 금속, 나무, 물), 숨소리, 장비 스침, 빠른 회전 시 바람.

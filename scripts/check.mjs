@@ -437,6 +437,141 @@ async function main() {
     }
   }
   if (process.env.CHECK_ONLY === 'quality') { await qualityChecks(); return; }
+  // 2-13. 조작표와 안내(4단계 ③). 조작은 src/controls.js 한 곳에서 정하고, 게임 안 안내와 README의 조작 부분은 그 표에서 만든다
+  //  (안1) 코드가 읽는 입력(키 이름, 좌·우클릭, 휠, 마우스 이동)과 조작표가 같다
+  //  (안2) 메뉴와 일시정지 화면에 조작표의 모든 항목(키와 설명)이 보인다
+  //  (안3) 조작표의 항목마다 그대로 해 보면 적힌 대로 된다. 확인이 없는 항목이 있으면 실패
+  //  (안4) README.md에 실행 방법, 조작, 설정, 확인한 브라우저, 성능, 개발 명령, 알려진 한계가 있고, 조작 부분은 조작표와 같으며, 적힌 npm 명령과 파일이 있다
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 4단계 ③). CHECK_ONLY=controls 이면 이 검사만 돈다
+  async function controlsChecks() {
+    let C = null;
+    try { C = await import('../src/controls.js'); } catch (e) { /* 조작표가 없다 */ }
+    const table = C?.CONTROLS || [];
+    // (안1) 코드가 읽는 입력: input.key('…')·pressed('…'), 그리고 좌클릭(lmb)·우클릭(rmb)·휠(wheel)·마우스 이동(dx, dy)을 읽는 곳
+    {
+      const read = new Set();
+      for (const f of fs.readdirSync(path.join(ROOT, 'src'))) {
+        if (!f.endsWith('.js') || f === 'aiaudit.js' || f === 'controls.js') continue;   // aiaudit는 시험용 입력을 쓰기만 한다
+        const t = fs.readFileSync(path.join(ROOT, 'src', f), 'utf8');
+        for (const m of t.matchAll(/\b(?:input|inp)\.(?:key|pressed)\('(\w+)'\)/g)) read.add(m[1]);
+        if (/\b(?:input|inp)\.lmb\b(?!\s*=(?!=))/.test(t)) read.add('mouse:left');
+        if (/\b(?:input|inp)\.rmb\b(?!\s*=(?!=))/.test(t)) read.add('mouse:right');
+        if (/\b(?:input|inp)\.wheel\b(?!\s*=(?!=))/.test(t)) read.add('mouse:wheel');
+        if (/\b(?:input|inp)\.d[xy]\b(?!\s*[+-]?=(?!=))/.test(t)) read.add('mouse:move');
+      }
+      const listed = new Set(table.flatMap((c) => c.input));
+      const notListed = [...read].filter((k) => !listed.has(k)), notRead = [...listed].filter((k) => !read.has(k));
+      rec('(안1) 코드가 읽는 입력과 조작표가 같다', table.length > 0 && notListed.length === 0 && notRead.length === 0,
+        table.length ? `읽는 입력 ${read.size}개, 표의 입력 ${listed.size}개, 표에 없음 [${notListed.join(', ')}], 읽지 않음 [${notRead.join(', ')}]` : `조작표(src/controls.js)가 없다. 코드가 읽는 입력 ${[...read].join(', ')}`);
+    }
+    const g = await openGame(L.context, 'test=1&clock=manual&seed=11&vp=0,16,3.14159,0');
+    const P = g.page;
+    // (안2) 메뉴와 일시정지 화면의 안내
+    // '계속'은 소리를 다시 켠 뒤(비동기) 판으로 돌아간다. 수동 시계를 넘기기 전에 돌아온 것을 기다린다
+    const waitPlaying = (Pg) => Pg.waitForFunction(() => window.__bc.state().phase === 'playing', null, { timeout: 3000 }).catch(() => {});
+    {
+      const text = (id) => P.evaluate((i) => { const e = document.getElementById(i); return { on: e.classList.contains('on'), t: (e.querySelector('.keys')?.innerText || '').replace(/\s+/g, ' ') }; }, id);
+      await P.waitForSelector('#btn-start', { state: 'visible' });
+      const menu = await text('menu');
+      await clickStart(P);
+      await P.keyboard.press('Escape'); await P.evaluate(() => window.__bc.step(2));
+      const pause = await text('pause');
+      await P.click('#btn-resume'); await waitPlaying(P); await P.evaluate(() => window.__bc.step(2));
+      const norm = (x) => x.replace(/\s+/g, ' ').trim();
+      const miss = (t) => table.filter((c) => !t.includes(norm(c.key)) || !t.includes(norm(c.text))).map((c) => c.id);
+      const mm = miss(menu.t), pm = miss(pause.t);
+      rec('(안2) 메뉴와 일시정지 화면에 조작표의 모든 항목이 보인다', table.length > 0 && menu.on && pause.on && mm.length === 0 && pm.length === 0,
+        table.length ? `메뉴에 없음 [${mm.join(', ')}], 일시정지에 없음 [${pm.join(', ')}] (일시정지 화면 ${pause.on ? '뜸' : '안 뜸'})` : `조작표가 없다. 메뉴 안내 "${menu.t.slice(0, 120)}", 일시정지 안내 "${pause.t.slice(0, 60)}"`);
+    }
+    // (안3) 표의 항목마다 해 본다. 수동 시계라 같은 입력이면 같은 결과다
+    {
+      const step = (n) => P.evaluate((k) => window.__bc.step(k), n);
+      const st = () => P.evaluate(() => { const s = window.__bc.state(); return { ...s.player, shots: s.stats.shotsFired, phase: s.phase }; });
+      const mouse = makeMouse(P, W, H); await mouse.center();
+      const hold = async (code, n) => { await P.keyboard.down(code); await step(n); await P.keyboard.up(code); };
+      const fwdOf = (a, b) => { const dx = b.x - a.x, dz = b.z - a.z; return { f: -Math.sin(a.yaw) * dx - Math.cos(a.yaw) * dz, r: Math.cos(a.yaw) * dx - Math.sin(a.yaw) * dz }; };
+      const TESTS = {
+        async move() {
+          const out = []; let ok = true;
+          for (const [code, ax, sign] of [['KeyW', 'f', 1], ['KeyS', 'f', -1], ['KeyD', 'r', 1], ['KeyA', 'r', -1]]) {
+            const a = await st(); await hold(code, 40); await step(20); const b = await st(); const d = fwdOf(a, b)[ax] * sign;
+            out.push(`${code.slice(3)} ${d.toFixed(2)} m`); if (!(d > 0.4)) ok = false;
+          }
+          return [ok, out.join(', ')];
+        },
+        async look() { const a = await st(); await mouse.move(160, 0); await step(30); const b = await st(); const d = Math.abs(b.yaw - a.yaw); return [d > 0.1, `몸 방향 ${d.toFixed(2)} rad`]; },
+        async fire() {
+          await P.keyboard.press('Digit1'); await step(70);
+          let a = await st(); await P.mouse.down(); await step(30); await P.mouse.up(); await step(20); let b = await st(); const rifle = b.shots - a.shots;
+          await P.keyboard.press('Digit2'); await step(70);
+          a = await st(); await P.mouse.down(); await step(30); await P.mouse.up(); await step(20); b = await st(); const pistol = b.shots - a.shots;
+          await P.keyboard.press('Digit1'); await step(70);
+          return [rifle >= 3 && pistol === 1, `0.5초 누름: 소총 ${rifle}발, 권총 ${pistol}발`];
+        },
+        async ads() {
+          await P.mouse.down({ button: 'right' }); await step(45); const a = await st(); const sc = await P.evaluate(() => window.__bc.scope()); await P.mouse.up({ button: 'right' }); await step(45); const b = await st();
+          return [a.ads > 0.8 && sc.on && b.ads < 0.2, `누른 동안 조준 ${a.ads.toFixed(2)}, 조준경 ${sc.on}, 놓은 뒤 ${b.ads.toFixed(2)}`];
+        },
+        async reload() { await P.mouse.down(); await step(10); await P.mouse.up(); await step(20); await P.keyboard.press('KeyR'); await step(5); const a = await st(); await step(200); const b = await st(); return [a.reloading && !b.reloading, `R 뒤 재장전 중 ${a.reloading}, 3초 뒤 ${b.reloading}`]; },
+        async sprint() {
+          await P.keyboard.down('KeyW'); await step(40); const w = (await st()).speed;
+          await P.keyboard.down('ShiftLeft'); await step(40); const r = (await st()).speed;
+          await P.keyboard.up('ShiftLeft'); await P.keyboard.up('KeyW'); await step(40);
+          return [r > w * 1.6, `걷기 ${w.toFixed(2)}, 달리기 ${r.toFixed(2)} m/s`];
+        },
+        async crouch() { const a = await st(); await P.keyboard.press('KeyC'); await step(50); const b = await st(); await P.keyboard.press('KeyC'); await step(50); const c = await st(); return [a.eye - b.eye > 0.2 && Math.abs(c.eye - a.eye) < 0.05, `카메라 높이 ${a.eye.toFixed(2)} → C ${b.eye.toFixed(2)} → C ${c.eye.toFixed(2)} m`]; },
+        async jump() {
+          let top0 = 0, top1 = 0;
+          for (const [ms, k] of [[50, 0], [400, 1]]) {
+            await step(40); const y0 = (await st()).y; let top = y0;
+            await P.keyboard.down('Space'); for (let i = 0; i < Math.round(ms / 1000 * 60); i++) { await step(1); top = Math.max(top, (await st()).y); }
+            await P.keyboard.up('Space'); for (let i = 0; i < 60; i++) { await step(1); top = Math.max(top, (await st()).y); }
+            if (k) top1 = top - y0; else top0 = top - y0;
+          }
+          return [top1 > 0.3 && top0 < top1 * 0.8, `짧게 ${top0.toFixed(2)} m, 길게 ${top1.toFixed(2)} m`];
+        },
+        async parkour() {
+          const q = await openGame(L.context, 'test=1&clock=manual&seed=11&view=13'); const Q = q.page; await clickStart(Q);
+          const s1 = (n) => Q.evaluate((k) => window.__bc.step(k), n), sq = () => Q.evaluate(() => window.__bc.state().player);
+          await s1(20); const a = await sq();
+          await Q.keyboard.down('KeyW'); await s1(12); await Q.keyboard.press('Space'); await s1(8); await Q.keyboard.press('Space');
+          let kind = null; for (let i = 0; i < 120; i++) { await s1(1); const p = await sq(); kind = kind || p.parkour; }
+          await Q.keyboard.up('KeyW'); await s1(20); const b = await sq();
+          g.errors.push(...q.errors); g.external.push(...q.external); await Q.close();
+          return [!!kind && b.z < a.z - 1.2, `${kind || '하지 않음'}, 방벽 앞 z ${a.z.toFixed(2)} → ${b.z.toFixed(2)}`];
+        },
+        async weapon() { await P.keyboard.press('Digit2'); await step(70); const a = await st(); await P.keyboard.press('Digit1'); await step(70); const b = await st(); return [a.weapon === 'pistol' && b.weapon === 'rifle', `2 → ${a.weapon}, 1 → ${b.weapon}`]; },
+        // 휠 사건은 보낸 뒤 한 화면 주기쯤 뒤에 들어온다. 들어온 것을 보고 시계를 넘긴다
+        async wheel() {
+          const spin = async () => { await P.mouse.wheel(0, 120); await P.waitForFunction(() => window.__bc.game().input.wheel !== 0, null, { timeout: 2000 }).catch(() => {}); };
+          const a = await st(); await spin(); await step(70); const b = await st(); await spin(); await step(70); const c = await st(); return [b.weapon !== a.weapon && c.weapon === a.weapon, `${a.weapon} → 휠 ${b.weapon} → 휠 ${c.weapon}`]; },
+        async pause() { await P.keyboard.press('Escape'); await step(2); const a = await st(); const on = await P.evaluate(() => document.getElementById('pause').classList.contains('on')); await P.click('#btn-resume'); await waitPlaying(P); await step(2); const b = await st(); return [a.phase === 'paused' && on && b.phase === 'playing', `Esc → ${a.phase}(일시정지 화면 ${on ? '뜸' : '안 뜸'}), 계속 → ${b.phase}`]; },
+      };
+      const out = [], bad = [];
+      for (const c of table) {
+        const t = TESTS[c.id];
+        if (!t) { bad.push(c.id); out.push(`${c.id}: 확인 없음`); continue; }
+        const [ok, d] = await t(); if (!ok) bad.push(c.id); out.push(`${c.key} ${ok ? '됨' : '안 됨'}(${d})`);
+      }
+      rec('(안3) 조작표의 항목마다 해 보면 적힌 대로 된다', table.length > 0 && bad.length === 0, table.length ? `${bad.length ? '안 됨 [' + bad.join(', ') + '] / ' : ''}${out.join(' / ')}` : '조작표가 없다');
+    }
+    extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close();
+    // (안4) README
+    {
+      const f = path.join(ROOT, 'README.md'), has = fs.existsSync(f), t = has ? fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n') : '';
+      const need = ['실행', '조작', '설정', '브라우저', '성능', '개발', '한계'];
+      const heads = [...t.matchAll(/^#{2,3} (.+)$/gm)].map((m) => m[1]);
+      const missH = need.filter((w) => !heads.some((h) => h.includes(w)));
+      const blk = t.match(/<!-- controls:start -->\n([\s\S]*?)<!-- controls:end -->/);
+      const same = !!(blk && C?.controlsMarkdown && blk[1].trim() === C.controlsMarkdown().trim());
+      const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).scripts;
+      const cmds = [...new Set([...t.matchAll(/npm run ([\w:-]+)/g)].map((m) => m[1]))], missC = cmds.filter((c) => !pkg[c]);
+      const files = [...new Set([...t.matchAll(/`((?:src|scripts|docs|dist|local)\/[\w./-]+|[A-Z]+\.md)`/g)].map((m) => m[1]))], missF = files.filter((x) => !fs.existsSync(path.join(ROOT, x)));
+      rec('(안4) README가 있고 조작표·명령·파일과 맞다', has && missH.length === 0 && same && missC.length === 0 && missF.length === 0,
+        has ? `빠진 절 [${missH.join(', ')}], 조작 부분 ${same ? '조작표와 같음' : blk ? '조작표와 다름(npm run readme로 다시 만든다)' : '표시(controls:start/end) 없음'}, 명령 ${cmds.length}개 중 없음 [${missC.join(', ')}], 파일 ${files.length}개 중 없음 [${missF.join(', ')}]` : 'README.md가 없다');
+    }
+  }
+  if (process.env.CHECK_ONLY === 'controls') { await controlsChecks(); return; }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
   if (process.env.CHECK_ONLY === 'difficulty') { await difficultyChecks(); return; }
   if (process.env.CHECK_ONLY === 'feedback') { await feedbackChecks(); return; }
@@ -734,7 +869,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

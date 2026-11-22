@@ -1,4 +1,5 @@
 // 잿빛 훈련장 — 바디캠 스타일 1인칭 슈터
+import { controlsHTML } from './controls.js';
 import { GpuTimer } from './gputime.js';
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
@@ -246,6 +247,8 @@ class Game {
   }
 
   bindUI() {
+    // 조작 안내(메뉴와 일시정지)는 조작표(src/controls.js)에서 만든다
+    for (const el of document.querySelectorAll('.keys')) el.innerHTML = controlsHTML();
     const S = this.settings;
     const sync = () => {
       $('set-sens').value = S.sens; $('val-sens').textContent = (+S.sens).toFixed(2);

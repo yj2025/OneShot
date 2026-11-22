@@ -17,8 +17,10 @@
   button:hover { background: #30363a; }
   button.primary { background: #5a3b18; border-color: #8a5a22; }
   button.primary:hover { background: #6d4820; }
-  .keys { font-size: 12.5px; color: #8a9096; line-height: 1.75; margin-top: 18px; border-top: 1px solid #23272a; padding-top: 14px; }
+  .keys { font-size: 12.5px; color: #8a9096; line-height: 1.5; margin-top: 18px; border-top: 1px solid #23272a; padding-top: 12px; }
+  .keys .k { display: grid; grid-template-columns: 88px 1fr; gap: 10px; padding: 2px 0; } .keys span { word-break: keep-all; }
   .keys b { color: #c9ced2; font-weight: 500; }
+  .panel { max-height: calc(100vh - 32px); overflow-y: auto; }
   #loading .bar { width: 100%; height: 6px; background: #22262a; margin-top: 16px; }
   #loading .fill { height: 100%; width: 0%; background: #b07a34; transition: width 0.1s; }
   #loading .msg { font-size: 13px; color: #8a9096; margin-top: 10px; min-height: 18px; }
@@ -50,10 +52,7 @@
   <button id="btn-start" class="primary">훈련 시작</button>
   <button id="btn-settings">설정</button>
   <div class="lock-note"></div>
-  <div class="keys">
-    <b>WASD</b> 이동 · <b>마우스</b> 조준 · <b>좌클릭</b> 발사 · <b>우클릭</b> 견착 조준<br>
-    <b>R</b> 재장전 · <b>Shift</b> 달리기 · <b>C</b> 앉기 · <b>1 / 2</b> 소총 / 권총 · <b>Esc</b> 일시정지
-  </div>
+  <div class="keys"></div>
 </div></div>
 
 <div id="pause" class="screen"><div class="panel">
@@ -63,6 +62,7 @@
   <button id="btn-settings2">설정</button>
   <button id="btn-quit">처음부터</button>
   <div class="lock-note"></div>
+  <div class="keys"></div>
 </div></div>
 
 <div id="settings" class="screen"><div class="panel">
