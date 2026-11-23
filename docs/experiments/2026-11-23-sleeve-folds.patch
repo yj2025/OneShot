@@ -1,0 +1,184 @@
+diff --git a/src/hands.js b/src/hands.js
+index 915d6d1..02856c8 100644
+--- a/src/hands.js
++++ b/src/hands.js
+@@ -295,7 +295,8 @@ function buildRightHandData() {
+     for (let s = 1; s <= 5; s++) { const dd = 0.0035 * s; occ += Math.max(0, dd - field(p.x + n.x * dd, p.y + n.y * dd, p.z + n.z * dd)) / Math.pow(2, s); }
+     const ao = Math.max(0.3, 1 - occ * 95);
+     color[v * 3] = color[v * 3 + 1] = color[v * 3 + 2] = c * ao;
+-    // 매끈한 면(materials.js aGloss): 합성 가죽 손바닥과 손끝(0.62, 0.66), 손등 보호대와 마디 덧댐(0.45)은 천이 아니라 정반사가 있다
++    // 매끈한 면(materials.js aGloss): 합성 가죽 손바닥과 손끝(0.62, 0.66), 손등 보호대와 마디 덧댐(0.45)은 천이 아니라 정반사가 있다.
++    // 손등(1.0)에도 반쯤 매끈한 반사를 넣어 봤다(총과 손 묶음, 2026-11-23). A/B 79에서 판정자들이 기준선 쪽 장갑에 '손가락 마디가 보인다'고 적어 되돌렸다
+     gloss[v] = c === 0.62 || c === 0.66 || c === 0.45 ? 1 : 0;
+     // 천 무늬 좌표: 바인드 포즈 위치를 가장 큰 노멀 축으로 투영
+     const ax = Math.abs(n.x), ay = Math.abs(n.y);
+diff --git a/src/weapons.js b/src/weapons.js
+index f8cbdac..2bd251d 100644
+--- a/src/weapons.js
++++ b/src/weapons.js
+@@ -1,7 +1,7 @@
+ // 1인칭 총과 팔: 절차 모델, 반동·흔들림·재장전 애니메이션 (매번 조금씩 다르게)
+ import * as THREE from 'three';
+ import { bcMaterial, markEdges } from './materials.js';
+-import { noise1 } from './rng.js';
++import { noise1, fbm } from './rng.js';
+ import { fabricMaps } from './fabric.js';
+ import { buildScope, SCOPE } from './scope.js';
+ import { bakeSelfOcclusion } from './selfocc.js';
+@@ -29,48 +29,103 @@ function cylPart(group, mat, r, len, pos, axis = 'z', seg = 12, r2) {
+   const m = new THREE.Mesh(g, mat); m.position.set(...pos); group.add(m); return m;
+ }
+ 
+-// 소매(팔뚝): 팔꿈치(y 0)에서 손목(y 1)까지. 반지름은 실제 치수(m)이고 길이만 placeLimb가 늘린다.
+-// 팔뚝 단면은 납작한 타원(가로가 넓다)이고 팔꿈치 쪽 3분의 1이 근육으로 부푼다. 소매는 팔보다 1.5~2 cm 헐겁다.
+-// 주름(2026-11-17 다시 씀): 이전 주름은 손목 쪽 고리만 1.3 cm였고 팔 전체의 주름은 4.5 mm라, 렌즈 앞 흐림을 걷어도 화면에서는 매끈한 원통이었다.
+-//  ① 손목 쪽 겹친 주름: 장갑 소맷부리가 소매를 밀어 올려 생긴다. 고리가 비스듬하고 둘레를 다 돌지 않고 끊긴다(깊이 최대 1.8 cm, 골이 날카롭고 마루가 둥글다)
+-//  ② 비틀린 큰 주름 두 줄: 소총을 받친 팔뚝이 안으로 돌아(회내) 팔꿈치에서 손목으로 감겨 내려온다(깊이 1.5 cm)
+-//  ③ 팔꿈치 쪽 접힘(깊이 1 cm) ④ 처짐: 헐거운 천이 한쪽으로 늘어진다 ⑤ 솔기: 팔 바깥쪽을 따라 박음질한 두 겹 솔기(폭 6 mm, 2 mm 솟음)와 양옆 박음질 골
++// 팔의 치수 표(둘레, m). 성인 남성 평균에 가까운 값이다. 소매와 팔꿈치는 반지름을 여기서만 얻는다(총과 손 묶음, 2026-11-23).
++// 전에는 소매 반지름을 손으로 정해(팔뚝 소매 지름 팔꿈치 13·손목 10 cm에 주름 ±1.8 cm) 손목 쪽이 실제의 1.6배였고, critic 38~49가
++// '부푼 고리', '점토', '진흙을 빚은 소매'라 적었다. 검사 (손1)이 그린 소매의 폭을 몸 치수와 대조한다(check.mjs에 따로 적은 같은 값).
++//  ease: 옷의 여유(둘레). 몸에 붙는 셔츠(5 cm)는 A/B 79에서 0–49('가는 관, 막대'), 겉옷 재킷(9~10 cm)은 A/B 80에서 5–31로 졌다.
++//  판정자 넷 중 셋이 두툼한 소매를 '실제 재킷'으로 골라, 굵기는 이전(손으로 정한 값)과 같은 두툼한 겉옷(15~17 cm)으로 둔다
++//  cuff: 손목 쪽 소매 끝 둘레(장갑 소맷부리는 둘레 약 0.19~0.2 m에 가로 7 cm라 그것을 덮고, 재킷 소맷부리는 헐겁다)
++export const ARM = { wrist: 0.175, foreMax: 0.29, elbow: 0.27, upper: 0.32, shoulder: 0.35, ease: { fore: 0.17, upper: 0.15 }, cuff: 0.34 };
++const rOf = (c) => c / (2 * Math.PI);
++// 소매 하나: y 0(몸 쪽 끝)에서 y 1(먼 끝)까지. 반지름은 실제 치수(m)이고 길이만 placeLimb가 늘린다. len은 실제 길이(주름 간격을 m로 정한다).
++//  kind 'fore'(팔꿈치 → 손목), 'upper'(어깨 → 팔꿈치)
++// 주름은 천이 남는 곳에만 생긴다(원인별 주름). 전에는 손목 쪽 고리(깊이 1.8 cm), 비틀림(1.5 cm), 팔꿈치 접힘(1 cm)을 길이 전체에 고르게 둘러
++// 바람 넣은 튜브처럼 읽혔다. 이제 주름 하나하나를 '접힌 선'으로 두고, 선마다 솟은 마루(폭 8~10 mm)와 한쪽의 좁은 골(겹친 그늘)을 만든다.
++// 폭 5 mm로 했더니 렌즈 0.2~0.4 m 앞의 초점 흐림에 지워져 매끈한 관으로 보였다
++//  ① 손목에 쌓인 천: 장갑 소맷부리가 소매를 밀어 올려 손목 쪽 12 cm 안 아무 데나 비스듬한 접힘 다섯~일곱 줄. 둘레의 35~85%만 돌고 끊긴다(마루 8~14 mm, 폭 7~13 mm)
++//  ② 팔꿈치 안쪽의 압축: 굽힌 팔의 안쪽 한쪽 8 cm 안에 짧은 호 서너 줄(5~8 mm)
++//  ③ 비틀림: (뺐다, 4차) 팔뚝이 돌아 감기는 긴 접힘 두 줄은 규칙적인 사선 줄무늬로 읽혔다
++//  ④ 처짐: 헐거운 천이 아래로 늘어진다(4 mm)와 넓은 물결(±2.5 mm) ⑤ 솔기: 팔 바깥쪽 두 겹 솔기(폭 6 mm, 2 mm 솟음)와 양옆 박음질 골
++//  ⑥ 잔 구김: 노이즈 등고선을 금으로(깊이 1.4 mm, 끝 쪽은 둘레를 따라 진하게) ⑦ 큰 접힘: 노이즈 마루(최대 7 mm, 끝 쪽이 깊다)
+ // 접힌 골과 솔기 옆은 정점 색으로 어둡게 칠한다(천이 겹친 그늘, 화면 공간 차폐는 0.7 m 안을 건너뛴다)
+-function sleeveGeo(rElbow, rWrist, seed) {
+-  const g = new THREE.CylinderGeometry(1, 1, 1, 120, 110, true); g.translate(0, 0.5, 0);
++function sleeveGeo(kind, seed) {
++  const fore = kind === 'fore', len = fore ? 0.27 : 0.31;
++  // 잔 구김(폭 2~3 mm)이 보이려면 정점 간격이 1.5 mm 안팎이어야 한다. 팔뚝은 화면에 가장 크게 들어온다
++  const g = new THREE.CylinderGeometry(1, 1, 1, fore ? 168 : 144, fore ? 190 : 150, true); g.translate(0, 0.5, 0);
+   const p = g.attributes.position, col = new Float32Array(p.count * 3);
+   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+-  const aSeam = (seed * 1.7) % (Math.PI * 2) - Math.PI, aDown = aSeam + 2.2;
+   const angD = (a, b) => { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; };
++  const rnd = (() => { let t = Math.floor(seed * 1000) + 7; return () => { t = (t * 1103515245 + 12345) & 0x7fffffff; return t / 0x7fffffff; }; })();
++  const aSeam = (seed * 1.7) % (Math.PI * 2) - Math.PI, aDown = aSeam + 2.2, aIn = aSeam + Math.PI * 0.9;
++  // 접힌 선: 중심 높이 y0(정규화), 기울기 tilt(둘레를 돌며 y가 바뀌는 양), 시작 각과 호의 길이, 마루 높이 amp(m), 골이 있는 쪽 side(±1)
++  const folds = [];
++  const cuffEnd = fore ? 1 : null, elbEnd = fore ? 0 : 1;
++  if (fore) {
++    // 4차(A/B 82): 권총 장면에서 '길고 곧은 관'으로 읽혀 기준선(손목에 겹겹이 뭉친 천)에 졌다. 뭉침을 손목 12 cm 안 다섯~일곱 줄,
++    //  마루 8~14 mm로 키운다. 간격은 손목에 가까울수록 촘촘하고(제곱 분포) 자리와 기울기가 제각각이라 같은 고리로 되풀이되지 않는다
++    const n = 5 + Math.floor(rnd() * 3);
++    for (let i = 0; i < n; i++) folds.push({ y0: 1 - (0.012 + Math.pow(rnd(), 1.6) * 0.11) / len, tilt: (rnd() - 0.5) * 0.2, a0: rnd() * Math.PI * 2, arc: Math.PI * 2 * (0.35 + rnd() * 0.5), amp: 0.008 + rnd() * 0.006, w: 0.007 + rnd() * 0.006, side: rnd() < 0.5 ? 1 : -1 });
++  }
++  { // 팔꿈치 안쪽(위팔은 먼 끝, 팔뚝은 몸 쪽 끝)
++    const n = 3 + Math.floor(rnd() * 2);
++    for (let i = 0; i < n; i++) { const d = (0.01 + rnd() * 0.07) / len; folds.push({ y0: elbEnd ? 1 - d : d, tilt: (rnd() - 0.5) * 0.14, a0: aIn - 1.1 + (rnd() - 0.5) * 0.8, arc: 1.6 + rnd() * 1.0, amp: 0.0065 + rnd() * 0.004, w: 0.007 + rnd() * 0.005, side: rnd() < 0.5 ? 1 : -1 }); }
++  }
++  // ③ 비틀림 두 줄은 뺐다(4차). A/B 81·82의 판정자가 새 빌드 쪽 흠으로 '같은 간격의 사선 줄무늬', 'V자 띠가 일정하게 반복'을 적었다
++  const twists = [];
++  // 5차(A/B 82·83): 원인이 있는 끝에만 주름을 두니 팔뚝 가운데가 매끈한 '길고 곧은 관'으로 읽혀 기준선(길이 전체에 고리)에 졌다.
++  //  길이 전체에 짧은 호를 흩어 둔다. 자리, 기울기(사선), 호 길이, 높이가 제각각이라 같은 고리가 되풀이되지 않는다
++  //  6차(A/B 84): 사선 7~9줄이 서로 엇갈려 'X자 줄무늬, 칠한 격자 무늬'로 읽혔다. 줄 수를 넷~다섯으로 줄이고 기울기를 낮춰 엇갈리지 않게,
++  //  폭 12~18 mm·마루 7~11 mm로 윤곽이 울퉁불퉁해지게 하고, 골의 그늘(정점 색)은 반으로 줄인다(칠한 무늬가 아니라 형태로 보이게)
++  //  7차(A/B 85): 기준선이 이긴 7쌍 중 5쌍이 팔뚝을 숨긴 novm 장면(위팔만 보인다)이었다. 위팔에는 길이 전체의 접힘을 두지 않는다
++  if (fore) { const n = 4 + Math.floor(rnd() * 2);
++    for (let i = 0; i < n; i++) folds.push({ y0: 0.14 + (i + 0.25 + rnd() * 0.5) / n * 0.72, tilt: (rnd() - 0.5) * 0.16, a0: rnd() * Math.PI * 2, arc: Math.PI * 2 * (0.3 + rnd() * 0.35), amp: 0.007 + rnd() * 0.004, w: 0.012 + rnd() * 0.006, side: rnd() < 0.5 ? 1 : -1, dark: 0.5 }); }
++  const ridge = (dm, w, side) => Math.exp(-((dm / w) ** 2)) - 0.75 * Math.exp(-(((dm - side * 1.15 * w) / (0.55 * w)) ** 2));
++  const rA = fore ? rOf(ARM.elbow + ARM.ease.fore) : rOf(ARM.shoulder + ARM.ease.upper), rB = fore ? rOf(ARM.cuff) : rOf(ARM.elbow + ARM.ease.upper);
++  const bulge = fore ? rOf(ARM.foreMax + ARM.ease.fore) - rA * 0.93 : rOf(ARM.upper + ARM.ease.upper) - (rA + rB) / 2;
++  const ex = fore ? 1.05 : 1.03, ez = 2 - ex;
+   for (let i = 0; i < p.count; i++) {
+     const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(z, x);
+-    let r = (rElbow + 0.004) + (rWrist + 0.006 - rElbow - 0.004) * Math.pow(y, 0.8);
+-    r *= 1 + 0.07 * Math.exp(-Math.pow((y - 0.22) / 0.18, 2));
+-    const wW = sm(0.5, 0.92, y), wE = 1 - sm(0.0, 0.3, y), wMid = sm(0.05, 0.3, y) * (1 - sm(0.75, 0.95, y));
+-    // ① 손목 쪽 겹친 주름
+-    const ph = y * 24 + Math.sin(a * 2 + seed) * 1.5 + Math.sin(a * 3 - seed * 1.7) * 0.8 + noise1(a * 1.9 + y * 4 + seed * 3, 11) * 1.6;
+-    const ring = Math.pow(Math.abs(Math.sin(ph)), 0.35) - 0.68;
+-    const ringAmp = 0.018 * (0.45 + 0.55 * (0.5 + 0.5 * noise1(a * 2.3 + y * 6 + seed, 23))) * wW;
+-    // ② 비틀린 큰 주름: 마루는 넓고 골은 좁다
+-    const tw = 0.5 + 0.5 * Math.sin(a * 2 + y * 7.5 + seed * 2.1 + 0.9 * noise1(y * 5 + seed, 37));
+-    const twist = Math.pow(tw, 0.55) - 0.62;
+-    const tw2 = Math.sin(a * 5 - y * 17 + seed + noise1(a * 3 + y * 9, 41) * 1.2);
+-    // ③ 팔꿈치 쪽 접힘
+-    const elb = Math.pow(Math.abs(Math.sin(y * 30 + a * 1.5 + seed * 0.3 + noise1(a * 2 + seed, 53))), 0.45) - 0.64;
+-    // ④ 처짐
+-    const sag = Math.pow(Math.max(0, Math.cos(angD(a, aDown))), 2);
+-    // ⑤ 솔기
++    // 바탕 단면: 몸 쪽에서 먼 쪽으로 가늘어지고 근육 자리가 부푼다
++    let r = rB + (rA - rB) * Math.pow(1 - y, fore ? 1.3 : 1.0) + bulge * Math.exp(-(((y - (fore ? 0.2 : 0.45)) / (fore ? 0.22 : 0.3)) ** 2));
++    let h = 0, valley = 0, crest = 0;
++    for (const f of folds) {
++      const da = angD(a, f.a0 + f.arc / 2), half = f.arc / 2;
++      const m = 1 - sm(half * 0.7, half, Math.abs(da));                 // 호의 끝에서 사라진다
++      if (m <= 0) continue;
++      const dm = (y - f.y0 - f.tilt * Math.sin(a + f.a0)) * len;
++      const k = ridge(dm, f.w, f.side) * m * (0.6 + 0.4 * noise1(a * 2.1 + f.a0 * 3, 61));
++      // 천은 바깥으로 접혀 솟는다. 골은 겹친 그늘(정점 색)이고 안쪽으로는 조금만 들어간다(장갑 소맷부리가 뚫고 나오지 않게)
++      h += (k > 0 ? k : k * 0.3) * f.amp; if (k > 0) crest += k * m; else valley += -k * m * 1.6 * (f.dark ?? 1);
++    }
++    for (const t of twists) {
++      // 감기는 선: 팔꿈치 쪽에서 손목 쪽으로 각이 turn만큼 돈다. 가운데에서 가장 깊고 양끝에서 사라진다
++      const w = sm(0.08, 0.3, y) * (1 - sm(0.75, 0.92, y));
++      const da = angD(a, t.a0 + t.turn * y) * r;                          // 둘레 방향 거리(m)
++      const k = ridge(da, 0.010, 1) * w;
++      h += (k > 0 ? k : k * 0.3) * t.amp; if (k > 0) crest += k * 0.6; else valley += -k * 1.2;
++    }
++    // ⑦ 큰 접힘: 둘레 쪽으로 늘인 노이즈의 마루(폭 1.2~1.8 cm, 높이 최대 7 mm). 간격과 방향이 자리마다 달라 같은 고리가 되풀이되지 않는다.
++    //  기준선의 고리 주름은 '타이어를 쌓은 듯', '코일처럼'(A/B 79 판정 3), 고리를 없앤 가는 소매는 '매끈한 관'이었다
++    const endB = Math.max(fore ? sm(0.55, 0.95, y) : 0, sm(0.35, 0.0, elbEnd ? 1 - y : y));
++    const BU = 6, bu = ((a / (2 * Math.PI)) + 0.5) * BU, bv = y * len / 0.028 + seed * 1.7;
++    const bn = fbm(bu * 0.55 + 1.2 * noise1(bv * 0.45 + seed, 91), bv + 0.9 * noise1(a * 1.1 + seed * 2, 93), BU, 2, Math.floor(seed * 10) + 11) * 2 - 1;
++    const bigA = 0.0025 + 0.004 * endB;
++    if (bn > 0) { const k = Math.pow(bn, 1.3); h += k * bigA; crest += k * 0.5; } else { h += bn * 0.25 * bigA; valley += Math.pow(-bn, 2) * 0.9 * (0.5 + 0.5 * endB); }
++    // ⑥ 잔 구김: 노이즈의 등고선(값이 가운데를 지나는 선)을 접힌 금으로 쓴다. 끝(손목, 팔꿈치) 가까이에서는 금이 둘레를 따라 돌고 진하며,
++    //  가운데에서는 비스듬하고 옅다. 큰 주름만 두면 렌즈 앞 0.2~0.4 m에서 고무 관처럼 매끈하게 읽혔다
++    const endW = Math.max(fore ? sm(0.72, 0.97, y) : 0, sm(0.2, 0.0, elbEnd ? 1 - y : y) * 0.8);
++    const PU = 7, cu = ((a / (2 * Math.PI)) + 0.5) * PU * (1 - 0.45 * endW), cv = y * len / 0.035 * (1 + 1.6 * endW) + cu * 0.35 * (1 - endW);
++    const cn = fbm(cu + 0.6 * noise1(cv * 0.7 + seed, 83), cv, PU, 3, Math.floor(seed * 10) + 3) - 0.5;
++    const crease = Math.pow(Math.max(0, 1 - Math.abs(cn) * 10), 2) * (0.45 + 0.55 * endW);
++    h -= crease * 0.0014; valley += crease * 0.55;
++    const sag = Math.pow(Math.max(0, Math.cos(angD(a, aDown))), 2) * sm(0.1, 0.4, y) * (1 - sm(0.7, 0.95, y));
+     const ds = angD(a, aSeam), seam = Math.exp(-Math.pow(ds / 0.05, 2)), stitch = Math.exp(-Math.pow((Math.abs(ds) - 0.085) / 0.022, 2));
+-    r += ring * ringAmp + twist * 0.015 * (0.35 + 0.65 * wMid) + tw2 * 0.0022 + elb * 0.010 * wE + sag * 0.006 * (1 - 0.6 * wW)
+-      + seam * 0.002 - stitch * 0.0009;
+-    r += Math.sin(a * 2 + seed * 0.7) * 0.0025;
+-    if (y > 0.965) r += (y - 0.965) * 0.22 + Math.sin(a * 4 + seed) * 0.0012;
+-    p.setXYZ(i, x * r * 1.06, y, z * r * 0.94);
+-    // 골의 그늘: 접힘이 깊을수록 어둡다. 솔기 옆 박음질 골도 어둡다
+-    const valley = Math.max(0, -ring) * (ringAmp / 0.018) * 1.4 + Math.max(0, -twist) * 0.9 * (0.35 + 0.65 * wMid) + Math.max(0, -elb) * wE * 1.1 + Math.max(0, -tw2) * 0.12;
+-    // 마루는 조금 밝다(바래고 닳은 천). 평균은 1 근처라 재질 표의 반사율은 그대로다
+-    const crest = Math.max(0, twist) * (0.35 + 0.65 * wMid) + Math.max(0, ring) * (ringAmp / 0.018) * 0.6;
+-    const c = Math.max(0.35, 1 - valley * 0.95) * (1 - stitch * 0.25) * (1 + seam * 0.06) * (1 + crest * 0.18);
++    // 늘어진 천의 넓은 물결: 둘레와 길이로 천천히 바뀌는 ±2.5 mm(완전한 원기둥으로 보이지 않게)
++    const drape = noise1(a * 1.3 + y * 3.1 + seed * 5, 71) * 0.0025;
++    r += h + drape + sag * 0.004 + seam * 0.002 - stitch * 0.0009 + Math.sin(a * 2 + seed * 0.7) * 0.0012;
++    if (fore && y > 0.975) r += (y - 0.975) * 0.12;                        // 소매 끝단이 조금 벌어진다
++    p.setXYZ(i, x * r * ex, y, z * r * ez);
++    const c = Math.max(0.35, 1 - valley * 1.1) * (1 - stitch * 0.25) * (1 + seam * 0.06) * (1 + Math.min(1, crest) * 0.12);
+     col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = c;
+   }
+   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+@@ -421,12 +476,14 @@ export class Viewmodel {
+     this.gunHolder.add(this.handR, this.handL);
+     for (const k in this.models) this.models[k].grips = fitGrips(this.models[k]);
+     const sleeveMat = this.M.sleeve;
+-    this.foreR = new THREE.Mesh(sleeveGeo(0.066, 0.05, 1.3), sleeveMat); this.foreL = new THREE.Mesh(sleeveGeo(0.066, 0.05, 4.1), sleeveMat);
++    this.foreR = new THREE.Mesh(sleeveGeo('fore', 1.3), sleeveMat); this.foreL = new THREE.Mesh(sleeveGeo('fore', 4.1), sleeveMat);
+     // 위팔(어깨 → 팔꿈치)과 팔꿈치. 위팔 소매의 손목 쪽 겹친 주름은 팔꿈치 안쪽에 몰리는 접힘이 된다
+-    this.upR = new THREE.Mesh(sleeveGeo(0.074, 0.066, 2.7), sleeveMat); this.upL = new THREE.Mesh(sleeveGeo(0.074, 0.066, 5.9), sleeveMat);
+-    const eg = new THREE.SphereGeometry(0.072, 48, 32); eg.scale(1.06, 1, 0.94);
++    this.upR = new THREE.Mesh(sleeveGeo('upper', 2.7), sleeveMat); this.upL = new THREE.Mesh(sleeveGeo('upper', 5.9), sleeveMat);
++    // 팔꿈치: 두 소매가 만나는 자리를 메우는 공. 지름은 팔꿈치 둘레 + 위팔 소매의 여유에서
++    const eg = new THREE.SphereGeometry(rOf(ARM.elbow + ARM.ease.upper), 48, 32); eg.scale(1.03, 1, 0.97);
+     eg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(eg.attributes.position.count * 3).fill(0.9), 3));
+     this.elR = new THREE.Mesh(eg, sleeveMat); this.elL = new THREE.Mesh(eg, sleeveMat);
++    // 어깨 쪽 소매 끝을 막는 공은 넣었다가 뺐다(총과 손 묶음 5차). 넘기 전에 짚을 때 렌즈 앞에 큰 검은 원반으로 보였다(A/B 82·83 '둥근 원반')
+     this.arms = [this.foreR, this.foreL, this.upR, this.upL, this.elR, this.elL];
+     scene.add(...this.arms);
+     for (const m of this.arms) m.frustumCulled = false;

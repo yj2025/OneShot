@@ -889,6 +889,17 @@ class Game {
       vmTune(o) { g.vm.tune = o || null; },
       // 살펴보기용: 지금 프레임의 팔(카메라 기준 어깨, 팔꿈치, 손목, m)
       vmArms() { const a = g.vm.armsCam; if (!a) return null; const r = (v) => [v.x, v.y, v.z].map((x) => +x.toFixed(3)); const f = (k, w) => ({ s: r(a[k].shoulder), e: r(a[k].elbow), w: r(w), ik: +a[k].ik.toFixed(2), reach: +a[k].reach.toFixed(3), near: +a[k].near.toFixed(3) }); const D = g.vm.armsDrawn, dr = (k) => ({ s: r(D[k].s), e: r(D[k].e), w: r(D[k].w), up: D[k].up, upper: +D[k].s.distanceTo(D[k].e).toFixed(3), fore: +D[k].e.distanceTo(D[k].w).toFixed(3) }); return { R: { ...f('R', a.wR), drawn: dr('R') }, L: { ...f('L', a.wL), drawn: dr('L') } }; },
+      // 검사용: 그린 소매의 굵기(m). 소매 형상의 단면에서 축을 지나는 가장 긴 폭(주름 포함)을 길이 방향 자리마다 잰다. 팔꿈치 공의 지름도 함께
+      vmArmSize() {
+        const vm = g.vm, w = (m, t) => {
+          const p = m.geometry.attributes.position, B = 72, rb = new Float32Array(B);
+          for (let i = 0; i < p.count; i++) { if (Math.abs(p.getY(i) - t) > 0.012) continue; const x = p.getX(i), z = p.getZ(i), k = Math.floor(((Math.atan2(z, x) / (2 * Math.PI)) + 1) * B) % B; rb[k] = Math.max(rb[k], Math.hypot(x, z)); }
+          let mx = 0; for (let k = 0; k < B / 2; k++) mx = Math.max(mx, rb[k] + rb[k + B / 2]); return +mx.toFixed(4);
+        };
+        const eg = vm.elR.geometry; eg.computeBoundingBox(); const eb = eg.boundingBox;
+        return { fore: { wrist: w(vm.foreL, 0.92), mid: w(vm.foreL, 0.3), elbow: w(vm.foreL, 0.04) }, foreR: { wrist: w(vm.foreR, 0.92), mid: w(vm.foreR, 0.3) },
+          upper: { elbow: w(vm.upL, 0.92), mid: w(vm.upL, 0.5) }, upperR: { mid: w(vm.upR, 0.5) }, elbowBall: +Math.max(eb.max.x - eb.min.x, eb.max.z - eb.min.z).toFixed(4) };
+      },
       // 검사용: 총의 화면 위치(총구, 총 원점, 두 손목)와 월드에 고정한 점(배경)의 화면 위치. 투영 좌표(-1~1, 어안 왜곡 전).
       //  set이 참이면 지금 카메라 앞 8 m의 점을 배경 점으로 기억한다(그 뒤로는 카메라가 돈 만큼 그 점이 화면에서 움직인다)
       vmScreen(set) {
