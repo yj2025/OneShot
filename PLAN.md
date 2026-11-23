@@ -178,4 +178,5 @@
 ## 검증 먼저
 - check/shots/sheet/score/perf/audio 스크립트를 Playwright로. 테스트 진입 경로는 `?test=1&seed=N` (포인터 잠금·오디오 제스처 생략, 일반 실행에는 영향 없음). 자동 플레이는 읽기 전용 디버그 상태를 보고 실제 키/마우스 이벤트로 조작한다.
 - 촬영(shots)은 수동 시계로 한다: `?test=1&clock=manual`이면 게임 시간이 `__bc.step(n)`으로만 1/60초씩 흐르고, 같은 빌드는 매번 같은 화면을 낸다. 실시간 경로와 같은 tick()을 쓴다. 전후 비교는 ab 스크립트(기준선 저장, A/B 시트, 선호 비율)로 한다.
+- 진행 감시(scripts/guard.mjs, 2026-11-22 검사 도구 정비): lib.mjs의 launch가 띄운 브라우저는 모두 감시를 받는다. 브라우저로 보낸 호출 하나가 BC_IDLE_S초(기본 240) 넘게 끝나지 않으면 '멈춤' 줄(기다리던 호출, 장면, 마지막 출력)을 찍고 종료 코드 124로 끝난다. 새 측정 스크립트도 lib.launch를 쓰면 따로 할 일이 없다. 장면 이름은 `progress(이름)`으로 알린다. 검사는 check의 (멈1)~(멈3)(`CHECK_ONLY=guard`).
 - 판정자를 부르지 않는 사이의 확인 도구: `node scripts/peek.mjs <시점 번호 | vp=x,z,yaw,pitch> [--clay]`(시점 찍기, --clay는 재질 색을 뺀 빛만), `node scripts/tones.mjs <이미지 | 폴더>`(밝기 분포를 레퍼런스와 수치로 견주기), `node scripts/probe.mjs "x,y,z"`(조도 볼륨 값 읽기), `node scripts/gpucost.mjs <기준 빌드 html>`(4K에서 화소당 비용 견주기).

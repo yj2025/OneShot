@@ -749,12 +749,59 @@ async function main() {
     }
   }
   if (process.env.CHECK_ONLY === 'release') { await releaseChecks(); return; }
+  // 2-15. 멈춘 측정이 저절로 끝난다(검사 도구 정비, 2026-11-22). 4단계 ④에서 npm run shots가 한 장면에서 멈춰 2시간 넘게 끝나지 않았다.
+  //  게임 코드는 그대로 두고, dist에 '__bc의 step·state·autoplan이 N번째 호출부터 대답하지 않는' 스크립트를 붙인 사본을 out/hang/에 만들어
+  //  (호출 수는 localStorage에 세어 페이지를 새로 열어도 이어진다. 장면마다 페이지를 여는 shots에서 몇 장면 안에 멈추게)
+  //  측정 스크립트를 그 사본으로 돌린다(BC_DIST). 감시 시간은 BC_IDLE_S=30초로 줄인다
+  //  (멈1) shots, 대답 없는 promise  (멈2) check의 한 부분(CHECK_ONLY=motion, 한 페이지에서 step만 부른다), 대답 없는 promise  (멈3) shots, 페이지가 바쁜 반복으로 멈춤
+  //  셋 다 사람이 끄지 않아도(검사가 끄는 상한 300초) 0이 아닌 코드로 끝나고, 기다리던 호출을 알리는 '멈춤' 줄이 있고, 남은 브라우저 프로세스가 없어야 한다
+  //  CHECK_ONLY=guard 이면 이 검사만 돈다
+  async function guardChecks() {
+    const { spawn, execSync, execFileSync } = await import('node:child_process');
+    const LIMIT = 300, AFTER = 12;
+    const dist = fs.readFileSync(path.join(ROOT, 'dist', 'index.html'), 'utf8');
+    const hdir = path.join(ROOT, 'out', 'hang'); fs.mkdirSync(hdir, { recursive: true });
+    // 대답 없는 promise는 붙잡아 둔다. 아무도 참조하지 않으면 가비지 수집되고, 그때 Chromium은 멈춤이 아니라 '문맥이 사라짐' 예외를 낸다
+    const fixture = (mode) => {
+      const hang = mode === 'busy' ? 'for(;;){}' : 'return new Promise(function(r){(window.__hold=window.__hold||[]).push(r);});';
+      const inj = `<script>(function(){var n,t=setInterval(function(){var b=window.__bc;if(!b||!b.step)return;clearInterval(t);['step','state','autoplan'].forEach(function(k){var f=b[k];if(!f)return;b[k]=function(){n=+(localStorage.getItem('__hangN')||0)+1;localStorage.setItem('__hangN',n);if(n>=${AFTER}){${hang}}return f.apply(this,arguments);};});},5);})();</script>`;
+      const i = dist.lastIndexOf('</body>');
+      const file = path.join(hdir, `${mode}.html`);
+      fs.writeFileSync(file, dist.slice(0, i) + inj + dist.slice(i));
+      return file;
+    };
+    const ps = "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'chrome-headless-shell.exe') -and $_.CommandLine -like '*playwright*' } | ForEach-Object { $_.ProcessId }";
+    const chromePids = () => { try { return execFileSync('powershell', ['-NoProfile', '-Command', ps]).toString().split(/\s+/).filter(Boolean).map(Number); } catch (e) { return []; } };
+    const kill = (pid) => { try { execSync(`taskkill /pid ${pid} /T /F`, { stdio: 'ignore' }); } catch (e) { /* 이미 없음 */ } };
+    const run = (args, env) => new Promise((resolve) => {
+      const t0 = Date.now(); let out = '', killed = false;
+      const e = { ...process.env, BC_IDLE_S: '30', ...env }; if (!env.CHECK_ONLY) delete e.CHECK_ONLY;
+      const ch = spawn(process.execPath, args, { cwd: ROOT, env: e, stdio: ['ignore', 'pipe', 'pipe'] });
+      ch.stdout.on('data', d => { out += d; }); ch.stderr.on('data', d => { out += d; });
+      const timer = setTimeout(() => { killed = true; kill(ch.pid); }, LIMIT * 1000);
+      ch.on('exit', (code) => { clearTimeout(timer); resolve({ code, killed, secs: (Date.now() - t0) / 1000, out }); });
+    });
+    const trial = async (name, args, env) => {
+      const before = new Set(chromePids());
+      const r = await run(args, env);
+      await sleep(3000);
+      const left = chromePids().filter(p => !before.has(p));
+      for (const p of left) kill(p);
+      const stop = (r.out.match(/멈춤[^\n]*/) || [''])[0].trim();
+      const ok = !r.killed && r.code !== 0 && r.code !== null && !!stop && left.length === 0;
+      const tail = r.out.trim().split('\n').slice(-2).join(' | ');
+      rec(name, ok, `${r.killed ? `${LIMIT}초 안에 끝나지 않아 검사가 껐다` : `종료 코드 ${r.code}, ${r.secs.toFixed(0)}초`} / ${stop ? stop.slice(0, 200) : `'멈춤' 줄 없음(마지막 출력: ${tail.slice(0, 160)})`} / 남은 브라우저 프로세스 ${left.length}개`);
+    };
+    const promise = fixture('promise'), busy = fixture('busy');
+    await trial('(멈1) shots가 대답 없는 페이지에서 저절로 끝나고 멈춘 곳을 알린다', ['scripts/shots.mjs', '--nobuild'], { BC_DIST: promise, BC_SHOTS_DIR: path.join(hdir, 'shots') });
+    await trial('(멈2) check가 대답 없는 페이지에서 저절로 끝나고 멈춘 곳을 알린다', ['scripts/check.mjs'], { BC_DIST: promise, CHECK_ONLY: 'motion' });
+    await trial('(멈3) 페이지가 바쁜 반복으로 멈춰도 shots가 저절로 끝난다', ['scripts/shots.mjs', '--nobuild'], { BC_DIST: busy, BC_SHOTS_DIR: path.join(hdir, 'shots') });
+  }
+  if (process.env.CHECK_ONLY === 'guard') { await guardChecks(); return; }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
   if (process.env.CHECK_ONLY === 'difficulty') { await difficultyChecks(); return; }
   if (process.env.CHECK_ONLY === 'feedback') { await feedbackChecks(); return; }
-  if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
   if (process.env.CHECK_ONLY === 'contact') { await contactChecks(); return; }
-  if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
   if (process.env.CHECK_ONLY === 'layout') { await layoutChecks(); return; }
   if (process.env.CHECK_ONLY === 'arms') { await armChecks(); return; }
   if (process.env.CHECK_ONLY === 'bot') { await botMotionChecks(); return; }
@@ -1046,7 +1093,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await guardChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

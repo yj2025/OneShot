@@ -4,11 +4,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { OUT, ensureDir, build, launch, openGame, clickStart, makeMouse } from './lib.mjs';
+import { OUT, ensureDir, build, launch, openGame, clickStart, makeMouse, progress } from './lib.mjs';
 import { BOT_SHOTS, BOT_STRIPS } from './botscenes.mjs';
 
 const W = 1280, H = 720, FPS = 60;
-const dir = ensureDir(path.join(OUT, 'shots'));
+// BC_SHOTS_DIR를 주면 그 폴더에 찍는다(check의 (멈1)(멈3)이 out/shots/를 비우지 않게)
+const dir = ensureDir(process.env.BC_SHOTS_DIR ? path.resolve(process.env.BC_SHOTS_DIR) : path.join(OUT, 'shots'));
 for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
 if (!process.argv.includes('--nobuild')) build();
 
@@ -21,6 +22,7 @@ const step = (page, n = 1) => page.evaluate((k) => window.__bc.step(k), n);
 const settle = (page) => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 
 async function open(view, settleFrames = 156) {
+  progress(`시점 ${view} 열기`);
   const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}`);
   await clickStart(g.page);
   if (settleFrames) await step(g.page, settleFrames); // 2.6초: 자동 노출과 자세가 자리를 잡을 시간
@@ -28,6 +30,7 @@ async function open(view, settleFrames = 156) {
 }
 // 임의 시점(?vp=x,z,yaw,pitch)으로 연다
 async function openVp(vp, settleFrames = 156) {
+  progress(`시점 vp=${vp} 열기`);
   const g = await openGame(L.context, `test=1&clock=manual&seed=11&vp=${vp}`);
   await clickStart(g.page);
   if (settleFrames) await step(g.page, settleFrames);
@@ -39,6 +42,7 @@ async function toPistol(page) {
   await step(page, 90);
 }
 async function shot(page, name) {
+  progress(name);
   const file = path.join(dir, `${name}.png`);
   await settle(page);
   await page.screenshot({ path: file });
@@ -47,6 +51,7 @@ async function shot(page, name) {
 }
 // 1초(60프레임) 동안 8장: 1, 9, 16, 24, 31, 39, 46, 54번째 프레임. perFrame은 프레임마다 그 직전에 불린다(입력을 넣는 자리)
 async function strip(page, name, perFrame) {
+  progress(`strip-${name}`);
   const frames = [];
   let done = 0;
   for (let i = 0; i < 8; i++) {

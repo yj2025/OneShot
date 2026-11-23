@@ -4,6 +4,8 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { guardBrowser, progress } from './guard.mjs';
+export { progress };
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const OUT = path.join(ROOT, 'out');
@@ -60,6 +62,7 @@ export async function launch({ width = 1280, height = 720, vsync = false, channe
   let last;
   for (const a of attempts) {
     const browser = await chromium.launch({ headless: a.headless, channel: a.channel, args: [...args, `--window-size=${width},${height + 90}`] });
+    guardBrowser(browser);   // 진행 감시: 브라우저가 BC_IDLE_S초(기본 240) 대답하지 않으면 멈춘 호출을 찍고 끝낸다(scripts/guard.mjs)
     const renderer = await probeRenderer(browser);
     last = { browser, renderer, mode: a.label, software: isSoftware(renderer) };
     if (!last.software) break;

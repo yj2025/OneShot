@@ -93,7 +93,7 @@ WebGL 2와 부동소수 렌더 타깃(EXT_color_buffer_float)이 필요하다. �
 | `npm run sheet` · `npm run score` · `npm run ab` | 화면 평가용 비교 시트, 식별 정답률, 기준선과의 A/B 판정 대조(절차는 `docs/evaluation.md`) |
 | `npm run readme` | 이 README의 조작 표를 조작표(`src/controls.js`)에서 다시 만든다 |
 
-검사와 측정은 Playwright로 GPU 브라우저를 띄워서 한다. 게임은 `?test=1`로 열면 포인터 잠금과 오디오 시작을 건너뛰는 시험용 진입 경로가 된다.
+검사와 측정은 Playwright로 GPU 브라우저를 띄워서 한다. 게임은 `?test=1`로 열면 포인터 잠금과 오디오 시작을 건너뛰는 시험용 진입 경로가 된다. 브라우저가 대답하지 않으면 측정 스크립트는 4분(BC_IDLE_S=초로 바꾼다) 뒤 기다리던 호출과 장면을 찍고 종료 코드 124로 끝난다.
 
 - `src/`: 게임 코드. 시작점은 `src/main.js`, 조작표는 `src/controls.js`, 봇은 `src/bots.js`, 레벨은 `src/level.js`, 렌즈와 센서 효과는 `src/post.js`, 소리는 `src/audio.js`
 - `scripts/`: 검사, 측정, 평가 도구

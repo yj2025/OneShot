@@ -1,4 +1,4 @@
-// 총구 화염이 화면을 얼마나 밝히는지 잰다: 같은 시점에서 쏘기 직전 프레임과 첫 발이 나간 프레임을 견준다.
+// 총구 화염이 화면을 얼마나 밝히는지 잰다: 같은 시점에서 첫 발이 나간 프레임과 그 직전 프레임을 견준다.
 // 사용: node scripts/flash.mjs [--nobuild]  (BC_DIST=다른 빌드.html 로 다른 빌드를 잴 수 있다)
 // 출력: out/flash.json, 그리고 out/dev/flash-<장면>.png(왼쪽 직전, 오른쪽 사격 프레임)
 import fs from 'node:fs';
@@ -20,20 +20,29 @@ for (const [name, v] of [['corridor', 2], ['yard', 0], ['pistol', 12], ['room', 
   await clickStart(page);
   await step(page, 156);
   const mouse = makeMouse(page, W, H); await mouse.center();
+  // 방아쇠를 당긴 뒤 첫 발이 실제로 나간 프레임까지 한 프레임씩 진행하고, 그 직전 프레임과 견준다(최대 0.6초).
+  // 2026-11-15부터 낮춘 총을 드는 데 0.17초가 걸려, 당긴 다음 프레임을 찍던 옛 방식은 화염이 없는 프레임을 쟀다(복도·마당 0.997배)
   await step(page, 1); await settle(page);
-  const a = await page.screenshot({ type: 'png' });
-  await mouse.down('left'); await step(page, 1); await settle(page);
-  const b = await page.screenshot({ type: 'png' });
+  let a = await page.screenshot({ type: 'png' }), b = null, waited = 0;
+  const fired0 = (await step(page, 0))?.shotsFired ?? 0;
+  await mouse.down('left');
+  for (; waited < 36; waited++) {
+    const s = await step(page, 1); await settle(page);
+    const f = await page.screenshot({ type: 'png' });
+    if ((s?.shotsFired ?? 0) > fired0) { b = f; break; }
+    a = f;
+  }
   await mouse.up('left');
+  if (!b) { console.log(`${name}: 0.6초 안에 발사되지 않음`); out.scenes[name] = { fired: false }; await page.close(); continue; }
   await step(page, 1); await settle(page);
   const c = await page.screenshot({ type: 'png' });   // 다음 프레임(1/60초 뒤): 화염이 한 카메라 프레임 안에서 끝나는지 본다
   const [ya, yb, yc] = await Promise.all([luma(a), luma(b), luma(c)]);
   let sa = 0, sb = 0, sc = 0, lit = 0, white = 0, whiteA = 0, maxUp = 0;
   for (let i = 0; i < ya.length; i++) { sa += ya[i]; sb += yb[i]; sc += yc[i]; const d = yb[i] - ya[i]; if (d > 25) lit++; if (d > maxUp) maxUp = d; if (yb[i] >= 250) white++; if (ya[i] >= 250) whiteA++; }
   const n = ya.length;
-  const r = { before: +(sa / n).toFixed(1), flash: +(sb / n).toFixed(1), next: +(sc / n).toFixed(1), ratio: +(sb / sa).toFixed(3), litPct: +(lit / n * 100).toFixed(2), whiteAddedPct: +((white - whiteA) / n * 100).toFixed(3), maxUp: Math.round(maxUp) };
+  const r = { waitFrames: waited + 1, before: +(sa / n).toFixed(1), flash: +(sb / n).toFixed(1), next: +(sc / n).toFixed(1), ratio: +(sb / sa).toFixed(3), litPct: +(lit / n * 100).toFixed(2), whiteAddedPct: +((white - whiteA) / n * 100).toFixed(3), maxUp: Math.round(maxUp) };
   out.scenes[name] = r;
-  console.log(`${name}: 평균 밝기 ${r.before} → ${r.flash} (${r.ratio}배), 다음 프레임 ${r.next}. 25 넘게 밝아진 화소 ${r.litPct}%, 새로 날아간 화소 ${r.whiteAddedPct}%, 최대 상승 ${r.maxUp}`);
+  console.log(`${name}: ${waited + 1}프레임째 발사, 평균 밝기 ${r.before} → ${r.flash} (${r.ratio}배), 다음 프레임 ${r.next}. 25 넘게 밝아진 화소 ${r.litPct}%, 새로 날아간 화소 ${r.whiteAddedPct}%, 최대 상승 ${r.maxUp}`);
   const tiles = await Promise.all([a, b].map(x => sharp(x).resize(640, 360).png().toBuffer()));
   await sharp({ create: { width: 1280, height: 360, channels: 3, background: '#000' } }).composite(tiles.map((t, i) => ({ input: t, left: i * 640, top: 0 }))).png().toFile(path.join(dev, `flash-${name}.png`));
   await page.close();
