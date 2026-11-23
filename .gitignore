@@ -7,3 +7,6 @@ refs/*
 CLAUDE.local.md
 .claude/settings.local.json
 release/
+# 다른 PC에서 게임을 실행할 때 생기는 HUD 상태 파일
+hud-stdin*.json
+hud-state.json
