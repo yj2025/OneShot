@@ -14,7 +14,7 @@ import { Player } from './player.js';
 import { Bot, angDiff } from './bots.js';
 import { AIAUDIT } from './aiaudit.js';
 import { makeLayout, prepareLayout } from './layout.js';
-import { Sound } from './audio.js';
+import { Sound, MIX } from './audio.js';
 import { Post, OVERSCAN } from './post.js';
 import { ScopeView } from './scope.js';
 import { LocalProbe } from './localprobe.js';
@@ -172,7 +172,7 @@ class Game {
     // 총구 화염의 점광원 두 개는 FX가 만든다(형광등 뒤에 놓여야 가시도 채널이 없다)
     this.fx = new FX(this.scene, this.tex, this.level, this.rng);
     this.fx.cameraPos = this.camera.position;
-    this.fx.onCasingLand = (pos, mat, b) => this.sound.play('tink_' + (mat === 'metal' ? 'metal' : (mat === 'gravel' || mat === 'water') ? 'gravel' : 'concrete'), { gain: 0.16 / (b + 1), send: 0.15 });
+    this.fx.onCasingLand = (pos, mat, b) => this.sound.play('tink_' + (mat === 'metal' ? 'metal' : (mat === 'gravel' || mat === 'water') ? 'gravel' : 'concrete'), { gain: MIX.casing.gain / (b + 1), send: MIX.casing.send });
     this.vm = new Viewmodel(this.scene, this.rng);
     this.player = new Player(this.level, this.rng);
     this.setLoad(0.88, '훈련 상대 배치 중');
@@ -418,13 +418,13 @@ class Game {
       this.stats.hits++;
       const killed = bestBot.damage(best.part, dir, best.point, now);
       this.fx.impact(best.point, dir.clone().negate(), 'body', dir);
-      this.sound.play('bodyHit', { pos: best.point, listener: this.listener(), gain: 0.5, zone: this.level.zoneAt(best.point.x, best.point.z) });
+      this.sound.play('bodyHit', { pos: best.point, listener: this.listener(), gain: MIX.bodyHitBot, zone: this.level.zoneAt(best.point.x, best.point.z) });
       if (killed) { this.stats.kills++; }
     } else if (hitL) {
       this.fx.hole(hitL.point, hitL.normal, hitL.mat);
       this.fx.impact(hitL.point, hitL.normal, hitL.mat, dir);
       const im = { metal: 'metal', wood: 'wood', gravel: 'gravel', water: 'gravel', cloth: 'gravel', rubber: 'gravel', fence: 'metal' }[hitL.mat] || 'concrete';
-      this.sound.play('impact_' + im, { pos: hitL.point, listener: this.listener(), gain: 0.55, zone: this.level.zoneAt(hitL.point.x, hitL.point.z), occluded: hitL.dist > 3 && !this.level.lineClear(chest, hitL.point.clone().addScaledVector(hitL.normal, 0.1)) });
+      this.sound.play('impact_' + im, { pos: hitL.point, listener: this.listener(), gain: MIX.impact.gain, zone: this.level.zoneAt(hitL.point.x, hitL.point.z), occluded: hitL.dist > 3 && !this.level.lineClear(chest, hitL.point.clone().addScaledVector(hitL.normal, 0.1)) });
     }
     // 봇: 총성 듣기, 탄이 가까이 지나가면 제압
     this.notifyBots(p.pos, start, dir, hitL ? hitL.dist : 150, now);
@@ -437,8 +437,9 @@ class Game {
     p.aimPitch += (0.009 + r() * 0.009) * def.recoil * (1 - vm.ads * 0.3);
     p.aimYaw += (r() - 0.5) * 0.014 * def.recoil;
     vm.stress = Math.min(1, vm.stress + 0.08);
-    this.sound.play(vm.current === 'rifle' ? 'rifle' : 'pistol', { gain: vm.current === 'rifle' ? 1.75 : 1.5, send: 0.5 });
-    this.sound.duck(0.15, 1.6);
+    const gm = vm.current === 'rifle' ? MIX.rifle : MIX.pistol;
+    this.sound.play(vm.current === 'rifle' ? 'rifle' : 'pistol', { gain: gm.gain, send: gm.send });
+    this.sound.duck(0.15, 1.6); this.sound.agc(gm.agc, gm.agcRecover);
   }
 
   // 플레이어의 총성과 탄길을 봇에게 알린다(총성 듣기, 탄이 가까이 지나가면 제압). 검사 (v)도 이 길로 탄을 지나가게 한다
@@ -466,7 +467,7 @@ class Game {
       // 근접 통과음
       const c = V(p.pos.x, p.pos.y + 1.4, p.pos.z); const t = c.clone().sub(m).dot(dir);
       // 스치는 탄: 소리는 탄이 지나간 자리에서 나고(전에는 재생 위치가 없어 좌우가 없었다), 몸이 움찔한다(3단계 ③)
-      if (!hitP && t > 0 && t < maxD) { const pass = m.clone().addScaledVector(dir, t), d = pass.distanceTo(c); if (d < 2.2) { this.sound.play('snap', { pos: pass, listener: this.listener(), gain: 0.55 * (1 - d / 2.4), send: 0.2 }); p.nearMiss(pass, d); } }
+      if (!hitP && t > 0 && t < maxD) { const pass = m.clone().addScaledVector(dir, t), d = pass.distanceTo(c); if (d < 2.2) { this.sound.play('snap', { pos: pass, listener: this.listener(), gain: MIX.snap * (1 - d / 2.4), send: 0.2 }); p.nearMiss(pass, d); } }
     }
     if (hitP) {
       this.stats.playerHits++;
@@ -474,21 +475,21 @@ class Game {
       p.hp -= DIFF.playerDamage.base + r() * DIFF.playerDamage.spread;
       p.hit(dir, Math.min(1, Math.max(0, 1 - p.hp / 100)));
       this.hitFx = 1;
-      this.sound.play('bodyHit', { gain: 1.0, send: 0.1 });
+      this.sound.play('bodyHit', { gain: MIX.bodyHitSelf, send: 0.1 });
       this.sound.duck(0.2, 1.2);
       if (p.hp <= 0 && p.alive) { p.die(this.rng); this.deadAt = this.time; this.stats.deaths++; }
     } else if (hitL) {
       this.fx.hole(hitL.point, hitL.normal, hitL.mat);
       this.fx.impact(hitL.point, hitL.normal, hitL.mat, dir);
       const dl = hitL.point.distanceTo(p.pos);
-      if (dl < 25) this.sound.play('impact_' + ({ metal: 'metal', wood: 'wood', gravel: 'gravel' }[hitL.mat] || 'concrete'), { pos: hitL.point, listener: this.listener(), gain: 0.5, zone: this.level.zoneAt(hitL.point.x, hitL.point.z) });
+      if (dl < 25) this.sound.play('impact_' + ({ metal: 'metal', wood: 'wood', gravel: 'gravel' }[hitL.mat] || 'concrete'), { pos: hitL.point, listener: this.listener(), gain: MIX.impact.near, zone: this.level.zoneAt(hitL.point.x, hitL.point.z) });
     }
     const L = this.listener();
     const occ = !this.level.lineClear(V(p.pos.x, p.pos.y + 1.4, p.pos.z), m);
     // 봇의 총구가 플레이어에게서 가려져 있으면 빛도 작게 둔다(그림자가 없어 벽 너머 바닥까지 비추지 않게)
     this.fx.muzzleFlash(m, dir, 'rifle', 'bot', null, occ ? 0.15 : 1);
-    const d = this.sound.play('rifle', { pos: m, listener: L, gain: 2.2, zone: this.level.zoneAt(m.x, m.z), occluded: occ, send: 0.6 });
-    if (d !== undefined && d < 6) this.sound.duck(0.35, 1.0);
+    const B = MIX.botRifle, d = this.sound.play('rifle', { pos: m, listener: L, gain: B.gain, zone: this.level.zoneAt(m.x, m.z), occluded: occ, send: B.send });
+    if (d !== undefined && d < B.agcNear) { this.sound.duck(0.35, 1.0); this.sound.agc(B.agc + (1 - B.agc) * d / B.agcNear, B.agcRecover); }
     for (const b of this.bots) if (b !== bot) b.hear(m, 30, this.time);
   }
 
@@ -595,39 +596,39 @@ class Game {
     const p = this.player, L = this.listener();
     for (const e of p.events) {
       if (e.type === 'step') {
-        const g = (e.sprint ? 0.6 : 0.42) * (1 - e.crouch * 0.5);
-        this.sound.play('step_' + e.mat, { gain: g, send: 0.25 });
-        if (this.rng() < (e.sprint ? 0.9 : 0.55)) this.sound.play('rustle', { gain: e.sprint ? 0.22 : 0.12, send: 0.1, delay: this.rng() * 0.05 });
+        const g = (e.sprint ? MIX.step.sprint : MIX.step.walk) * (1 - e.crouch * 0.5);
+        this.sound.play('step_' + e.mat, { gain: g, send: MIX.step.send });
+        if (this.rng() < (e.sprint ? 0.9 : 0.55)) this.sound.play('rustle', { gain: e.sprint ? MIX.rustle.sprint : MIX.rustle.walk, send: 0.1, delay: this.rng() * 0.05 });
         // 플레이어 발소리를 봇이 듣는다
         for (const b of this.bots) b.hear(p.pos, e.sprint ? 10 : e.crouch > 0.5 ? 2 : 4.5, this.time);
       } else if (e.type === 'land') {
-        this.sound.play('step_' + e.mat, { gain: 0.5 + e.strength * 0.3, send: 0.25 }); this.sound.play('rustle', { gain: 0.25 });
+        this.sound.play('step_' + e.mat, { gain: MIX.step.land + e.strength * MIX.step.landK, send: MIX.step.send }); this.sound.play('rustle', { gain: MIX.rustle.land });
         for (const b of this.bots) b.hear(p.pos, 4 + e.strength * 6, this.time);
       } else if (e.type === 'jump') {
         // 디딤발이 바닥을 차는 소리와 장비가 출렁이는 소리
-        this.sound.play('step_' + e.mat, { gain: 0.32, send: 0.2, rate: 1.1 }); this.sound.play('rustle', { gain: 0.3, delay: 0.04 });
+        this.sound.play('step_' + e.mat, { gain: MIX.step.jump, send: 0.2, rate: 1.1 }); this.sound.play('rustle', { gain: MIX.rustle.move, delay: 0.04 });
         for (const b of this.bots) b.hear(p.pos, 5, this.time);
       }
       else if (e.type === 'vault') {
         // 손바닥과 무릎이 장애물을 짚는 소리와 장비가 부딪는 소리. 봇이 듣는다
         const m = e.mat === 'metal' || e.mat === 'fence' ? 'metal' : e.mat === 'gravel' ? 'gravel' : 'concrete';
-        this.sound.play('step_' + m, { gain: e.phase === 'hands' ? 0.36 : 0.24, send: 0.2, rate: 1.2 + this.rng() * 0.15 });
-        this.sound.play('rustle', { gain: 0.3, send: 0.1, delay: 0.03 });
+        this.sound.play('step_' + m, { gain: e.phase === 'hands' ? MIX.step.vaultHands : MIX.step.vaultFeet, send: 0.2, rate: 1.2 + this.rng() * 0.15 });
+        this.sound.play('rustle', { gain: MIX.rustle.move, send: 0.1, delay: 0.03 });
         for (const b of this.bots) b.hear(p.pos, 6, this.time);
       }
-      else if (e.type === 'death') { this.sound.play('bodyFall', { gain: 0.9, send: 0.3, delay: 0.5 }); }
+      else if (e.type === 'death') { this.sound.play('bodyFall', { gain: MIX.bodyFall, send: 0.3, delay: 0.5 }); }
     }
     p.events.length = 0;
     for (const e of this.vm.events) {
-      const map = { reloadStart: ['rustle', 0.2], magOut: ['magOut', 0.5], magIn: ['magIn', 0.6], charge: ['charge', 0.6], dry: ['dry', 0.45], switch: ['rustle', 0.3] };
-      if (map[e.type]) this.sound.play(map[e.type][0], { gain: map[e.type][1], send: 0.2 });
-      if (e.type === 'switch') this.sound.play('magIn', { gain: 0.15, send: 0.1, delay: 0.15 });
-      if (e.type === 'magDrop') this.sound.play('tink_' + (e.mat === 'metal' ? 'metal' : e.mat === 'gravel' || e.mat === 'water' ? 'gravel' : 'concrete'), { gain: 0.35, rate: 0.55, send: 0.2 });
+      const RL = MIX.reload, map = { reloadStart: ['rustle', MIX.rustle.reload], magOut: ['magOut', RL.magOut], magIn: ['magIn', RL.magIn], charge: ['charge', RL.charge], dry: ['dry', RL.dry], switch: ['rustle', MIX.rustle.switch] };
+      if (map[e.type]) this.sound.play(map[e.type][0], { gain: map[e.type][1], send: RL.send });
+      if (e.type === 'switch') this.sound.play('magIn', { gain: RL.switchMag, send: 0.1, delay: 0.15 });
+      if (e.type === 'magDrop') this.sound.play('tink_' + (e.mat === 'metal' ? 'metal' : e.mat === 'gravel' || e.mat === 'water' ? 'gravel' : 'concrete'), { gain: MIX.reload.magDrop, rate: 0.55, send: 0.2 });
     }
     this.vm.events.length = 0;
     for (const e of this.events) {
-      if (e.type === 'botStep') { const d = e.pos.distanceTo(p.pos); if (d < 22) this.sound.play('step_' + e.mat, { pos: e.pos, listener: L, gain: 0.5, zone: this.level.zoneAt(e.pos.x, e.pos.z), occluded: !this.level.lineClear(this.camera.position, e.pos.clone().add(V(0, 0.4, 0))) }); }
-      if (e.type === 'botDown') this.sound.play('bodyFall', { pos: e.pos, listener: L, gain: 0.9, zone: this.level.zoneAt(e.pos.x, e.pos.z) });
+      if (e.type === 'botStep') { const d = e.pos.distanceTo(p.pos); if (d < 22) this.sound.play('step_' + e.mat, { pos: e.pos, listener: L, gain: MIX.step.bot, zone: this.level.zoneAt(e.pos.x, e.pos.z), occluded: !this.level.lineClear(this.camera.position, e.pos.clone().add(V(0, 0.4, 0))) }); }
+      if (e.type === 'botDown') this.sound.play('bodyFall', { pos: e.pos, listener: L, gain: MIX.bodyFall, zone: this.level.zoneAt(e.pos.x, e.pos.z) });
     }
     this.events.length = 0;
   }

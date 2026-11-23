@@ -749,6 +749,17 @@ async function main() {
     }
   }
   if (process.env.CHECK_ONLY === 'release') { await releaseChecks(); return; }
+  // 2-16. 소리 음색(2026-11-23). critic이 out/audio.json을 보고 8번 적은 지적(총성 저음, 마이크 포화가 수치에 안 보임, 순음 같은 탄피)을 재는 검사.
+  //  npm run audio와 같은 scripts/audiochecks.mjs를 쓴다. 고치기 전 빌드에서 (음1)~(음4)가 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=sound 이면 이 검사만 돈다
+  async function soundChecks() {
+    const { audioChecks } = await import('./audiochecks.mjs');
+    const L = await launch({ width: 640, height: 360 });
+    const { page, errors } = await openGame(L.context, 'test=1&seed=3');
+    const stats = await page.evaluate(() => window.__bc.audioTest());
+    await L.browser.close();
+    for (const c of audioChecks(stats, errors)) rec(`소리 ${c.name}`, c.ok, c.detail);
+  }
+  if (process.env.CHECK_ONLY === 'sound') { await soundChecks(); return; }
   // 2-15. 멈춘 측정이 저절로 끝난다(검사 도구 정비, 2026-11-22). 4단계 ④에서 npm run shots가 한 장면에서 멈춰 2시간 넘게 끝나지 않았다.
   //  게임 코드는 그대로 두고, dist에 '__bc의 step·state·autoplan이 N번째 호출부터 대답하지 않는' 스크립트를 붙인 사본을 out/hang/에 만들어
   //  (호출 수는 localStorage에 세어 페이지를 새로 열어도 이어진다. 장면마다 페이지를 여는 shots에서 몇 장면 안에 멈추게)
@@ -1093,7 +1104,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await guardChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

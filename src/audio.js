@@ -4,6 +4,26 @@ import { mulberry32 } from './rng.js';
 const SR = 48000;
 const TAU = Math.PI * 2;
 
+// 마이크(buildChain): 캡슐 저음 손실 주파수, 3 kHz 존재감, 프리앰프 포화가 시작되기 전까지 받는 입력 범위, 코덱 대역, 출력 이득
+export const MIC = { capsuleHz: 200, presenceDb: 4, drive: 6, codecHz: 11000, post: 0.9 };
+
+// 게임이 소리를 내는 이득과 잔향 보내기(소리 음색 묶음, 2026-11-23). main.js와 측정(offlineStats, npm run audio)이 같은 표를 쓴다.
+// 전에는 게임과 측정이 이득을 따로 적어, 게임의 믹스를 바꿔도 out/audio.json이 따라가지 않았다.
+// 이득은 마이크 앞 공기에서의 크기다. 가까운 총성(1.75~3.5)은 프리앰프를 넘쳐 찌그러지고, 몸 소리(0.05~0.3)는 그대로 지난다
+export const MIX = {
+  rifle: { gain: 3.5, send: 0.5, agc: 0.4, agcRecover: 1.5 },     // 플레이어의 총성
+  pistol: { gain: 3.0, send: 0.5, agc: 0.45, agcRecover: 1.3 },
+  botRifle: { gain: 4.4, send: 0.6, agc: 0.6, agcRecover: 1.0, agcNear: 6 },   // 봇 총성(거리 감쇠 전). agcNear m 안이면 자동 이득이 내려간다
+  step: { walk: 0.12, sprint: 0.17, land: 0.14, landK: 0.09, jump: 0.09, vaultHands: 0.1, vaultFeet: 0.07, bot: 0.3, send: 0.25 },
+  rustle: { walk: 0.045, sprint: 0.08, land: 0.09, move: 0.1, reload: 0.07, switch: 0.1 },
+  reload: { magOut: 0.16, magIn: 0.19, charge: 0.19, dry: 0.15, switchMag: 0.05, magDrop: 0.11, send: 0.2 },
+  casing: { gain: 0.06, send: 0.15 },          // 첫 번째 닿음. n번째 튐은 gain/(n+1)
+  impact: { gain: 0.55, near: 0.5 },           // 탄이 맞은 자리(거리 감쇠 전)
+  snap: 0.55, bodyHitSelf: 0.5, bodyHitBot: 0.5, bodyFall: 0.5,
+  breath: { base: 0.05, exert: 0.11, send: 0.05 },
+  amb: { outdoor: 1.0, indoorOut: 0.16, indoor: 0.32, hall: 0.24 },
+};
+
 // ---------- 합성 도구 ----------
 function buf(sec) { return new Float32Array(Math.max(1, Math.floor(sec * SR))); }
 function onePoleLP(x, fc) { const a = Math.exp(-TAU * fc / SR); let y = 0; for (let i = 0; i < x.length; i++) { y = (1 - a) * x[i] + a * y; x[i] = y; } return x; }
@@ -24,23 +44,43 @@ function sweep(sec, f0, f1, tau, phaseTau = 0.05) { const x = buf(sec); let ph =
 function modes(r, sec, freqs, taus, amps) { const x = buf(sec); for (let k = 0; k < freqs.length; k++) { const f = freqs[k] * (0.97 + r() * 0.06), ph = r() * TAU; for (let i = 0; i < x.length; i++) { const t = i / SR; x[i] += Math.sin(ph + TAU * f * t) * Math.exp(-t / taus[k]) * amps[k]; } } return x; }
 function softsat(x, d) { const n = Math.tanh(d); for (let i = 0; i < x.length; i++) x[i] = Math.tanh(x[i] * d) / n; return x; }
 
+// 접촉음(소리 음색 묶음, 2026-11-23): 단단한 것끼리 부딪는 소리는 모두 이 도구 하나로 만든다(탄피, 발소리, 피탄, 탄창).
+//  딸깍임 = 접촉 순간의 짧은 힘(1 ms 안). 넓은 대역이라 순음이 되지 않는다 / 몸 = 맞은 면이 짧게 우는 대역 노이즈 /
+//  모드 = 맞은 물체의 고유 진동 / 튐 = 다시 떨어질 때마다 간격과 세기가 줄어든다. 재질은 값만 바꾼다.
+//  전에는 소리마다 '사인파 모드 몇 개' 아니면 '노이즈 하나'였다. 탄피는 4 kHz 대역 하나가 에너지의 93%였다(critic 17, 21, 37, 43라운드)
+function contact(r, o) {
+  const { len = 0.3, click = 1, clickMs = 0.3, clickHp = 300, clickLp = 14000, body = 0, bodyHz = 1200, bodyQ = 0.9, bodyMs = 4,
+    freqs = [], taus = [], amps = [], ring = 1, bounces = 0, gap = 0.07, gapK = 0.62, bounceK = 0.5, jitter = 0.3 } = o;
+  const x = buf(len);
+  const hit = (at, a) => {
+    const off = Math.floor(at * SR), room = len - at;
+    if (room < 0.005) return;
+    if (click) addInto(x, onePoleLP(onePoleHP(noiseBurst(r, Math.min(room, clickMs * 0.008), clickMs / 1000, 0.00004), clickHp), clickLp), off, click * a);
+    if (body) addInto(x, bandpass(noiseBurst(r, Math.min(room, bodyMs * 0.008), bodyMs / 1000, 0.0002), bodyHz * (0.9 + r() * 0.2), bodyQ), off, body * a);
+    if (freqs.length) addInto(x, modes(r, Math.min(room, Math.max(...taus) * 6), freqs, taus, amps), off, ring * a * (0.8 + r() * 0.4));
+  };
+  hit(0, 1);
+  let t = 0, a = 1, g = gap;
+  for (let i = 0; i < bounces; i++) { t += g * (1 + (r() - 0.5) * jitter); a *= bounceK * (0.75 + r() * 0.5); g *= gapK; hit(t, a); }
+  return x;
+}
+
 // ---------- 소리 생성기 ----------
 function gunshot(r, kind) {
   const rifle = kind === 'rifle';
   const len = rifle ? 0.6 : 0.45;
   const out = buf(len);
-  // 초음속 크랙 + 화약 폭발음
+  // 초음속 크랙 + 화약 폭발음. 저음은 마이크 캡슐이 잘라 낸다(buildChain). 여기서는 총구 앞 공기의 소리를 만든다
   const crack = onePoleHP(noiseBurst(r, 0.02, rifle ? 0.0022 : 0.0016), 1800);
-  addInto(out, crack, 0, 1.0);
+  addInto(out, crack, 0, 1.3);
   const blast = sweep(len, rifle ? 190 : 230, rifle ? 48 : 62, rifle ? 0.07 : 0.05, 0.02);
-  addInto(out, blast, Math.floor(0.0008 * SR), rifle ? 1.1 : 0.8);
-  const body = onePoleLP(noiseBurst(r, len, rifle ? 0.05 : 0.035, 0.0008), rifle ? 2200 : 2600);
-  addInto(out, body, 0, rifle ? 1.6 : 1.3);
+  addInto(out, blast, Math.floor(0.0008 * SR), rifle ? 0.6 : 0.4);
+  const body = onePoleLP(noiseBurst(r, len, rifle ? 0.05 : 0.035, 0.0008), rifle ? 3200 : 3800);
+  addInto(out, body, 0, rifle ? 1.8 : 1.5);
   const low = onePoleLP(noiseBurst(r, len, rifle ? 0.12 : 0.08, 0.003), 260);
-  addInto(out, low, 0, 2.6);
+  addInto(out, low, 0, 0.8);
   // 노리쇠·슬라이드 기계음
-  const mech = modes(r, 0.05, [1900, 3400, 5200], [0.008, 0.006, 0.004], [0.2, 0.15, 0.1]);
-  addInto(out, mech, Math.floor((rifle ? 0.012 : 0.018) * SR), 0.6);
+  addInto(out, contact(r, { len: 0.06, click: 0.5, clickHp: 1200, freqs: [1900, 3400, 5200], taus: [0.008, 0.006, 0.004], amps: [0.2, 0.15, 0.1] }), Math.floor((rifle ? 0.012 : 0.018) * SR), 0.6);
   return fade(normalize(softsat(out, 1.4), 0.95), 0.0002, 0.05);
 }
 function footstep(r, mat) {
@@ -48,7 +88,8 @@ function footstep(r, mat) {
   switch (mat) {
     case 'concrete': {
       x = buf(0.16);
-      addInto(x, bandpass(noiseBurst(r, 0.05, 0.007), 1700 + r() * 500, 1.1), 0, 1.0);
+      // 뒤꿈치와 앞꿈치 두 번 닿고, 고무 밑창이라 딸깍임은 무디다
+      addInto(x, contact(r, { len: 0.16, click: 0.25, clickMs: 0.6, clickLp: 7000, body: 1.0, bodyHz: 1700 + r() * 500, bodyQ: 1.1, bodyMs: 7, bounces: 1, gap: 0.045, bounceK: 0.55 }), 0, 1);
       addInto(x, sweep(0.08, 120, 70, 0.018), 0, 0.5);
       addInto(x, onePoleLP(noiseBurst(r, 0.12, 0.03, 0.01), 1300), Math.floor(0.03 * SR), 0.35); // 끌림
       break;
@@ -64,22 +105,23 @@ function footstep(r, mat) {
       break;
     }
     case 'metal': {
-      x = buf(0.3);
-      addInto(x, modes(r, 0.3, [380, 960, 1720, 2650, 3900], [0.11, 0.08, 0.06, 0.04, 0.03], [0.5, 0.45, 0.35, 0.2, 0.12]), 0, 1);
-      addInto(x, onePoleLP(noiseBurst(r, 0.03, 0.004), 3000), 0, 0.5);
+      // 철판: 밑창 딸깍임과 판의 울림, 철판 위 모래알이 긁히는 소리
+      x = contact(r, { len: 0.3, click: 0.7, clickMs: 0.25, clickHp: 1500, body: 0.35, bodyHz: 2600, bodyMs: 3, freqs: [380, 960, 1720, 2650, 3900, 5800], taus: [0.09, 0.07, 0.06, 0.04, 0.03, 0.025], amps: [0.22, 0.3, 0.32, 0.25, 0.22, 0.35], bounces: 1, gap: 0.05, bounceK: 0.45 });
+      addInto(x, onePoleHP(onePoleHP(noiseBurst(r, 0.08, 0.02, 0.002), 3500), 3500), Math.floor(0.004 * SR), 2.5);
       break;
     }
     case 'tile': {
       x = buf(0.12);
-      addInto(x, bandpass(noiseBurst(r, 0.02, 0.0025), 3600 + r() * 600, 1.6), 0, 1.2);
-      addInto(x, modes(r, 0.06, [3100, 4700], [0.012, 0.008], [0.2, 0.15]), 0, 0.6);
+      addInto(x, contact(r, { len: 0.12, click: 0.5, clickHp: 1500, body: 1.2, bodyHz: 3600 + r() * 600, bodyQ: 1.6, bodyMs: 2.5, freqs: [3100, 4700], taus: [0.012, 0.008], amps: [0.12, 0.09] }), 0, 1);
       addInto(x, onePoleHP(onePoleLP(noiseBurst(r, 0.06, 0.012, 0.01), 3500), 800), Math.floor(0.025 * SR), 0.3);
       break;
     }
     case 'water': {
+      // 물웅덩이: 발이 물을 치는 낮은 철벅임 + 튀는 물방울(넓은 대역 물보라와 작은 방울들)
       x = buf(0.3);
-      addInto(x, bandpass(noiseBurst(r, 0.25, 0.06, 0.01), 700 + r() * 200, 0.9), 0, 1.0);
-      for (let i = 0; i < 6; i++) { const f0 = 400 + r() * 700; const s = sweep(0.04, f0, f0 * 1.8, 0.012, 0.02); addInto(s, s, 0, 0); addInto(x, s, Math.floor((0.02 + r() * 0.15) * SR), 0.25); }
+      addInto(x, bandpass(noiseBurst(r, 0.25, 0.06, 0.01), 700 + r() * 200, 0.9), 0, 0.8);
+      addInto(x, onePoleLP(onePoleHP(noiseBurst(r, 0.2, 0.035, 0.004), 1500), 9000), Math.floor(0.008 * SR), 0.8);
+      for (let i = 0; i < 9; i++) { const f0 = 600 + r() * 2200; addInto(x, sweep(0.04, f0, f0 * 1.8, 0.01, 0.02), Math.floor((0.02 + r() * 0.17) * SR), 0.11); }
       break;
     }
     default: x = footstep(r, 'concrete');
@@ -95,20 +137,32 @@ function breath(r, inhale, heavy) {
   for (let i = 0; i < x.length; i++) { const t = i / x.length; x[i] *= Math.sin(Math.PI * Math.pow(t, inhale ? 0.7 : 1.3)) ** 1.5; }
   return fade(normalize(x, heavy ? 0.5 : 0.3), 0.02, 0.05);
 }
-function clack(r, f, tau, noiseAmt = 0.6) { const x = modes(r, tau * 6, [f, f * 1.73, f * 2.9], [tau, tau * 0.7, tau * 0.5], [0.5, 0.35, 0.2]); addInto(x, onePoleHP(noiseBurst(r, 0.02, 0.002), 1500), 0, noiseAmt); return fade(normalize(x, 0.7)); }
+// 탄창·노리쇠 같은 금속·폴리머 부품끼리의 딸깍: 넓은 대역 딸깍임 + 부품의 모드 + 작은 되튐
+function clack(r, f, tau, noiseAmt = 0.6) {
+  return fade(normalize(contact(r, { len: tau * 6, click: (0.5 + noiseAmt) * 1.5, clickMs: 0.8, clickHp: 500, body: 1.5, bodyHz: f * 0.55, bodyQ: 0.8, bodyMs: 3,
+    freqs: [f, f * 1.73, f * 2.9, f * 4.1], taus: [tau, tau * 0.7, tau * 0.5, tau * 0.35], amps: [0.25, 0.25, 0.22, 0.18], bounces: 1, gap: 0.012, bounceK: 0.35 }), 0.7));
+}
 function magOut(r) { const x = buf(0.35); addInto(x, clack(r, 2300, 0.01), 0, 0.8); addInto(x, onePoleHP(onePoleLP(noiseBurst(r, 0.2, 0.08, 0.02), 4000), 700), Math.floor(0.02 * SR), 0.35); return normalize(x, 0.6); }
 function magIn(r) { const x = buf(0.2); addInto(x, clack(r, 1700, 0.014, 0.9), 0, 1); addInto(x, clack(r, 3100, 0.006), Math.floor(0.012 * SR), 0.5); return normalize(x, 0.75); }
 function charge(r) { const x = buf(0.4); addInto(x, clack(r, 2100, 0.01), 0, 0.6); addInto(x, onePoleHP(noiseBurst(r, 0.1, 0.03), 2000), Math.floor(0.01 * SR), 0.2); addInto(x, clack(r, 1500, 0.016, 1), Math.floor(0.16 * SR), 1); return normalize(x, 0.75); }
 function dry(r) { return clack(r, 2600, 0.006, 0.4); }
+// 탄피 한 번 떨어짐: 놋쇠 관의 높은 울림 + 바닥에 닿는 딸깍임과 바닥 자신의 소리. 관이 끝·옆으로 번갈아 닿아 짧게 2~3번 덜컥인다
+// (크게 튀는 것은 fx.js의 탄피 물리가 따로 소리를 낸다: onCasingLand)
 function casingTink(r, mat) {
-  if (mat === 'gravel' || mat === 'water') return fade(normalize(onePoleLP(noiseBurst(r, 0.04, 0.006), 2500), 0.3));
-  const x = modes(r, 0.15, [4200, 6900, 9300], [0.05, 0.035, 0.02], [0.5, 0.35, 0.2]);
+  if (mat === 'gravel' || mat === 'water') return fade(normalize(contact(r, { len: 0.12, click: 0.4, clickLp: 4000, body: 0.8, bodyHz: 900, bodyMs: 5, bounces: 1, gap: 0.03 }), 0.3));
+  const k = 0.92 + r() * 0.16;   // 탄피마다 조금씩 다른 길이
+  const brass = { freqs: [3300 * k, 6100 * k, 8600 * k, 10400 * k], taus: [0.03, 0.022, 0.016, 0.01], amps: [0.3, 0.35, 0.3, 0.2] };
+  const floor = mat === 'metal'
+    ? { click: 1.5, clickMs: 0.6, clickHp: 700, body: 2.5, bodyHz: 2000, bodyQ: 0.6, bodyMs: 4, ring: 0.8 }     // 철판: 밝게 울린다
+    : { click: 1.6, clickMs: 0.6, clickHp: 400, body: 3.0, bodyHz: 1700, bodyQ: 0.6, bodyMs: 5, ring: 0.55 };   // 콘크리트: 거친 면이 울림을 빨리 죽인다
+  const x = contact(r, { len: 0.3, ...brass, ...floor, bounces: 1 + Math.floor(r() * 2), gap: 0.03 + r() * 0.015, gapK: 0.7, bounceK: 0.45 });
+  if (mat === 'metal') addInto(x, modes(r, 0.25, [620, 1480, 2700], [0.06, 0.04, 0.03], [0.15, 0.12, 0.08]), 0, 1);
   return fade(normalize(x, mat === 'metal' ? 0.5 : 0.35));
 }
 function impact(r, mat) {
   let x;
-  if (mat === 'metal') { x = modes(r, 0.25, [900, 2300, 3900, 6100], [0.08, 0.05, 0.03, 0.02], [0.5, 0.4, 0.3, 0.2]); addInto(x, onePoleHP(noiseBurst(r, 0.02, 0.002), 2000), 0, 0.8); }
-  else if (mat === 'wood') { x = modes(r, 0.12, [320, 780, 1500], [0.02, 0.012, 0.008], [0.6, 0.4, 0.2]); addInto(x, bandpass(noiseBurst(r, 0.05, 0.006), 1800, 1), 0, 0.8); }
+  if (mat === 'metal') { x = contact(r, { len: 0.25, click: 1.1, clickMs: 0.2, clickHp: 1200, body: 0.4, bodyHz: 3000, bodyMs: 2, freqs: [900, 2300, 3900, 6100, 8700], taus: [0.05, 0.035, 0.03, 0.025, 0.018], amps: [0.22, 0.26, 0.28, 0.3, 0.24] }); }
+  else if (mat === 'wood') { x = contact(r, { len: 0.12, click: 0.8, clickMs: 0.6, clickLp: 7000, body: 2.0, bodyHz: 1600, bodyQ: 0.7, bodyMs: 8, freqs: [320, 780, 1500], taus: [0.012, 0.01, 0.008], amps: [0.3, 0.3, 0.2] }); }
   else if (mat === 'gravel' || mat === 'water') { x = onePoleLP(noiseBurst(r, 0.2, 0.03, 0.001), 1500); addInto(x, onePoleHP(noiseBurst(r, 0.1, 0.02), 3000), Math.floor(0.01 * SR), 0.4); }
   else { x = bandpass(noiseBurst(r, 0.12, 0.012), 2200, 0.8); addInto(x, onePoleHP(noiseBurst(r, 0.25, 0.05, 0.01), 2500), Math.floor(0.008 * SR), 0.25); }
   return fade(normalize(x, 0.8));
@@ -131,6 +185,9 @@ function ambOutdoor(r) {
     for (let i = 0; i < n; i++) { const t = i / SR; x[i] = x[i] * (0.6 + 0.4 * Math.sin(t * 0.7) * Math.sin(t * 0.23 + 1)) + t2[i] * 0.5 * (0.7 + 0.3 * Math.sin(t * 0.3)); }
     // 멀리서 가끔 들리는 금속성 소리
     addInto(x, onePoleLP(modes(r, 0.6, [610, 1340], [0.2, 0.12], [0.3, 0.2]), 1200), Math.floor(n * 0.4), 0.15);
+    // 넓은 대역의 바깥 공기(먼 도로, 바람에 스치는 나무). 작은 캡슐은 저음 웅웅거림을 잘라 내므로 바깥이 조용해지지 않게 이것이 바닥 소음이 된다
+    const air = new Float32Array(n); for (let i = 0; i < n; i++) air[i] = r() * 2 - 1; onePoleHP(air, 350); onePoleLP(air, 3500); onePoleLP(air, 6000);
+    for (let i = 0; i < n; i++) { const t = i / SR; x[i] += air[i] * 0.16 * (0.75 + 0.25 * Math.sin(t * 0.41 + 2) * Math.sin(t * 0.17)); }
     return normalize(x, 0.5);
   });
 }
@@ -138,6 +195,9 @@ function ambIndoor(r) {
   return loop(6, (n) => {
     const x = new Float32Array(n); for (let i = 0; i < n; i++) x[i] = r() * 2 - 1; onePoleLP(x, 300); onePoleLP(x, 300);
     for (let i = 0; i < n; i++) { const t = i / SR; x[i] = x[i] * 0.8 + 0.05 * Math.sin(TAU * 100 * t) + 0.02 * Math.sin(TAU * 200 * t + 1) + 0.012 * Math.sin(TAU * 300 * t + 2) + 0.004 * Math.sin(TAU * 1200 * t) * (Math.sin(TAU * 100 * t) > 0.8 ? 1 : 0); }
+    // 방의 바닥 소음(환기, 먼 바깥): 넓은 대역의 약한 쉿 소리
+    const air = new Float32Array(n); for (let i = 0; i < n; i++) air[i] = r() * 2 - 1; onePoleHP(air, 300); onePoleLP(air, 2500);
+    for (let i = 0; i < n; i++) x[i] += air[i] * 0.12;
     return normalize(x, 0.4);
   });
 }
@@ -254,23 +314,35 @@ export class Sound {
     return out;
   }
 
-  // 마이크 체인: 소리 → (잔향 보내기) → 프리앰프 → 포화 → AGC 압축 → 리미터
+  // 마이크 체인(소리 음색 묶음, 2026-11-23에 실제 카메라 순서로 바꿈): 공기 중의 소리(+ 잔향, 주변음) → 캡슐 → 자동 이득 → 프리앰프·ADC 포화 → 코덱 → 상한
+  //  전에는 고역 통과 90 Hz → 포화 → 압축기(문턱 −22 dB, 비 6, 어택 2 ms) 순이었다. 빠른 압축기가 모든 큰 소리를 같은 높이로 눌러
+  //  총성 피크(−8.5 dBFS)가 물 발소리(−8.4), 재장전(−7.3)과 같았고, 총성 에너지의 68%가 63·125 Hz에 남았다(critic 15, 19, 23, 26라운드)
   static buildChain(ctx, bank) {
     const C = {};
     C.mic = ctx.createGain(); C.mic.gain.value = 1;
-    C.pre = ctx.createGain(); C.pre.gain.value = 1.0;
+    // 캡슐: 작은 일렉트릿은 150 Hz 아래를 잘 받지 못하고(2단 고역 통과, 24 dB/옥타브), 3 kHz 근처가 조금 솟는다
+    const hp1 = ctx.createBiquadFilter(); hp1.type = 'highpass'; hp1.frequency.value = MIC.capsuleHz; hp1.Q.value = 0.6;
+    const hp2 = ctx.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = MIC.capsuleHz; hp2.Q.value = 0.6;
+    const pres = ctx.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 3200; pres.Q.value = 0.9; pres.gain.value = MIC.presenceDb;
+    // 자동 이득: 큰 소리가 들어오면 몇십 ms 뒤 이득을 내렸다가 1~2초에 걸쳐 되돌린다(agcRide). 그래서 총성 직후 모든 소리가 잠깐 작아진다
+    C.agc = ctx.createGain(); C.agc.gain.value = 1;
+    // 프리앰프·ADC: 작은 소리는 그대로 지나고, 가까운 총성은 끝까지 차서 찌그러진다(위아래가 조금 다른 포화)
+    C.pre = ctx.createGain(); C.pre.gain.value = 1 / MIC.drive;
     C.shaper = ctx.createWaveShaper();
-    const n = 2048, curve = new Float32Array(n), d = 2.2;
-    for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; curve[i] = Math.tanh(x * d) / Math.tanh(d) * (x > 0 ? 1 : 0.94); }
+    const n = 4096, curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const v = ((i / (n - 1)) * 2 - 1) * MIC.drive; curve[i] = v >= 0 ? Math.tanh(v) : -0.93 * Math.tanh(-v / 0.93); }
     C.shaper.curve = curve; C.shaper.oversample = '4x';
-    C.agc = ctx.createDynamicsCompressor();
-    C.agc.threshold.value = -22; C.agc.knee.value = 6; C.agc.ratio.value = 6; C.agc.attack.value = 0.002; C.agc.release.value = 0.35;
-    C.post = ctx.createGain(); C.post.gain.value = 0.62;
-    C.lim = ctx.createDynamicsCompressor();
-    C.lim.threshold.value = -3; C.lim.knee.value = 0; C.lim.ratio.value = 20; C.lim.attack.value = 0.001; C.lim.release.value = 0.1;
-    C.hp = ctx.createBiquadFilter(); C.hp.type = 'highpass'; C.hp.frequency.value = 90; // 작은 마이크는 저음이 약하다
-    C.mic.connect(C.hp).connect(C.pre).connect(C.shaper).connect(C.agc).connect(C.post).connect(C.lim);
-    C.out = C.lim;
+    // 압축 코덱: 11 kHz 위를 버린다
+    const codec = ctx.createBiquadFilter(); codec.type = 'lowpass'; codec.frequency.value = MIC.codecHz; codec.Q.value = 0.7;
+    C.post = ctx.createGain(); C.post.gain.value = MIC.post;
+    // 상한: 코덱 필터가 찌그러진 파형 위로 넘치는 것만 부드럽게 접는다(0.9까지는 그대로)
+    C.ceil = ctx.createWaveShaper();
+    const cc = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const v = ((i / (n - 1)) * 2 - 1) * 1.5, a = Math.abs(v); cc[i] = Math.sign(v) * (a < 0.9 ? a : 0.9 + 0.085 * Math.tanh((a - 0.9) / 0.085)); }
+    C.ceil.curve = cc;
+    C.ceilIn = ctx.createGain(); C.ceilIn.gain.value = 1 / 1.5;
+    C.mic.connect(hp1).connect(hp2).connect(pres).connect(C.agc).connect(C.pre).connect(C.shaper).connect(codec).connect(C.post).connect(C.ceilIn).connect(C.ceil);
+    C.out = C.ceil;
     C.rev = {};
     for (const z of ZONES) {
       const cv = ctx.createConvolver(); cv.normalize = false; cv.buffer = bank['ir_' + z][0];
@@ -338,13 +410,21 @@ export class Sound {
     g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(amount, t + 0.01); g.setTargetAtTime(1, t + 0.15, recover / 3);
   }
 
+  // 자동 이득: 가까운 총성의 앞머리(약 15 ms)는 그대로 넘쳐 찌그러지고, 그 뒤 이득이 depth까지 내려갔다가 recover초에 걸쳐 돌아온다.
+  // 게임(agc)과 측정(offlineStats)이 같은 함수를 쓴다
+  static agcRide(param, t, depth, recover) {
+    param.cancelScheduledValues(t); param.setValueAtTime(param.value, t);
+    param.setValueAtTime(param.value, t + 0.015); param.linearRampToValueAtTime(depth, t + 0.05); param.setTargetAtTime(1, t + 0.2, recover / 3);
+  }
+  agc(depth, recover) { if (this.ctx) Sound.agcRide(this.C.agc.gain, this.ctx.currentTime, depth, recover); }
+
   // 매 프레임: 공간에 맞춘 주변음, 회전 속도에 따른 바람
   update(dt, { zone, yawVel, speed, exertion }) {
     if (!this.ctx) return;
     this.zone = zone;
     const t = this.ctx.currentTime;
-    this.ambOut.gain.setTargetAtTime(zone === 'outdoor' ? 0.32 : 0.05, t, 0.4);
-    this.ambIn.gain.setTargetAtTime(zone === 'outdoor' ? 0.0 : (zone === 'hall' ? 0.07 : 0.1), t, 0.4);
+    this.ambOut.gain.setTargetAtTime(zone === 'outdoor' ? MIX.amb.outdoor : MIX.amb.indoorOut, t, 0.4);
+    this.ambIn.gain.setTargetAtTime(zone === 'outdoor' ? 0.0 : (zone === 'hall' ? MIX.amb.hall : MIX.amb.indoor), t, 0.4);
     const w = Math.min(1, Math.max(0, Math.abs(yawVel) - 1.2) / 5) * 0.7 + Math.min(1, speed / 5) * 0.08 + (zone === 'outdoor' ? 0.03 : 0);
     this.windSrc.gain.setTargetAtTime(w, t, 0.06);
     // 숨소리
@@ -352,7 +432,7 @@ export class Sound {
     if (this.breathT <= 0) {
       const heavy = exertion > 0.5;   // 한 발 맞은 몸(숨 가쁨 0.54)부터 거친 숨이다(3단계 ③). 걷기(0.3)는 그대로다
       this.breathPhase = !this.breathPhase;
-      this.play((this.breathPhase ? 'breathIn' : 'breathOut') + (heavy ? 'H' : ''), { gain: 0.12 + exertion * 0.25, send: 0.05 });
+      this.play((this.breathPhase ? 'breathIn' : 'breathOut') + (heavy ? 'H' : ''), { gain: MIX.breath.base + exertion * MIX.breath.exert, send: MIX.breath.send });
       // 거친 숨도 숨 가쁨에 따라 빨라진다: 한 발 맞음(0.54) 0.77초, 두 발 맞음(0.97)·달리기(1.0) 0.45초. 전에는 거친 숨이 늘 0.55초라 한 발과 두 발이 같았다
       this.breathT = (heavy ? 0.8 - (Math.min(1, exertion) - 0.5) * 0.7 : 1.4 - exertion * 0.6) * (0.85 + this.r() * 0.3) + (this.breathPhase ? 0 : 0.3 + this.r() * 0.5);
     }
@@ -362,36 +442,53 @@ export class Sound {
   async offlineStats() {
     if (!this.raw) await this.generate();
     const bank = this.toBuffers();
-    const render = async (name, { zone = 'outdoor', gain = 1, send = 0.35, seconds = 3.5, seq = null, amb = false } = {}) => {
+    // 이득과 보내기는 게임과 같은 MIX 표에서 온다. 총성은 게임처럼 자동 이득도 같이 움직인다
+    const render = async (name, { zone = 'outdoor', gain = 1, send = 0.35, seconds = 3.5, seq = null, amb = false, agc = null, v = 0 } = {}) => {
       const ctx = new OfflineAudioContext({ numberOfChannels: 2, length: Math.floor(SR * seconds), sampleRate: SR });
       const C = Sound.buildChain(ctx, bank);
       C.out.connect(ctx.destination);
       const items = seq || [[name, 0, gain]];
       for (const [n, at, g] of items) {
-        const s = ctx.createBufferSource(); s.buffer = bank[n][0];
+        const s = ctx.createBufferSource(); s.buffer = bank[n][v % bank[n].length];
         if (s.buffer.length / SR < seconds && amb) s.loop = true;
         const gg = ctx.createGain(); gg.gain.value = g;
         s.connect(gg).connect(amb ? C.amb : C.mic);
         if (send > 0) { const sg = ctx.createGain(); sg.gain.value = send; gg.connect(sg).connect(C.rev[zone]); C.rev[zone].gain.value = 1; }
         s.start(at);
+        if (agc) Sound.agcRide(C.agc.gain, at, agc[0], agc[1]);
       }
       const out = await ctx.startRendering();
       return analyze(out.getChannelData(0), SR);
     };
     const sounds = [];
-    const add = async (name, src, opts) => sounds.push({ name, ...(await render(src, opts)) });
-    await add('gunshot_outdoor', 'rifle', { zone: 'outdoor', gain: 1.6, send: 0.5 });
-    await add('gunshot_indoor_room', 'rifle', { zone: 'room', gain: 1.6, send: 0.5 });
-    await add('gunshot_corridor', 'rifle', { zone: 'corridor', gain: 1.6, send: 0.5 });
-    await add('gunshot_indoor_hall', 'rifle', { zone: 'hall', gain: 1.6, send: 0.5 });
-    await add('pistol_indoor_room', 'pistol', { zone: 'room', gain: 1.4, send: 0.5 });
-    for (const m of ['concrete', 'gravel', 'metal', 'tile', 'water']) await add('footstep_' + m, 'step_' + m, { zone: 'outdoor', gain: 0.5, send: 0, seconds: 1 });
-    await add('reload_rifle', null, { zone: 'room', send: 0.2, seconds: 3, seq: [['magOut', 0, 0.7], ['magIn', 1.1, 0.8], ['charge', 1.6, 0.8]] });
-    await add('ambient_outdoor', 'ambOut', { zone: 'outdoor', gain: 0.32, send: 0, seconds: 4, amb: true });
-    await add('ambient_indoor', 'ambIn', { zone: 'room', gain: 0.1, send: 0, seconds: 4, amb: true });
-    await add('breathing_heavy', 'breathInH', { gain: 0.37, send: 0.05, seconds: 1.5 });
-    await add('gear_rustle', 'rustle', { gain: 0.25, send: 0.1, seconds: 1 });
-    await add('casing_concrete', 'tink_concrete', { gain: 0.3, send: 0.2, seconds: 1 });
+    // 접촉음처럼 변종이 여럿인 소리는 변종마다 대역 분포를 따로 재 둔다(variantBands). 검사는 모든 변종을 본다.
+    // 전에는 첫 변종만 재서, 합성의 난수 순서가 바뀌면 같은 조리법의 결과가 검사를 넘었다 못 넘었다 했다
+    const add = async (name, src, opts = {}) => {
+      const st = { name, ...(await render(src, opts)) };
+      const nv = src && !opts.seq && !opts.amb ? bank[src].length : 1;
+      if (nv > 1 && opts.variants) { st.variantBands = [st.bandEnergyDb]; for (let v = 1; v < nv; v++) st.variantBands.push((await render(src, { ...opts, v })).bandEnergyDb); }
+      sounds.push(st);
+    };
+    const R = MIX.rifle, P = MIX.pistol, S = MIX.step, RL = MIX.reload;
+    const rifle = { gain: R.gain, send: R.send, agc: [R.agc, R.agcRecover] };
+    await add('gunshot_outdoor', 'rifle', { zone: 'outdoor', ...rifle });
+    await add('gunshot_indoor_room', 'rifle', { zone: 'room', ...rifle });
+    await add('gunshot_corridor', 'rifle', { zone: 'corridor', ...rifle });
+    await add('gunshot_indoor_hall', 'rifle', { zone: 'hall', ...rifle });
+    await add('pistol_indoor_room', 'pistol', { zone: 'room', gain: P.gain, send: P.send, agc: [P.agc, P.agcRecover] });
+    // 발소리는 달리기(가장 큰 발소리)
+    for (const m of ['concrete', 'gravel', 'metal', 'tile', 'water']) await add('footstep_' + m, 'step_' + m, { zone: 'outdoor', gain: S.sprint, send: 0, seconds: 1, variants: true });
+    await add('reload_rifle', null, { zone: 'room', send: RL.send, seconds: 3, seq: [['magOut', 0, RL.magOut], ['magIn', 1.1, RL.magIn], ['charge', 1.6, RL.charge]] });
+    await add('ambient_outdoor', 'ambOut', { zone: 'outdoor', gain: MIX.amb.outdoor, send: 0, seconds: 4, amb: true });
+    await add('ambient_indoor', 'ambIn', { zone: 'room', gain: MIX.amb.indoor, send: 0, seconds: 4, amb: true });
+    await add('breathing_heavy', 'breathInH', { gain: MIX.breath.base + MIX.breath.exert, send: MIX.breath.send, seconds: 1.5 });
+    await add('gear_rustle', 'rustle', { gain: MIX.rustle.move, send: 0.1, seconds: 1 });
+    // 탄피는 소리 모양을 보려고 첫 닿음의 이득에 3배를 곱해 잰다(게임에서는 더 작다. 음량 비교 (음2)에는 게임 이득 그대로가 더 쉽게 넘는다)
+    await add('casing_concrete', 'tink_concrete', { gain: MIX.casing.gain * 3, send: MIX.casing.send, seconds: 1, variants: true });
+    await add('casing_metal', 'tink_metal', { gain: MIX.casing.gain * 3, send: MIX.casing.send, seconds: 1, variants: true });
+    // 피탄은 3 m 앞 벽에 맞은 소리(게임의 play와 같은 거리 감쇠 1/(1 + d/3.5))
+    for (const m of ['concrete', 'metal', 'wood']) await add('impact_' + m, 'impact_' + m, { zone: 'room', gain: MIX.impact.gain / (1 + 3 / 3.5), send: 0.35 + 3 * 0.03, seconds: 1.5, variants: true });
+    await add('mag_in', 'magIn', { zone: 'room', gain: RL.magIn, send: RL.send, seconds: 1, variants: true });
     return { sampleRate: SR, bands: BANDS, sounds };
   }
 }
