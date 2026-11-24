@@ -3,7 +3,10 @@
 // 전에는 이 수들이 bots.js 세 곳과 main.js 한 곳에 흩어져 있어, 다른 묶음을 고칠 때마다 난이도가 아무도 모르게 움직였다.
 export const DIFF = {
   // 봇이 플레이어를 처음 본 뒤 첫 발까지(사람의 반응 시간): base + 난수×spread, 경계하지 않았으면 +unalerted, 거리 1 m마다 +perM, slowP 확률로 +slow(딴 데 정신이 팔림)
+  // 경계하지 않던 봇이 맞았을 때 놀라 멈칫하는 시간도 이 수(경계하지 않은 몫 포함)를 쓴다
   react: { base: 0.22, spread: 0.42, unalerted: 0.3, perM: 0.006, slowP: 0.12, slow: 0.35 },
+  // 놀라 멈칫하는 동안 또 맞으면 적어도 again + 난수×againSpread초 더 휘청인다
+  startle: { again: 0.2, againSpread: 0.2 },
   // 이미 보던 플레이어에게 교전으로 바꿀 때의 첫 발(순찰, 수색, 우회 중)
   reengage: { base: 0.15, spread: 0.25 },
   // 조준 오차(rad, 탄 방향에 더하는 정규분포의 표준편차): 처음 start + 난수×startSpread(+ 플레이어가 뛰면 sprint), 교전하는 동안 floor + 거리×floorPerM으로 초당 settle 빠르기로 줄어든다

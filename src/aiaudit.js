@@ -328,7 +328,8 @@ export const AIAUDIT = {
         }
         inp.lmb = inp.rmb = inp.prevL = false; inp.dx = inp.dy = 0;
         res.push({ D, mode, out, endT: +endT.toFixed(2), seenT: seenT === null ? null : +seenT.toFixed(2), firstHit: firstHit === null ? null : +firstHit.toFixed(2), notice: notice === null ? null : +notice.toFixed(2), shotT: shotT === null ? null : +shotT.toFixed(2), hitT: hitT === null ? null : +hitT.toFixed(2),
-          botShots: g.stats.botShots - shots0, botHits: g.stats.playerHits - hits0, shots: g.stats.shotsFired - fired0, hits: g.stats.hits - ph0, hp: Math.max(0, Math.round(p.hp)) });
+          botShots: g.stats.botShots - shots0, botHits: g.stats.playerHits - hits0, shots: g.stats.shotsFired - fired0, hits: g.stats.hits - ph0, hp: Math.max(0, Math.round(p.hp)),
+          a: [a.x, a.y, a.z].map((v) => +v.toFixed(2)), c: [c.x, c.y, c.z].map((v) => +v.toFixed(2)), botHp: Math.round(b.hp), botState: b.state });
       }
     }
     g.noRender = false;

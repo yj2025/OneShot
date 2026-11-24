@@ -193,16 +193,21 @@ function buildRifle(M) {
   mag.position.set(0, 0.0, -0.13);
   g.add(mag);
   cylPart(g, M.steel, 0.016, 0.22, [0, 0.072, 0.17]);                   // 완충관
-  part(g, M.tan, [0.044, 0.088, 0.15], [0, 0.044, 0.27]);              // 개머리판
-  part(g, M.polymer, [0.046, 0.094, 0.02], [0, 0.044, 0.35]);
+  // 개머리판: 견착 거리(방아쇠~개머리판 끝) 0.33 m(13인치). 이전에는 0.386 m(15.2인치)로 조사한 카빈(13.5~13.8인치)보다 길어, 개머리판 끝을 몸에 붙인
+  // 자세에서 받침손이 왼쪽 어깨에서 0.72~0.76 m로 멀어졌다. 카빈보다 1.3 cm 짧게 잡은 것은 받침손이 어깨에서 0.65 m 안에 들게 하려는 선택이다(docs/grip-research.md)
+  part(g, M.tan, [0.044, 0.088, 0.15], [0, 0.044, 0.214]);
+  part(g, M.polymer, [0.046, 0.094, 0.02], [0, 0.044, 0.294]);
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.072, -0.83); g.add(muzzle);
   const ejection = new THREE.Object3D(); ejection.position.set(0.03, 0.088, -0.05); g.add(ejection);
   return { group: g, mag, muzzle, ejection, scope, eyePoint: SCOPE.pupil.clone(),
     // 쥐는 자리(총 기준). 손등 방향, 손가락 방향, 손바닥 가운데가 닿는 점을 정하고 손가락은 닿을 때까지 오므린다(fitGrips)
     //  오른손: 권총손잡이를 오른쪽에서 감싼다. 손등은 바깥(오른쪽 조금 위), 손가락은 손잡이 앞면을 감아 왼쪽으로, 검지는 방아쇠, 엄지는 손잡이 윗부분 왼쪽
-    //  왼손: 핸드가드 윗면 왼쪽을 위에서 덮어 쥔다. 손등은 위(조금 왼쪽)를 보고, 손가락은 윗면을 넘어 오른쪽 옆을 감아 내려간다.
-    //  가슴 카메라에서 손등과 손가락 마디가 핸드가드 위에 보인다. 왼쪽 아래 모서리를 감싸 쥐었을 때는 손이 소매 끝과 핸드가드에 가려
-    //  판정자들이 '소매가 둥근 마개로 끝난다'고 봤다(A/B 라운드 38). 탄창을 쥘 때는 손등이 바깥 아래를 보는 방향(reload)으로 돌린다
+    //  왼손: 엄지 걸침 쥐기(C자 쥐기의 중간형, docs/grip-research.md). 손바닥이 핸드가드 왼쪽 옆 위쪽에 붙고, 엄지는 윗면 왼쪽을 따라 앞으로,
+    //  나머지 손가락은 왼쪽 옆을 감아 내려간다. 손등은 바깥 위(왼쪽, 수평에서 38° 위)를 본다. 손은 핸드가드 뒤끝(총열 고정 너트 둘레, 탄창 삽입구 앞)이라 실제 왼쪽 어깨에서 0.65 m 안에 든다(벽 앞에서 총을 내린 자세 포함).
+    //  2026-11-24까지는 핸드가드 윗면을 위에서 덮어 쥐었다(손등이 위, 손가락이 윗면을 넘어 오른쪽 옆으로). 실제 쥐는 법에 없는 모양이고 손목이 어깨에서
+    //  0.72~0.76 m라 사람 팔로 닿지 않았다(사용자 플레이 기록 2026-11-24 '총기 파지법이 이상함, 왼손 위치'). 덮어 쥐었던 이유는 A/B 38에서 아래 모서리를
+    //  쥔 손이 소매에 가려 '소매가 둥근 마개로 끝난다'고 판정받았기 때문이다. 가슴 카메라는 총보다 위에서 핸드가드 쪽을 내려다보므로 앞으로 뻗은 손은
+    //  시선과 거의 나란해 짧게 보인다(실제 가슴 카메라 영상도 같다). 탄창을 쥘 때는 손등이 바깥 아래를 보는 방향(reload)으로 돌린다
     grip: (() => {
       const pg = gripBox([0, -0.035, 0.035], [0.032, 0.105, 0.046], [-0.32, 0, 0], 0.007);
       const lower = gripBox([0, 0.034, -0.07], [0.05, 0.06, 0.28], [0, 0, 0], 0.004);
@@ -212,8 +217,8 @@ function buildRifle(M) {
         R: { back: V(1, 0.3, 0.12), dir: V(0, -0.315, -0.949), palm: V(0.0178, -0.0075, 0.026), boxes: [pg],
           start: { f: [[0.1, -0.05, 0.1, 0.05], [0.1, 0, 0.1, 0.05], [0.1, 0.03, 0.1, 0.05], [0.1, 0.08, 0.1, 0.05]], t: [0.0, 0.25, 0.5, 0.1, 0.1] },
           per: { 0: { boxes: [trig], max: [0.95, 1.3, 0.9] }, 4: { boxes: [pg, lower] } } },
-        L: { back: V(-0.5, 0.85, 0.12), dir: V(0.75, -0.25, -0.6), palm: V(-0.012, 0.112, -0.31), boxes: [hg], reload: { back: V(-0.85, -0.38, 0.05), dir: V(0.62, -0.32, -0.6) },
-          start: { f: [[0.05, -0.08, 0.05, 0.03], [0.05, -0.02, 0.05, 0.03], [0.05, 0.04, 0.05, 0.03], [0.05, 0.1, 0.05, 0.03]], t: [0.0, 0.55, 0.3, 0.05, 0.05] } },
+        L: { back: V(-0.78, 0.62, 0.0), dir: V(0.1, -0.45, -0.89), palm: V(-0.032, 0.09, -0.245), boxes: [hg], reload: { back: V(-0.85, -0.38, 0.05), dir: V(0.62, -0.32, -0.6) },
+          start: { f: [[0.05, -0.08, 0.05, 0.03], [0.05, -0.02, 0.05, 0.03], [0.05, 0.04, 0.05, 0.03], [0.05, 0.1, 0.05, 0.03]], t: [0.0, 0.6, 0.0, 0.0, 0.0] } },
       };
     })(),
     magPos: mag.position.clone() };
@@ -304,7 +309,7 @@ const PIVOT = { rifle: V(0.17, -0.2, 0.02), pistol: V(0.06, -0.2, 0.0) };
 // 팔꿈치 기준점(elbow): 두 마디 팔(solveArm)의 팔꿈치가 굽는 쪽이다. 손이 실제 어깨에서 닿지 않거나 조준 중이면
 // 손목에서 이 점 쪽 0.5 m에 둔 화면 밖의 가상 어깨에서 같은 두 마디로 푼다(solveBlended). 어떤 자세든 팔이 화면 아래 바깥의 몸 쪽에서 들어온다
 // 소총은 개머리판 끝(b)을 몸에 붙인 채 그 점을 축으로 돈다. 총 원점은 b와 회전에서 구한다(손잡이를 축으로 돌리면 총구를 숙일 때 개머리판이 렌즈 앞으로 솟는다)
-const BUTT = { rifle: V(0, 0.044, 0.36) };
+const BUTT = { rifle: V(0, 0.044, 0.304) };
 // 가상 어깨에서 푼 팔의 팔꿈치가 굽는 쪽(카메라 기준 방향): 바깥 아래
 const BEND = { R: V(0.3, -0.12, -0.05), L: V(-0.3, -0.12, -0.05) };
 const POSES = {
@@ -420,6 +425,7 @@ export class Viewmodel {
     this.handR = this.hR.mesh; this.handL = this.hL.mesh;
     this.gunHolder.add(this.handR, this.handL);
     for (const k in this.models) this.models[k].grips = fitGrips(this.models[k]);
+    this.gripOrig = null;
     const sleeveMat = this.M.sleeve;
     this.foreR = new THREE.Mesh(sleeveGeo(0.066, 0.05, 1.3), sleeveMat); this.foreL = new THREE.Mesh(sleeveGeo(0.066, 0.05, 4.1), sleeveMat);
     // 위팔(어깨 → 팔꿈치)과 팔꿈치. 위팔 소매의 손목 쪽 겹친 주름은 팔꿈치 안쪽에 몰리는 접힘이 된다
@@ -465,6 +471,18 @@ export class Viewmodel {
     this.carry.reset();
     for (const m of this.droppedMags) m.m.parent?.remove(m.m);
     this.droppedMags = [];
+  }
+  // 살펴보기용(왼손 파지법 묶음, 2026-11-24): 소총 받침손의 쥐는 자리(back, dir, palm, 엄지 시작값 t)와 왼팔꿈치 기준점(elbow, bend)을 바꿔 다시 맞춘다. null이면 원래대로
+  tuneGrip(o) {
+    const mdl = this.models.rifle, G = mdl.grip.L;
+    if (!this.gripOrig) this.gripOrig = { back: G.back.clone(), dir: G.dir.clone(), palm: G.palm.clone(), t: G.start.t.slice(), f: G.start.f.map((r) => r.slice()), elbow: POSES.rifle.elbow.L.clone() };
+    const O = this.gripOrig, v = (a, d) => (a ? V(...a) : d.clone());
+    G.back = v(o?.back, O.back); G.dir = v(o?.dir, O.dir); G.palm = v(o?.palm, O.palm);
+    G.start = { f: o?.f || O.f.map((r) => r.slice()), t: o?.t || O.t.slice() };
+    POSES.rifle.elbow.L.copy(v(o?.elbow, O.elbow));
+    if (o?.bend) POSES.rifle.bend = { R: BEND.R.clone(), L: V(...o.bend) }; else delete POSES.rifle.bend;
+    mdl.grips = fitGrips(mdl);
+    this.cuffL = o?.cuff ?? null;
   }
   setWeapon(w) {
     this.current = w;
@@ -705,7 +723,7 @@ export class Viewmodel {
     // 짚을 때 왼팔은 곧게 뻗으므로 소매가 어깨(카메라 왼쪽 위 뒤)에서 손목까지 이어진다
     // 소매 끝은 장갑 소맷부리의 뒤쪽 절반을 덮는다
     const wristR = this.handR.localToWorld(V(0, 0, 0.042));
-    const wristL = this.handL.localToWorld(V(0, 0, 0.042));
+    const wristL = this.handL.localToWorld(V(0, 0, this.cuffL ?? 0.042));
     // 팔꿈치: 어깨에서 두 마디로 푼다. 굽는 쪽은 자세의 기준점(EB). 짚을 때 왼팔은 바깥 아래로 굽는다
     const EB = POSES[this.current].elbow, toW = (v) => v.applyQuaternion(rootQ).add(this.root.position);
     const poleL = this.plantW > 0 ? EB.L.clone().lerp(V(-0.45, -0.2, 0.1), this.plantW) : EB.L;

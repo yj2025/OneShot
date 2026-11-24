@@ -397,18 +397,33 @@ export class Bot {
   damage(part, dir, point, now) {
     const BD = DIFF.botDamage, dmg = part === 'head' ? BD.head : part === 'torso' ? BD.torso + this.rng() * BD.torsoSpread : BD.limb + this.rng() * BD.limbSpread;
     this.hp -= dmg;
+    const wasAlerted = this.alerted;
     this.alerted = true;
     this.hitFlinch = 1; this.flinchDir.copy(dir).setY(0).normalize();
     this.impact(part, dir, point, 1);
     this.suppress(0.6, now);
     if (this.hp <= 0) { this.die(dir, point, part); return true; }
-    // 맞으면 바로 응사하거나 엄폐로 간다
     this.lastKnown = this.g.player.pos.clone();
+    // 경계하지 않던 봇은 맞은 뒤 놀라 멈칫한다: 어디서 쐈는지 알아채고 몸을 돌리기까지 처음 볼 때와 같은 반응 시간(경계하지 않은 몫 포함)이 걸린다.
+    // 놀란 동안 또 맞으면 그만큼 더 휘청인다. 전에는 맞는 순간 쏜 자리를 알고 반응 시간 없이 엄폐로 뛰어,
+    // 25 m에서 먼저 보고 쏜 쪽이 두 번째 발을 쏠 틈이 없었다(교전 표 (난1), 2026-11-25 왼손 파지법 묶음의 check에서 드러남)
+    if (this.state === 'startled') { const S = DIFF.startle; this.timer = Math.max(this.timer, S.again + this.rng() * S.againSpread); return false; }
+    if (!wasAlerted && !this.dormant) {
+      const RE = DIFF.react, d = this.pos.distanceTo(this.g.player.pos);
+      this.state = 'startled'; this.path = null;
+      this.timer = RE.base + this.rng() * RE.spread + RE.unalerted + d * RE.perM + (this.rng() < RE.slowP ? RE.slow : 0);
+      return false;
+    }
+    this.hitReact(now);
+    return false;
+  }
+
+  // 맞은 뒤(놀란 봇은 멈칫이 끝난 뒤): 바로 응사하거나 엄폐로 간다
+  hitReact(now) {
     if (this.rng() < 0.55 || !this.seekCover(now)) {
       this.state = 'engage'; this.path = null; this.lastSeen = now;
       const HR = DIFF.hitReply; this.shotCool = Math.min(this.shotCool, HR.base + this.rng() * HR.spread); this.aimErr = Math.max(this.aimErr, HR.err);
     }
-    return false;
   }
 
   // 맞은 자리의 충격(2단계 ②). 몸통은 맞은 높이에 따라 가슴과 골반에 나눠 주고, 머리는 젖혀지고, 다리는 무릎이 꺾여 주저앉는다.
@@ -700,7 +715,7 @@ export class Bot {
           const RE = DIFF.react; this.reaction = RE.base + r() * RE.spread + (this.alerted ? 0 : RE.unalerted) + d * RE.perM + (r() < RE.slowP ? RE.slow : 0);
           this.aimErr = DIFF.aim.start + r() * DIFF.aim.startSpread + (p.sprinting ? DIFF.aim.sprint : 0);
           this.alerted = true;
-          if (this.state !== 'tocover' && this.state !== 'cover') { this.state = 'engage'; this.path = null; this.burstLeft = 0; this.shotCool = this.reaction; }
+          if (this.state !== 'tocover' && this.state !== 'cover' && this.state !== 'startled') { this.state = 'engage'; this.path = null; this.burstLeft = 0; this.shotCool = this.reaction; }
           for (const b of g.bots) if (b !== this && b.alive) b.hear(p.pos, 18, now);
         }
         // 이미 보고 있는 채 엄폐에서 나와 우회(investigate)하거나 수색하는 봇: 보던 것을 놓치지 않았으니 가까워지거나 길이 끝나면 교전한다.
@@ -715,7 +730,7 @@ export class Bot {
     // 제압 수치: 느낀 값은 0.1~0.4초 늦게 따라온다(사람의 반응). 많이 오르면 엄폐를 찾고, 못 찾으면 그 자리에서 응사한다
     this.supp = Math.max(0, this.supp - dt * 0.35);
     this.suppFelt += (this.supp - this.suppFelt) * (1 - Math.exp(-dt * (this.suppK || 6)));
-    if (!this.dormant && this.suppFelt > 0.6 && this.state !== 'tocover' && this.state !== 'cover' && now > this.coverTry) {
+    if (!this.dormant && this.suppFelt > 0.6 && this.state !== 'tocover' && this.state !== 'cover' && this.state !== 'startled' && now > this.coverTry) {
       this.coverTry = now + 1.2 + r() * 0.6;
       if (!this.seekCover(now) && this.state !== 'engage') { this.state = 'engage'; this.path = null; this.lastSeen = now; }
     }
@@ -806,6 +821,15 @@ export class Bot {
         }
         // 제압당하면 조준이 흐트러진다
         if (this.suppFelt > 0.3) this.aimErr = Math.max(this.aimErr, DIFF.aim.suppBase + this.suppFelt * DIFF.aim.suppK);
+        break;
+      }
+      case 'startled': {
+        // 맞고 놀라 멈칫: 걷던 발을 멈추고 몸을 조금 낮추며 총성이 난 쪽으로 몸을 돌린다. 쏘지 않는다. 시간이 다 되면 맞았을 때처럼 응사하거나 엄폐로 간다
+        raise = 0.2; wantCrouch = 0.3;
+        const tgt = this.lastKnown || p.pos;
+        faceYaw = Math.atan2(-(tgt.x - this.pos.x), -(tgt.z - this.pos.z));
+        this.timer -= dt;
+        if (this.timer <= 0) this.hitReact(now);
         break;
       }
       case 'tocover': {

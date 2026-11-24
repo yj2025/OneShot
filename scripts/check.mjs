@@ -154,6 +154,36 @@ async function main() {
     // (손1) 소매 굵기 검사(총과 손 묶음, 2026-11-23)는 뺐다. 소매를 사람 팔 치수(+3.5 cm, +5 cm)로 줄인 빌드가 A/B 79(0–49)와 80(5–31)에서 졌고,
     //  기준선 굵기의 빌드가 A/B 81(22–5)에서 이겼다. 굵기가 원인이라는 가설이 반박돼 검사도 근거를 잃었다(묶음은 미달로 되돌렸다, PROGRESS.md). __bc.vmArmSize()는 살펴보기용으로 남긴다.
   }
+  // (받1)(받2) 소총 받침손(왼손)이 실제 쥐는 법으로, 사람 팔이 닿는 자리를 쥔다(왼손 파지법 묶음, 2026-11-24. 사용자 플레이 기록 '총기 파지법이 이상함, 왼손 위치').
+  //  이전 빌드는 핸드가드 윗면을 위에서 덮어 쥐었고(손등이 위, 손가락이 윗면을 넘어 오른쪽 옆으로), 손목이 왼쪽 어깨 관절에서 0.72~0.76 m였다(docs/grip-research.md).
+  //  소총 낮춤·쏘기 다섯 장면(검사 (p)와 같은 자리)에서
+  //   (받1) 왼손목(소매 끝 점, __bc.vmArms()의 reach)이 실제 왼쪽 어깨 관절에서 0.65 m 안이다. 사람 팔(위팔 0.31 + 팔뚝 0.27 m)에 어깨를 앞으로 내미는 몫을 조금 더한 거리다
+  //   (받2) __bc.vmHands()의 왼손(총 좌표)에서 ① 손등이 위를 보지 않는다(손등 방향의 높이 성분 0.71 이하, 수평에서 45° 이하)
+  //         ② 손바닥 가운데가 핸드가드 왼쪽 옆에 있다(x −0.025 이하, 높이가 핸드가드 아랫면 0.037과 윗면 0.107 사이)
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=grip 이면 이 검사만 돈다
+  async function gripChecks() {
+    const CASES = [['소총 낮춤 마당', 0, 0], ['소총 낮춤 복도', 2, 0], ['소총 쏘기 방', 7, 1], ['소총 쏘기 마당', 0, 1], ['소총 쏘기 홀', 3, 1]];
+    const b1 = [], b2 = [], reach = [], backY = [], palms = [];
+    for (const [name, view, alert] of CASES) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}`), Q = g.page; await clickStart(Q);
+      const stepQ = (k) => Q.evaluate((m) => window.__bc.step(m), k);
+      await Q.evaluate((a) => window.__bc.vmTune({ alert: a, carry: 0 }), alert);
+      await stepQ(180);
+      const a = await Q.evaluate(() => window.__bc.vmArms());
+      const h = await Q.evaluate(() => (window.__bc.vmHands ? window.__bc.vmHands() : null));
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
+      reach.push(a.L.reach);
+      if (a.L.reach > 0.65) b1.push(`${name} ${a.L.reach} m`);
+      if (!h || h.weapon !== 'rifle') { b2.push(`${name} 손 자세를 읽지 못함`); continue; }
+      const hl = h.L; backY.push(hl.back[1]); palms.push(hl.palm);
+      if (hl.back[1] > 0.71) b2.push(`${name} 손등 높이 성분 ${hl.back[1]}`);
+      if (hl.palm[0] > -0.025 || hl.palm[1] < 0.037 || hl.palm[1] > 0.107) b2.push(`${name} 손바닥 가운데 ${hl.palm.join(',')}`);
+    }
+    const rg = (v) => (v.length ? `${Math.min(...v).toFixed(3)}~${Math.max(...v).toFixed(3)}` : '잴 수 없음');
+    rec('(받1) 소총 받침손이 실제 어깨에서 닿는 자리에 있다', !b1.length, `왼쪽 어깨~왼손목 ${rg(reach)} m (0.65 이하)${b1.length ? ` 벗어남: ${b1.join('; ')}` : ''}`);
+    rec('(받2) 소총 받침손이 핸드가드 옆을 쥔다(손등이 위를 보지 않는다)', !b2.length,
+      `손등 높이 성분 ${rg(backY)} (0.71 이하), 손바닥 가운데 x ${rg(palms.map((p) => p[0]))} y ${rg(palms.map((p) => p[1]))}${b2.length ? ` 벗어남: ${b2.slice(0, 3).join('; ')}` : ''}`);
+  }
   // (r) 봇이 걸을 때 디딘 발이 땅에서 미끄러지지 않는다, (s) 쓰러질 때 무릎이 거꾸로 꺾이지 않는다(2단계 ②, 2026-11-18).
   //  판정자들이 '걸음이 뻣뻣하고 기계적', '마네킹'이라 적었다(A/B 68·69). 다리를 엉덩이에 매단 진자로 그려서 디딘 발이 몸과 함께 끌려갔다.
   //  (r) 연속 프레임 bot-walk-yard, bot-run-yard, bot-walk-room과 같은 자리에서 0.5초 걸은 뒤 1.5초 동안, 땅에 닿은 발(발목이 발 밑 땅에서 0.09 m 아래. 처음에는 몸 높이 기준이라 방 장면의 0.29 m 단에서 단 아래의 든 발까지 셌다)이
@@ -817,6 +847,7 @@ async function main() {
   if (process.env.CHECK_ONLY === 'contact') { await contactChecks(); return; }
   if (process.env.CHECK_ONLY === 'layout') { await layoutChecks(); return; }
   if (process.env.CHECK_ONLY === 'arms') { await armChecks(); return; }
+  if (process.env.CHECK_ONLY === 'grip') { await gripChecks(); return; }
   if (process.env.CHECK_ONLY === 'bot') { await botMotionChecks(); return; }
   if (process.env.CHECK_ONLY === 'motion') { await motionChecks(); return; }
 
@@ -1106,7 +1137,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

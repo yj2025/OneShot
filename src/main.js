@@ -887,6 +887,19 @@ class Game {
       vmView(c) { g.vmView = c || null; },
       // 살펴보기용: 총 자세 값을 덮어쓴다({ low: { p: [x,y,z], r: [숙임,돌림,기울임] }, alert, carry, handle, handleW })
       vmTune(o) { g.vm.tune = o || null; },
+      vmGrip(o) { g.vm.tuneGrip(o || null); },
+      // 검사용(왼손 파지법 묶음, 2026-11-24): 지금 든 총 기준(총 좌표)으로 두 손의 손등 방향(back), 손가락 방향(dir), 손바닥 가운데(palm)
+      vmHands() {
+        const vm = g.vm, mdl = vm.models[vm.current]; if (!mdl) return null;
+        vm.root.updateMatrixWorld(true);
+        const inv = new THREE.Matrix4().copy(mdl.group.matrixWorld).invert(), gq = mdl.group.getWorldQuaternion(new THREE.Quaternion()).invert();
+        const r = (v) => [v.x, v.y, v.z].map((x) => +x.toFixed(3)), out = { weapon: vm.current };
+        for (const [k, h] of [['R', vm.handR], ['L', vm.handL]]) {
+          const q = gq.clone().multiply(h.getWorldQuaternion(new THREE.Quaternion()));
+          out[k] = { back: r(new THREE.Vector3(0, 1, 0).applyQuaternion(q)), dir: r(new THREE.Vector3(0, 0, -1).applyQuaternion(q)), palm: r(h.localToWorld(new THREE.Vector3(0, -0.019, -0.055)).applyMatrix4(inv)) };
+        }
+        return out;
+      },
       // 살펴보기용: 지금 프레임의 팔(카메라 기준 어깨, 팔꿈치, 손목, m)
       vmArms() { const a = g.vm.armsCam; if (!a) return null; const r = (v) => [v.x, v.y, v.z].map((x) => +x.toFixed(3)); const f = (k, w) => ({ s: r(a[k].shoulder), e: r(a[k].elbow), w: r(w), ik: +a[k].ik.toFixed(2), reach: +a[k].reach.toFixed(3), near: +a[k].near.toFixed(3) }); const D = g.vm.armsDrawn, dr = (k) => ({ s: r(D[k].s), e: r(D[k].e), w: r(D[k].w), up: D[k].up, upper: +D[k].s.distanceTo(D[k].e).toFixed(3), fore: +D[k].e.distanceTo(D[k].w).toFixed(3) }); return { R: { ...f('R', a.wR), drawn: dr('R') }, L: { ...f('L', a.wL), drawn: dr('L') } }; },
       // 검사용: 그린 소매의 굵기(m). 소매 형상의 단면에서 축을 지나는 가장 긴 폭(주름 포함)을 길이 방향 자리마다 잰다. 팔꿈치 공의 지름도 함께
