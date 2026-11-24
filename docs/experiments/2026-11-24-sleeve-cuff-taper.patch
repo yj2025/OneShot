@@ -1,0 +1,42 @@
+diff --git a/src/weapons.js b/src/weapons.js
+index f8cbdac..2548e2c 100644
+--- a/src/weapons.js
++++ b/src/weapons.js
+@@ -36,7 +36,8 @@ function cylPart(group, mat, r, len, pos, axis = 'z', seg = 12, r2) {
+ //  ② 비틀린 큰 주름 두 줄: 소총을 받친 팔뚝이 안으로 돌아(회내) 팔꿈치에서 손목으로 감겨 내려온다(깊이 1.5 cm)
+ //  ③ 팔꿈치 쪽 접힘(깊이 1 cm) ④ 처짐: 헐거운 천이 한쪽으로 늘어진다 ⑤ 솔기: 팔 바깥쪽을 따라 박음질한 두 겹 솔기(폭 6 mm, 2 mm 솟음)와 양옆 박음질 골
+ // 접힌 골과 솔기 옆은 정점 색으로 어둡게 칠한다(천이 겹친 그늘, 화면 공간 차폐는 0.7 m 안을 건너뛴다)
+-function sleeveGeo(rElbow, rWrist, seed) {
++// taper: 굵기 단면의 지수. 1보다 크면 팔꿈치 쪽은 굵게 남고 손목 쪽에서 좁아진다(팔뚝: 근육이 팔꿈치 쪽 1/3에 있고 손목은 가늘다)
++function sleeveGeo(rElbow, rWrist, seed, taper = 0.8) {
+   const g = new THREE.CylinderGeometry(1, 1, 1, 120, 110, true); g.translate(0, 0.5, 0);
+   const p = g.attributes.position, col = new Float32Array(p.count * 3);
+   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+@@ -44,13 +45,13 @@ function sleeveGeo(rElbow, rWrist, seed) {
+   const angD = (a, b) => { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; };
+   for (let i = 0; i < p.count; i++) {
+     const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(z, x);
+-    let r = (rElbow + 0.004) + (rWrist + 0.006 - rElbow - 0.004) * Math.pow(y, 0.8);
++    let r = (rElbow + 0.004) + (rWrist + 0.006 - rElbow - 0.004) * Math.pow(y, taper);
+     r *= 1 + 0.07 * Math.exp(-Math.pow((y - 0.22) / 0.18, 2));
+     const wW = sm(0.5, 0.92, y), wE = 1 - sm(0.0, 0.3, y), wMid = sm(0.05, 0.3, y) * (1 - sm(0.75, 0.95, y));
+     // ① 손목 쪽 겹친 주름
+     const ph = y * 24 + Math.sin(a * 2 + seed) * 1.5 + Math.sin(a * 3 - seed * 1.7) * 0.8 + noise1(a * 1.9 + y * 4 + seed * 3, 11) * 1.6;
+     const ring = Math.pow(Math.abs(Math.sin(ph)), 0.35) - 0.68;
+-    const ringAmp = 0.018 * (0.45 + 0.55 * (0.5 + 0.5 * noise1(a * 2.3 + y * 6 + seed, 23))) * wW;
++    const ringAmp = 0.018 * Math.min(1, rWrist / 0.05) * (0.45 + 0.55 * (0.5 + 0.5 * noise1(a * 2.3 + y * 6 + seed, 23))) * wW;
+     // ② 비틀린 큰 주름: 마루는 넓고 골은 좁다
+     const tw = 0.5 + 0.5 * Math.sin(a * 2 + y * 7.5 + seed * 2.1 + 0.9 * noise1(y * 5 + seed, 37));
+     const twist = Math.pow(tw, 0.55) - 0.62;
+@@ -421,7 +422,10 @@ export class Viewmodel {
+     this.gunHolder.add(this.handR, this.handL);
+     for (const k in this.models) this.models[k].grips = fitGrips(this.models[k]);
+     const sleeveMat = this.M.sleeve;
+-    this.foreR = new THREE.Mesh(sleeveGeo(0.066, 0.05, 1.3), sleeveMat); this.foreL = new THREE.Mesh(sleeveGeo(0.066, 0.05, 4.1), sleeveMat);
++    // 팔뚝 소매: 팔꿈치 쪽은 재킷이 부푼 굵기(6.6 cm), 손목 쪽은 장갑 소맷부리(3.2 × 2.4 cm)를 감싸는 소맷부리(약 4 cm)로 좁힌다(장갑 묶음, 2026-11-24).
++    // 이전에는 손목 쪽 반지름이 5.6 cm(+주름 1.8 cm)라 장갑 소맷부리와 손등 단면이 소매 끝 원 안에 다 들었고, 팔뚝을 길이 방향으로 보는 가슴 카메라에서
++    // 손이 소매 끝 뒤에 숨었다(화면의 장갑 0.4%, 소매 9.3%, 권총 장면의 총 0.1%. scripts/_vmcover.mjs)
++    this.foreR = new THREE.Mesh(sleeveGeo(0.066, 0.032, 1.3, 1.7), sleeveMat); this.foreL = new THREE.Mesh(sleeveGeo(0.066, 0.032, 4.1, 1.7), sleeveMat);
+     // 위팔(어깨 → 팔꿈치)과 팔꿈치. 위팔 소매의 손목 쪽 겹친 주름은 팔꿈치 안쪽에 몰리는 접힘이 된다
+     this.upR = new THREE.Mesh(sleeveGeo(0.074, 0.066, 2.7), sleeveMat); this.upL = new THREE.Mesh(sleeveGeo(0.074, 0.066, 5.9), sleeveMat);
+     const eg = new THREE.SphereGeometry(0.072, 48, 32); eg.scale(1.06, 1, 0.94);
