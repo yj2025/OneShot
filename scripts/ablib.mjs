@@ -19,9 +19,14 @@ export const fp = (p) => (p < 0.001 ? p.toExponential(1) : p.toFixed(3));
 export const pct = (x) => (Number.isFinite(x) ? `${Math.round(100 * x)}%` : '-');
 export const flip = (s) => (s === 'A' ? 'B' : 'A');
 
+// 판정 줄의 'N=글자'만 읽고, 같은 쌍이 다시 나오면 처음 것을 쓴다. 'N=…'가 하나도 없는 옛 형식만 'N: 글자'로 읽는다.
+// 2026-11-25까지는 'N=…'와 'N: …'를 함께 읽고 나중 것이 이겼다. 그래서 근거 줄의 '6: A는 총이 …'이 판정 줄의 '6=구분 안 됨'을 덮어
+// A/B 94의 판정 하나에서 8쌍, 95의 판정 둘에서 6쌍과 13쌍을 잘못 셌다(총 높이 실험, PROGRESS.md)
 export function parseVerdict(text, n, name) {
-  const m = new Map();
-  for (const x of String(text).matchAll(/(\d+)\s*[=:]\s*([^,;\n]+)/g)) { const v = x[2].trim().toUpperCase(); m.set(+x[1], /^A(?![A-Z])/.test(v) ? 'A' : /^B(?![A-Z])/.test(v) ? 'B' : 'T'); }
+  const m = new Map(), t = String(text);
+  const read = (re) => { for (const x of t.matchAll(re)) { if (m.has(+x[1])) continue; const v = x[2].trim().toUpperCase(); m.set(+x[1], /^A(?![A-Z])/.test(v) ? 'A' : /^B(?![A-Z])/.test(v) ? 'B' : 'T'); } };
+  read(/(\d+)\s*=\s*([^,;\n]+)/g);
+  if (!m.size) read(/(\d+)\s*:\s*([^,;\n]+)/g);
   const missing = [...Array(n)].map((_, i) => i + 1).filter(i => !m.has(i));
   if (missing.length) throw new Error(`${name}에 빠진 쌍이 있다: ${missing.join(', ')} (쌍은 1~${n})`);
   return m;

@@ -9,7 +9,7 @@ import { DIFF } from './difficulty.js';
 import { buildTextures } from './textures.js';
 import { Level, FL } from './level.js';
 import { FX } from './fx.js';
-import { Viewmodel } from './weapons.js';
+import { Viewmodel, BUTT } from './weapons.js';
 import { Player } from './player.js';
 import { Bot, angDiff } from './bots.js';
 import { AIAUDIT } from './aiaudit.js';
@@ -898,6 +898,8 @@ class Game {
           const q = gq.clone().multiply(h.getWorldQuaternion(new THREE.Quaternion()));
           out[k] = { back: r(new THREE.Vector3(0, 1, 0).applyQuaternion(q)), dir: r(new THREE.Vector3(0, 0, -1).applyQuaternion(q)), palm: r(h.localToWorld(new THREE.Vector3(0, -0.019, -0.055)).applyMatrix4(inv)) };
         }
+        // 개머리판 끝(카메라 = 가슴 기준, m). 검사 (받3)이 재서 적는다(조건은 아니다)
+        if (BUTT[vm.current]) out.butt = r(vm.root.worldToLocal(mdl.group.localToWorld(BUTT[vm.current].clone())));
         return out;
       },
       // 살펴보기용: 지금 프레임의 팔(카메라 기준 어깨, 팔꿈치, 손목, m)

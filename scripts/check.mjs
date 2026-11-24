@@ -163,7 +163,7 @@ async function main() {
   //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=grip 이면 이 검사만 돈다
   async function gripChecks() {
     const CASES = [['소총 낮춤 마당', 0, 0], ['소총 낮춤 복도', 2, 0], ['소총 쏘기 방', 7, 1], ['소총 쏘기 마당', 0, 1], ['소총 쏘기 홀', 3, 1]];
-    const b1 = [], b2 = [], reach = [], backY = [], palms = [];
+    const b1 = [], b2 = [], b3 = [], reach = [], backY = [], palms = [], butts = [], elbowUp = [];
     for (const [name, view, alert] of CASES) {
       const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}`), Q = g.page; await clickStart(Q);
       const stepQ = (k) => Q.evaluate((m) => window.__bc.step(m), k);
@@ -174,6 +174,12 @@ async function main() {
       extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
       reach.push(a.L.reach);
       if (a.L.reach > 0.65) b1.push(`${name} ${a.L.reach} m`);
+      // (받3) 그린 받침팔의 팔꿈치가 손목보다 낮다(조사의 '팔꿈치는 핸드가드보다 아래', docs/grip-research.md). 개머리판 끝의 자리는 재서 적기만 한다.
+      //  총 높이 실험 묶음(2026-11-25)에서 처음에는 개머리판 끝이 어깨 주머니(어깨 관절 0.19, 0.08, 0.10에서 안쪽 1~9 cm, 아래 12 cm~위 2 cm)에 있을 것도
+      //  요구했다. 그렇게 올린 빌드가 A/B 92에서 0–36으로 졌다(조준경 접안부가 렌즈 높이 위로 솟아 '총을 하늘로 세웠다'로 읽힘). 반박된 조건이라 거뒀다(PROGRESS.md)
+      const eU = +(a.L.drawn.e[1] - a.L.drawn.w[1]).toFixed(3); elbowUp.push(eU);
+      if (eU >= 0) b3.push(`${name} 팔꿈치가 손목보다 ${eU} m 높음`);
+      if (h && h.butt) butts.push(h.butt);
       if (!h || h.weapon !== 'rifle') { b2.push(`${name} 손 자세를 읽지 못함`); continue; }
       const hl = h.L; backY.push(hl.back[1]); palms.push(hl.palm);
       if (hl.back[1] > 0.71) b2.push(`${name} 손등 높이 성분 ${hl.back[1]}`);
@@ -183,6 +189,8 @@ async function main() {
     rec('(받1) 소총 받침손이 실제 어깨에서 닿는 자리에 있다', !b1.length, `왼쪽 어깨~왼손목 ${rg(reach)} m (0.65 이하)${b1.length ? ` 벗어남: ${b1.join('; ')}` : ''}`);
     rec('(받2) 소총 받침손이 핸드가드 옆을 쥔다(손등이 위를 보지 않는다)', !b2.length,
       `손등 높이 성분 ${rg(backY)} (0.71 이하), 손바닥 가운데 x ${rg(palms.map((p) => p[0]))} y ${rg(palms.map((p) => p[1]))}${b2.length ? ` 벗어남: ${b2.slice(0, 3).join('; ')}` : ''}`);
+    rec('(받3) 소총 받침팔 팔꿈치가 손목보다 낮다', !b3.length,
+      `팔꿈치−손목 높이 ${rg(elbowUp)} m (0 미만), 개머리판 끝(재기만 함) x ${rg(butts.map((p) => p[0]))} y ${rg(butts.map((p) => p[1]))} z ${rg(butts.map((p) => p[2]))}${b3.length ? ` 벗어남: ${b3.slice(0, 3).join('; ')}` : ''}`);
   }
   // (r) 봇이 걸을 때 디딘 발이 땅에서 미끄러지지 않는다, (s) 쓰러질 때 무릎이 거꾸로 꺾이지 않는다(2단계 ②, 2026-11-18).
   //  판정자들이 '걸음이 뻣뻣하고 기계적', '마네킹'이라 적었다(A/B 68·69). 다리를 엉덩이에 매단 진자로 그려서 디딘 발이 몸과 함께 끌려갔다.

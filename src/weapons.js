@@ -292,29 +292,35 @@ const WEAPONS = {
     hip: V(0.09, -0.21, -0.32), ads: V(0.0, -0.085, -0.47), sprint: V(0.06, -0.28, -0.2), cant: 0.06 },
 };
 
-// 조준 앞섬과 관성의 축(카메라 기준): 소총은 오른쪽 겨드랑이 밑에 낀 개머리판 끝, 권총은 두 어깨 사이 앞
+// 조준 앞섬과 관성의 축(카메라 기준): 소총은 몸에 붙인 개머리판 끝(낮춤·쏘기 자세에서는 아래 update에서 자세 표의 b를 따른다.
+// 이 값은 달리기·재장전·파쿠르 자세의 축), 권총은 두 어깨 사이 앞
 const PIVOT = { rifle: V(0.17, -0.2, 0.02), pistol: V(0.06, -0.2, 0.0) };
 
 // 총을 드는 자세(카메라 = 가슴 기준). p는 총 원점(권총손잡이 윗부분)의 자리, r은 총의 회전(숙임 +위, 돌림 +왼쪽, 기울임 +윗면 왼쪽)
-//  low    낮춰 든 자세(걷고 둘러볼 때, 기본): 몸 오른쪽에 붙여 들고 총구를 조금(10°) 숙여 몸 방향(앞)을 향한다. 조금 기울인다.
+//  low    낮춰 든 자세(걷고 둘러볼 때, 기본): 개머리판 끝을 겨드랑이 앞(어깨 관절보다 16 cm 아래)에 두고 총구를 26° 숙인다(낮춤 자세, low ready). 조금 기울인다.
+//         2026-11-25 총 높이 실험 전에는 개머리판 끝이 7 cm 더 낮고(b 0.18, −0.15, 0.06) 10° 숙였다. 조준경 접안부는 3 cm 올라 렌즈 높이보다 3 cm 아래다.
+//         조사(docs/grip-research.md)는 개머리판을 어깨 주머니에 붙인다고 하지만, 가슴 카메라에서는 그만큼 올리면 접안부가 렌즈 높이 위로 솟아
+//         '총을 하늘로 세웠다'로 읽혀 A/B 92에서 0–36으로 졌다. 지금 자리는 A/B 93에서 '조준경 뒤끝이 렌즈 가까이 크게, 총구가 바닥 쪽으로 기운 몸에 붙은 총'으로
+//         5쌍을 이겼고, 바닥을 내려다볼 때 총이 화면 밖으로 빠진 1쌍을 졌다(아래 update의 낮춤 자세 숙임으로 고쳤다)
 //         실제 낮춤 자세는 25~45°이고, critic 41과 A/B 63 판정자 둘이 10°를 '총구를 수평으로 둔 게임의 1인칭 무기 배치'라 했다.
 //         2026-11-17 2단계 ④에서 17~22° 숙이거나 총 전체를 6 cm 내려 봤다. 마당에서는 조준경과 손만 화면 아래 끝에 걸렸지만, 받침팔 소매를
 //         스치는 각으로 보게 돼 검사 (l) ③(천 전체 ÷ 재질 표 1.3 이하)이 소매 1.33~1.37로 넘었다. 결 반사 모형과 함께 다시 본다(BACKLOG '총과 손')
 //         처음에는 총구를 몸 앞을 가로질러 왼쪽 아래로 돌렸다. 가슴 카메라에서는 총의 축이 시선과 겹쳐 조준경 뒤끝이 렌즈를 마주 보고
 //         총이 왼쪽 위로 치켜 보여, A/B 라운드 40에서 판정자들이 '카메라가 총의 축 위에 얹혔다'며 기준선을 골랐다
-//  fire   쏘는 자세: 총을 들어 총구가 조준점을 향한다(이전의 유일한 자세)
+//  fire   쏘는 자세: 총을 들어 총구가 조준점을 향한다(이전의 유일한 자세). 총이 수평이라 조준경 접안부가 개머리판 끝보다 11 cm 위이고,
+//         지금 자리에서 이미 접안부가 렌즈 높이다. 개머리판을 어깨 주머니로 올린 빌드는 A/B 92에서 '회색 상자 리시버가 오른쪽 절반을 덮는다'로 졌다
 //  sprint 달릴 때: 가슴 앞에 비스듬히 끌어안는다
 //  handle 재장전: 탄창 삽입구가 왼손 쪽을 보게 총을 돌려 몸 앞 가운데로 당긴다
 //  stow   파쿠르: 오른손에 든 채 오른쪽 아래로 처진다(쏘는 자세에서 내린다)
 // 팔꿈치 기준점(elbow): 두 마디 팔(solveArm)의 팔꿈치가 굽는 쪽이다. 손이 실제 어깨에서 닿지 않거나 조준 중이면
 // 손목에서 이 점 쪽 0.5 m에 둔 화면 밖의 가상 어깨에서 같은 두 마디로 푼다(solveBlended). 어떤 자세든 팔이 화면 아래 바깥의 몸 쪽에서 들어온다
 // 소총은 개머리판 끝(b)을 몸에 붙인 채 그 점을 축으로 돈다. 총 원점은 b와 회전에서 구한다(손잡이를 축으로 돌리면 총구를 숙일 때 개머리판이 렌즈 앞으로 솟는다)
-const BUTT = { rifle: V(0, 0.044, 0.304) };
+export const BUTT = { rifle: V(0, 0.044, 0.304) };
 // 가상 어깨에서 푼 팔의 팔꿈치가 굽는 쪽(카메라 기준 방향): 바깥 아래
 const BEND = { R: V(0.3, -0.12, -0.05), L: V(-0.3, -0.12, -0.05) };
 const POSES = {
   rifle: {
-    low: { b: V(0.18, -0.15, 0.06), r: V(-0.18, 0.0, 0.18) },
+    low: { b: V(0.17, -0.08, 0.075), r: V(-0.45, -0.01, 0.14) },
     fire: { b: V(0.155, -0.12, 0.03), r: V(0.01, 0.015, 0.06) },
     sprint: { p: V(0.05, -0.235, -0.3), r: V(-0.5, 0.6, 0.5) },
     handle: { p: V(0.03, -0.12, -0.31), r: V(0.15, 0.45, -1.0) },
@@ -609,7 +615,14 @@ export class Viewmodel {
     const dYv = (p.camYawVel || 0) - (this.lastYawVel ?? (p.camYawVel || 0)), dPv = (p.camPitchVel || 0) - (this.lastPitchVel ?? (p.camPitchVel || 0));
     this.lastYawVel = p.camYawVel || 0; this.lastPitchVel = p.camPitchVel || 0;
     if (Math.abs(dYv) < 20 && Math.abs(dPv) < 20) this.leadSpring.kick(V(-dPv * 0.3 * ld, -dYv * 0.3 * ld, 0));
-    const lead = this.leadSpring.step(dt, V(p.aimPitchOff || 0, (p.aimYawOff || 0) * ld, 0));
+    // 낮춰 든 소총은 총구가 이미 시선보다 아래를 향한다. 시선을 내릴 때는 낮춤 자세의 숙임(r.x)을 넘는 만큼만 총을 더 숙인다(경계하거나 조준하면 다 따른다).
+    // 이전에는 바닥을 내려다보면(시선 43°, 가슴 카메라 30°) 낮춘 총도 13° 더 숙어 받침손이 화면 아래로 빠졌다(A/B 93 '몸 없는 카메라', 총 높이 실험)
+    let pitchOff = p.aimPitchOff || 0;
+    if (pitchOff < 0 && this.current === 'rifle') {
+      const tl = (this.tune || {}).low, lowRx = tl ? tl.r[0] : POSES.rifle.low.r.x;
+      pitchOff = Math.min(0, pitchOff + Math.max(0, -lowRx) * (1 - smooth01(this.alert)) * (1 - this.ads));
+    }
+    const lead = this.leadSpring.step(dt, V(pitchOff, (p.aimYawOff || 0) * ld, 0));
     // 떠도는 자세: 손은 총을 같은 자리에 붙들고 있지 않다. 몇 초 단위로 높이, 좌우, 기울기가 바뀐다(조준할수록 줄어든다)
     const hp = t + this.holdPhase, hold = 1 - this.ads * 0.8;
     const dX = noise1(hp * 0.21, 31) * 0.035 * hold, dY = noise1(hp * 0.17, 32) * 0.03 * hold, dRoll = noise1(hp * 0.19, 33) * 0.16 * hold, dPitch = noise1(hp * 0.23, 34) * 0.02 * hold;
@@ -667,7 +680,9 @@ export class Viewmodel {
     const rotZ = br.z - sh[2] * 0.25 - rc[2] + dRoll;
     // 볼 받침: 조준경을 들여다보면 뺨이 개머리판에 붙어 눈(카메라)이 사출동공 가까이 머문다.
     // 흔들림, 걸음, 반동이 총을 밀어도 눈과 사출동공의 어긋남은 일부(조준 끝에서 12%)만 남는다. 남은 만큼 조준경 그림자가 생긴다
-    const piv = this.current === 'rifle' ? PIVOT.rifle : PIVOT.pistol;
+    // 소총의 축은 지금 개머리판 끝(몸에 붙은 점)이다. 달리기·재장전·파쿠르 자세로 갈수록 겨드랑이 밑 고정점으로 옮긴다
+    let piv = this.current === 'rifle' ? PIVOT.rifle : PIVOT.pistol;
+    if (this.current === 'rifle' && PL.b && PF.b) piv = PL.b.clone().lerp(PF.b, a).lerp(PIVOT.rifle, Math.min(1, Math.max(this.sprint, hw, sw)));
     const qLead = new THREE.Quaternion().setFromEuler(new THREE.Euler(lead.x, lead.y, 0, 'YXZ'))
       .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(cr.th.x, cr.th.y, cr.th.z, 'YXZ')));
     if (mdl.eyePoint && this.ads > 0.001) {
@@ -734,6 +749,7 @@ export class Viewmodel {
     if (this.plantW > 0) { const k = this.plantW * this.plantW * (3 - 2 * this.plantW); ancL.lerp(SHOULDER_J.L, k); }
     const noAds = 1 - smooth01(this.ads * 1.5);
     aR.ik *= noAds; aL.ik *= noAds;
+    if (T.ikL !== undefined) aL.ik = T.ikL * noAds;   // 살펴보기용(vmTune): 받침팔을 실제 어깨에서 푸는 무게를 정한다
     const BD = POSES[this.current].bend || BEND;
     const fR = solveBlended(aR, wcR, EB.R, EB.R, BD.R), fL = solveBlended(aL, wcL, ancL, poleL, BD.L);
     const elbowR = toW(fR.elbow.clone()), elbowL = toW(fL.elbow.clone());
