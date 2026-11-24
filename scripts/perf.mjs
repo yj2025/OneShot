@@ -5,13 +5,25 @@
 // 교전 중에만 나는 끊김(4단계 ①: 화염 재질의 셰이더 재컴파일, 처음 쓰는 무늬 업로드)을 놓쳤다. 기준은 p99 ≤ 16.7 ms, 33 ms 넘는 프레임 0.1% 이하
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { OUT, ensureDir, build, launch, openGame, clickStart, makeMouse, makeAutoPilot, sleep } from './lib.mjs';
 
+// 측정하는 동안 GPU를 쓰는 다른 프로세스(nvidia-smi pmon). 다른 3D 게임이 켜져 있으면 GPU를 나눠 써서 장면 패스가 몇 프레임씩 두 배로 늘고,
+// 그 튐이 p95 언저리에 걸려 같은 빌드가 13~17 ms를 오간다(2026-11-24, League of Legends가 SM 7%를 쓰는 동안). 결과에 함께 적어 기기 탓과 게임 탓을 가른다
+const gpuLoad = () => {
+  const r = spawnSync('nvidia-smi', ['pmon', '-c', '1', '-s', 'u'], { encoding: 'utf8', timeout: 15000 });
+  if (r.status !== 0 || !r.stdout) return null;
+  return r.stdout.split('\n').filter((l) => l.trim() && !l.startsWith('#')).map((l) => l.trim().split(/\s+/))
+    .filter((c) => c.length >= 10 && c[3] !== '-' && +c[3] > 0 && !/chrom|headless/i.test(c.slice(9).join(' ')))
+    .map((c) => ({ pid: +c[1], sm: +c[3], name: c.slice(9).join(' ') }));
+};
 const W = 1920, H = 1080;
 const TARGET = { gpu: '데스크톱 RTX 5060 Ti', resolution: '1920x1080', fps: 60, frameMs: 16.7 };
 if (!process.argv.includes('--nobuild')) build();
 const L = await launch({ width: W, height: H });
 console.log(`렌더러: ${L.renderer} (${L.mode})`);
+const loadBefore = gpuLoad();
+if (loadBefore?.length) console.log(`주의: 측정 전에 GPU를 쓰는 다른 프로세스 — ${loadBefore.map((p) => `${p.name} ${p.sm}%`).join(', ')}. 값이 높게 나올 수 있다`);
 const runs = [];
 for (const quality of ['high', 'medium', 'low']) {
   const { page } = await openGame(L.context, `test=1&seed=5&tour=1&quality=${quality}`);
@@ -68,8 +80,11 @@ for (const seed of ['7', '21']) {
   console.log(`  교전 시드 ${seed}: ${c.seconds} s, 평균 ${c.meanMs} ms, p99 ${c.p99Ms} ms, 최악 ${c.worstMs} ms, 33 ms 넘음 ${over33}/${ft.length} (${c.over33Pct}%), ${s.phase} 제압 ${s.kills} 사망 ${s.stats.deaths} → ${c.ok ? '통과' : '미달'}`);
   await page.close();
 }
+const loadAfter = gpuLoad();
+const others = [...new Set([...(loadBefore || []), ...(loadAfter || [])].map((p) => p.name))];
 const res = {
   renderer: L.renderer, browserMode: L.mode, software: L.software,
+  otherGpuLoad: loadBefore === null ? null : { before: loadBefore, after: loadAfter || [] },
   note: L.software ? '소프트웨어 렌더러에서 잰 값 — 참고용' : '실제 GPU에서 잰 값(vsync 해제). 목표 기기(데스크톱 RTX 5060 Ti)가 아닌 GPU에서 쟀다면 추정치다.',
   resolution: `${W}x${H}`, target: TARGET, runs, combat,
   meetsTarget: runs[0].p95Ms <= TARGET.frameMs && runs[0].scope.onP95Ms <= TARGET.frameMs && combat.every((c) => c.ok),
@@ -78,4 +93,5 @@ const res = {
 ensureDir(OUT);
 fs.writeFileSync(path.join(OUT, 'perf.json'), JSON.stringify(res, null, 2));
 await L.browser.close();
+if (others.length) console.log(`GPU를 쓰는 다른 프로세스가 있었다(${others.join(', ')}): 이 값은 기기 부하를 포함한다`);
 console.log(`out/perf.json 저장. 목표(high, p95 ≤ ${TARGET.frameMs} ms, 교전 p99 ≤ ${TARGET.frameMs} ms·33 ms 넘음 0.1% 이하): ${res.meetsTarget ? '충족' : '미달'}`);
