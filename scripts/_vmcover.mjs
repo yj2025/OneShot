@@ -1,6 +1,7 @@
 // 뷰모델 화면 구성 재기(장갑 묶음, 2026-11-24): shots의 장면에서 뷰모델 재질을 단색으로 바꿔 렌즈·센서 효과 없이 그리고,
 // 화면에서 장갑·소매·총이 차지하는 화소 비율을 센다. '판정자가 장갑이라 부른 것이 실제로 장갑인가'를 가린다. 검사가 아니다
-//   node scripts/_vmcover.mjs [--dist=<html>] [--png]   --png: 색칠한 화면을 out/dev/vmcover-*.png로 저장
+//   node scripts/_vmcover.mjs [--dist=<html>] [--png] [--only=15-close,20-fire] [--tune={vmTune 값}]   --png: 색칠한 화면을 out/dev/vmcover-*.png로 저장
+//   --only: 이름에 그 글자가 든 장면만, --tune: 장면을 열자마자 __bc.vmTune에 넘긴다(예: 권총 쏘기 자세 {"fire":{"p":[0.04,-0.1,-0.53],"r":[0.04,0.02,0.04]}})
 import path from 'node:path';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -9,10 +10,13 @@ import { DIST, launch, clickStart, makeMouse } from './lib.mjs';
 const dist = (process.argv.find((a) => a.startsWith('--dist=')) || '').split('=')[1] || DIST;
 const W = 1280, H = 720;
 const L = await launch({ width: W, height: H });
-const CASES = [
+const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').split('=')[1];
+const TUNE = (() => { const a = process.argv.find((x) => x.startsWith('--tune=')); return a ? JSON.parse(a.slice(7)) : null; })();
+let CASES = [
   ['01-yard', 0], ['03-corridor', 2], ['04-hall', 3], ['08-bot-in-room', 7], ['15-close-pistol', 12],
   ['16-aim-hall', 3, 'aim'], ['09-firing', 7, 'fire'], ['20-fire-pistol', 12, 'fire'],
 ];
+if (ONLY) CASES = CASES.filter((c) => ONLY.split(',').some((k) => c[0].includes(k)));
 // 색: 장갑 빨강, 소매 초록, 총(나머지 뷰모델) 파랑
 const KIND = { glove: [255, 0, 0], sleeve: [0, 255, 0] };
 const rows = [];
@@ -22,6 +26,7 @@ for (const [name, view, act] of CASES) {
   await page.waitForFunction(() => window.__bc && window.__bc.ready, null, { timeout: 120000 });
   await clickStart(page);
   const step = (k) => page.evaluate((n) => window.__bc.step(n), k);
+  if (TUNE) await page.evaluate((t) => window.__bc.vmTune(t), TUNE);
   await step(156);
   const mouse = makeMouse(page, W, H); await mouse.center();
   if (act === 'aim') { await mouse.down('right'); await step(60); }
