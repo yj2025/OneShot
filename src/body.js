@@ -10,7 +10,7 @@
 //  - 영역(셔츠, 바지, 조끼, 장갑, 부츠, 얼굴 가리개, 띠, 보호대)은 그 자리에서 가장 가까운 성분으로 나누고 재질 묶음으로 그린다.
 // 네 봇이 바인드 메시 하나를 나눠 쓴다(처음 한 번 짓는다).
 import * as THREE from 'three';
-import { surfaceNets, sdRoundCone, sdEllipsoid, smin } from './hands.js';
+import { surfaceNetsSteps, sdRoundCone, sdEllipsoid, smin } from './hands.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 // 영역(재질 묶음 차례)
@@ -266,14 +266,30 @@ function skinWeights(p, owner) {
 let _cache = null;
 export function buildBody(h = 0.011) {
   if (_cache) return _cache;
-  const t0 = performance.now();
+  const it = bodySteps(h);
+  for (;;) { const r = it.next(); if (r.done) return (_cache = r.value); }
+}
+// 불러오기(main.js)가 부른다: 단계 사이마다 y()를 기다린다(화면에 돌려준다). 결과는 buildBody와 같다
+export async function prepareBody(y, h = 0.011) {
+  if (_cache) return _cache;
+  const it = bodySteps(h);
+  for (;;) { const r = it.next(); if (r.done) return (_cache = r.value); await y(); }
+}
+// 짓는 시간(ms)은 멈춘 동안을 빼고 잰다
+function* bodySteps(h) {
+  let ms = 0, t0 = performance.now();
+  const pause = function* () { ms += performance.now() - t0; yield; t0 = performance.now(); };
   const P = bodyParts();
   const { field, nearest } = makeField(P);
-  const { pos, nrm, index } = surfaceNets(field, V(-0.62, -0.01, -0.4), V(0.62, 1.86, 0.32), h);
+  yield* pause();
+  const nets = surfaceNetsSteps(field, V(-0.62, -0.01, -0.4), V(0.62, 1.86, 0.32), h);
+  let nr; while (!(nr = nets.next()).done) yield* pause();
+  const { pos, nrm, index } = nr.value;
   const nv = pos.length / 3;
   const skinIndex = new Uint16Array(nv * 4), skinWeight = new Float32Array(nv * 4), color = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), region = new Uint8Array(nv);
   const p = V(0, 0, 0), n = V(0, 0, 0);
   for (let v = 0; v < nv; v++) {
+    if (v % 15000 === 14999) yield* pause();
     p.set(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]); n.set(nrm[v * 3], nrm[v * 3 + 1], nrm[v * 3 + 2]);
     const part = nearest(p.x, p.y, p.z);
     region[v] = part.region;
@@ -347,8 +363,7 @@ export function buildBody(h = 0.011) {
   const bindLen = fr.map(f => f.len === null ? null : (f.len ?? f.y.length()));
   const bindMat = fr.map((f, i) => i === B.head ? new THREE.Matrix4().makeTranslation(BIND_J[2].x, BIND_J[2].y, BIND_J[2].z) : frameMatrix(f, bindLen[i], new THREE.Matrix4()));
   const inverses = bindMat.map(m => m.clone().invert());
-  _cache = { geo, bindLen, inverses, tris: idx.length / 3, verts: nv, ms: performance.now() - t0 };
-  return _cache;
+  return { geo, bindLen, inverses, tris: idx.length / 3, verts: nv, ms: ms + performance.now() - t0 };
 }
 
 // 봇 하나의 몸: 재질 배열(REGIONS 차례)을 받아 SkinnedMesh를 만든다

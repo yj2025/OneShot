@@ -81,6 +81,7 @@ uniform float uBody; uniform float uLocEnv;
 // (카메라 좌표 = 셰이더의 시점 좌표, m. xyz 중심, w 반지름). 위팔은 그 프레임의 팔꿈치를 따라 JS가 채운다(setBodyArms). 뷰모델(총, 장갑, 소매)만 쓴다(uBody)
 #define BC_NB 9
 uniform vec4 uBodyS[BC_NB];
+#ifdef BC_BODY
 // 구 하나가 점 p(법선 n)의 하늘을 가리는 코사인 가중 입체각(지평선에 걸친 경우까지 맞는 식, Quilez)
 float bcSphOcc(vec3 p, vec3 n, vec4 s) {
   vec3 di = s.xyz - p; float l = length(di);
@@ -112,7 +113,9 @@ float bcBodyVis(vec3 p, vec3 lp) {
   }
   return v;
 }
+#endif
 float bcEdge; float bcBare; float bcDust;
+#ifdef BC_FINISH
 // 모서리까지의 거리(m). 둥근 상자는 모서리 꼭대기(반지름의 0.29만큼 안쪽)부터 잰다
 float bcEdgeDist() {
   vec3 a = abs(vBcObj), h = vBcBox.xyz;
@@ -127,6 +130,7 @@ float bcEdgeDist() {
   float s1 = min(d.x, min(d.y, d.z)), s3 = max(d.x, max(d.y, d.z));
   return max(d.x + d.y + d.z - s1 - s3 - vBcBox.w * 0.29, 0.0);
 }
+#endif
 uniform vec4 uBldg;
 uniform float uRoofY;
 uniform float uFL;
@@ -182,8 +186,10 @@ const FRAG_GRIME = `
 #include <map_fragment>
 {
   vec3 bcNg = normalize(cross(dFdx(vBcW), dFdy(vBcW)));
+#ifdef BC_GRIME
   float g = bcFbm(vBcW.xz * 0.33 + vBcW.y * 0.21 + 3.7);
   float g2 = bcFbm(vBcW.xz * 2.3 + vBcW.yx * 1.7);
+#endif
   float ins = bcInside(vBcW);
   float hF = vBcW.y - mix(0.0, uFL, ins);
   float wall = 1.0 - abs(bcNg.y);
@@ -192,6 +198,7 @@ const FRAG_GRIME = `
   // 꼭짓점의 aCore(5 초과)는 경계까지의 거리다(10이 경계, 1 = 2 cm). 화소마다 문턱을 넘는지 보고, 고운 잡음으로 경계를 들쭉날쭉하게 한다.
   // 경계 바로 바깥은 깨진 회벽 가장자리(밝다), 바로 안은 그 가장자리의 그늘(어둡다)이다
   // 잡음은 드러난 속이 있는 화소에서만 계산한다(삼항 연산은 D3D에서 양쪽을 다 계산해, 모든 재질의 모든 화소가 fbm 셋을 더 돌았다. 2026-11-26 perf)
+#ifdef BC_CORE
   float bcCd = -1.0;
   if (vBcCore > 5.0) bcCd = (vBcCore - 10.0) * 0.02 + (bcFbm(vBcW.xz * 63.0 + vBcW.y * 59.0) - 0.5) * 0.016;
   float bcCw = max(fwidth(bcCd), 2e-4);
@@ -220,6 +227,7 @@ const FRAG_GRIME = `
     diffuseColor.rgb = mix(diffuseColor.rgb, mix(blk, mor, mortar), bcCore);
     diffuseColor.rgb *= 1.0 - 0.35 * bcRimD;
   }
+#endif
   // 노출: 그 자리에서 하늘이 보이는 정도(빛 굽기의 하늘 가시도, 마당 0.77, 차양 밑 0.23, 사무실 0.02).
   // 비, 햇빛, 바람에 실려 온 흙이 그 자리에 닿는 정도로 쓴다. 낡음은 원인이 닿는 자리에 생긴다
   vec3 bcEq = (vBcW + bcNg * uVolOff - uVolMin) * uVolInv;
@@ -229,6 +237,7 @@ const FRAG_GRIME = `
   float alongW = dot(vBcW.xz, vec2(0.71, 0.71)) + vBcW.x * 0.3;
   // 나무(합판, 팔레트)의 물 얼룩은 월드 좌표로 둔다. 텍스처에 그리면 1.22 m 낱장마다 같은 자리에 되풀이된다(A/B 라운드 18).
   // 젖은 바닥에 선 판은 아래에서 물을 빨아올려 밑동이 어둡고 경계에 물때가 남는다. 바깥에 둔 나무는 햇빛과 비에 바래 은회색이 되고 빗물 줄이 진다
+#ifdef BC_WEATHER
   if (uWeather > 0.5) {
     float ex = smoothstep(0.12, 0.45, expo);
     float wl = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
@@ -244,7 +253,9 @@ const FRAG_GRIME = `
     diffuseColor.rgb *= 1.0 - blot * (0.25 + 0.1 * ex) - streak * ex * 0.3;
     diffuseColor.rgb *= 1.0 - wick * 0.3 - wrim * 0.25;
   }
+#endif
   // 바깥벽: 빗물이 지붕 끝에서 흘러내린 줄. 줄마다 길이가 다르고 위에서 진하다(텍스처의 빗물 줄은 2 m마다 되풀이되어 약하게 줄였다)
+#ifdef BC_DAMP
   if (uDamp > 0.0 && wall > 0.5 && ins < 0.5) {
     float ex = smoothstep(0.15, 0.45, expo);
     bool hall = vBcW.x > uHall.x && vBcW.x < uHall.z && vBcW.z > uHall.y && vBcW.z < uHall.w;
@@ -273,8 +284,10 @@ const FRAG_GRIME = `
     // 창턱 밑은 처마 밑이라도 바람에 들이친 비가 창과 창턱을 적신다. 노출(ex)에는 약하게만 기댄다
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.36, 0.33, 0.29), ss * (0.6 + 0.4 * ex) * 0.9);
   }
+#endif
   // 낮은 상자(하역장, 계단, 방호벽, 팔레트 더미)의 옆면: 윗면에 고인 빗물과 흙이 윗모서리에서 흘러내린 줄(규칙성과 반듯함).
   // 윗면 높이는 레벨이 굽은 높이 지도(uSupH)에서 면 바로 안쪽을 읽는다. 줄마다 길이가 다르고, 비가 닿는 자리(노출)에만 생긴다
+#ifdef BC_GRIME3
   if (wall > 0.5 && uGrime > 0.3 && uSupB.z > 0.0) {
     vec2 tq = (vBcW.xz - bcNg.xz * 0.03 - uSupB.xy) * uSupB.zw;
     float top = (tq.x > 0.0 && tq.x < 1.0 && tq.y > 0.0 && tq.y < 1.0) ? textureLod(uSupH, tq, 0.0).r * 1.6 : 0.0;
@@ -290,10 +303,12 @@ const FRAG_GRIME = `
       diffuseColor.rgb = mix(diffuseColor.rgb, tdep, tst * 0.75);
     }
   }
+#endif
   // 컨테이너 녹(uRust): 골판 텍스처 안의 둥근 녹 얼룩은 2.44 m 타일마다 같은 자리에 되풀이되고, 회전 상자의 텍스처 세로가 상자 가운데 기준이라
   // 밑동 녹이 높이 가운데에 놓였다(critic 59 '비슷한 크기로 고르게 흩어진 녹'). 녹이 생기는 원인의 자리에 월드 좌표로 그린다.
   // 컨테이너 높이는 규격(2.59 m)이라 쌓인 것도 높이를 2.59로 나눈 나머지로 제 높이를 안다.
   // 윗레일에 고인 물이 골을 따라 흘러내린 줄(줄마다 길이가 다르다)과, 밑레일에 흙과 물기가 쌓여 슨 띠. 하늘을 본 칠은 바래 희끗하다
+#ifdef BC_RUST
   if (uRust > 0.5 && wall > 0.5) {
     vec2 rtw = normalize(vec2(-bcNg.z, bcNg.x) + 1e-5);
     float ral = dot(vBcW.xz, rtw), hc = mod(vBcW.y + 0.001, 2.59);
@@ -308,18 +323,24 @@ const FRAG_GRIME = `
     float rlum = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(rlum) * vec3(1.06, 1.04, 1.0), 0.3 * smoothstep(0.2, 0.6, expo) * (1.0 - rs));
   }
+#endif
   // 건물 안 바닥: 문과 창으로 들어온 흙. 하늘이 조금이라도 보이는 자리(출입구, 창 밑)에 몰린다
+#ifdef BC_GRIME5
   if (uGrime > 0.5 && bcNg.y > 0.7 && ins > 0.5) {
     float tr = smoothstep(0.03, 0.16, expo) * smoothstep(0.35, 0.7, bcFbm(vBcW.xz * 0.9 + 13.0) + 0.2);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.17, 0.13) * (0.8 + 0.4 * bcNoise(vBcW.xz * 5.0)), tr * 0.45);
   }
+#endif
+#ifdef BC_GRIME
   float dirt = mix(1.0, (0.6 + 0.64 * g) * (0.84 + 0.32 * g2), uGrime);
   float base = mix(1.0, mix(0.45, 1.0, smoothstep(0.0, 0.45 + g * 0.35, hF)), uGrime * wall);
   diffuseColor.rgb *= dirt * base;
+#endif
   // 바깥의 벽과 땅에 선 것의 밑동: 비가 땅에서 튀어 올라 흙이 묻고 젖었다 마른 띠(규칙성과 반듯함, 2026-11-26). 땅 쪽이 진하고,
   // 위 경계는 들쭉날쭉하며 마른 물때 테가 남고, 그 위로 튄 점이 옅어진다. 위의 base는 높이에 따라 부드럽게 옅어지는 그늘이라 판정 크기에서 띠로 읽히지 않았다.
   // 처마 밑처럼 비를 덜 맞는 자리는 옅다. 높이는 월드 y라 하역장 위처럼 높은 받침에 선 것에는 생기지 않는다
   // 띠의 위 경계는 0.6 m, 튄 점은 0.84 m를 넘지 않는다. 그 위의 화소는 계산하지 않는다(값이 0이다)
+#ifdef BC_GRIME5
   if (uGrime > 0.5 && wall > 0.5 && ins < 0.5 && vBcW.y < 0.84) {
     float sy = vBcW.y;
     float sTop = 0.2 + 0.36 * bcFbm(vec2(alongW * 0.8, 2.0)) + 0.05 * (bcNoise(vec2(alongW * 11.0, 1.0)) - 0.5);
@@ -332,6 +353,8 @@ const FRAG_GRIME = `
     float sa = band * (0.4 + 0.25 * clamp(1.0 - sy / max(sTop, 0.05), 0.0, 1.0)) + rim * 0.2 + spl * 0.4;
     diffuseColor.rgb = mix(diffuseColor.rgb, mud, clamp(sa, 0.0, 0.9) * sex);
   }
+#endif
+#ifdef BC_GRIME5
   if (uGrime > 0.5 && bcNg.y > 0.7 && ins < 0.5) {
     vec2 q = vBcW.xz;
     // 얼룩의 윤곽: 잡음 좌표를 비틀고(qw) 경계에 고운 잡음을 더해 들쭉날쭉하게 한다. 비틀지 않은 잡음의 문턱은 둥근 얼룩이 되어
@@ -349,6 +372,8 @@ const FRAG_GRIME = `
     float track = smoothstep(0.035, 0.0, abs(fract(dot(q, vec2(0.27, 0.96)) * 0.31 + bcFbm(q * 0.09) * 0.6) - 0.5)) * smoothstep(0.45, 0.65, bcFbm(q * 0.07 + 5.0));
     diffuseColor.rgb *= 1.0 - track * 0.25;
   }
+#endif
+#ifdef BC_DAMP9
   // 천장에서 샌 물: 벽 위쪽에서 아래로 번진 누런 얼룩. 아래 경계에 진한 물때 테두리가 남는다. 벽을 따라 몇 군데(누수 자리)에만 있다
   if (uDamp > 0.9 && wall > 0.5 && ins > 0.5) {
     bool hallL = vBcW.x > uHall.x && vBcW.x < uHall.z && vBcW.z > uHall.y && vBcW.z < uHall.w;
@@ -373,6 +398,8 @@ const FRAG_GRIME = `
     diffuseColor.rgb = mix(upCol, lowCol, lower);
     diffuseColor.rgb *= 1.0 - stripe * 0.4;
   }
+#endif
+#ifdef BC_DAMP
   if (uDamp > 0.0 && wall > 0.5) {
     float along = dot(vBcW.xz, vec2(0.71, 0.71)) + vBcW.x * 0.3;
     float line = 0.22 + 0.32 * bcFbm(vec2(along * 0.9, 1.3)) + 0.05 * bcNoise(vec2(along * 9.0, 4.0));
@@ -385,6 +412,7 @@ const FRAG_GRIME = `
     float hand = smoothstep(0.85, 1.05, hF) * (1.0 - smoothstep(1.35, 1.6, hF)) * smoothstep(0.45, 0.75, bcFbm(vec2(along * 1.7, 7.0)));
     diffuseColor.rgb *= 1.0 - hand * 0.18 * uDamp;
   }
+#endif
   // 닳은 자리(형상 도구가 꼭짓점에 표시한다): 양수는 밝게(깨진 콘크리트, 생나무), 음수는 어둡게(벗겨져 드러난 바탕, 녹)
   // 닳음 표시의 값은 -2~1이다. 드러난 속(6.5)과 이웃한 삼각형에서는 그 사이 값이 보간되므로 1.05보다 큰 값은 닳음으로 읽지 않는다(밝은 테두리가 생긴다)
   float bcWv = vBcWear > 1.05 ? 0.0 : vBcWear;
@@ -401,6 +429,7 @@ const FRAG_GRIME = `
   // 금속은 가장 많이 닳은 자리에서만 드러난다(bare). 1~2 mm 금속 선이 문밖 하늘을 비추면 HDR 값이 커서 렌즈 흐림과 색수차를 거쳐
   // 색 점으로 부서졌다. 레일 이빨 같은 작은 부품(모서리 반지름 4 mm 미만)은 닳음 대신 원래 피막을 둔다
   bcEdge = 0.0; bcBare = 0.0; bcDust = 0.0;
+#ifdef BC_FINISH
   if (uFinish > 0.5 && vBcBox.x > 0.0) {
     float ed = bcEdgeDist(), px = max(fwidth(ed), 1e-6);
     float patchy = smoothstep(0.35, 0.7, bcFbm(vBcObj.xz * 120.0 + vBcObj.y * 95.0 + 5.3));
@@ -420,6 +449,7 @@ const FRAG_GRIME = `
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.27, 0.23), dust * 0.22);
     bcDust = dust;
   }
+#endif
   if (uClay > 0.5) diffuseColor.rgb = vec3(0.45);
 }
 `;
@@ -428,6 +458,7 @@ const FRAG_GRIME = `
 const FRAG_PRE = `
 // 정점에 '매끈한 면'(aGloss)이 표시된 자리: 천 재질 안의 합성 가죽 손바닥과 마디 보호대. 섬유의 결 반사 대신 유전체 정반사를 둔다.
 // 재질 쪽 스위치(uGlossOn)로도 막는다: 속성이 없는 형상은 WebGL의 일반 속성 값을 읽는데, 다른 프로그램이 그 자리에 남긴 값일 수 있다
+#ifdef BC_GLOSSON
 if (uGlossOn > 0.5 && vBcGloss > 0.01) {
   material.roughness = mix(material.roughness, 0.52, vBcGloss);
   material.specularColor = mix(material.specularColor, vec3(0.04), vBcGloss);
@@ -436,6 +467,7 @@ if (uGlossOn > 0.5 && vBcGloss > 0.01) {
     material.sheenColor *= 1.0 - vBcGloss;
   #endif
 }
+#endif
 bcR0 = material.roughness;
 {
   bcWN = normalize(inverseTransformDirection(normal, viewMatrix));
@@ -451,7 +483,7 @@ bcR0 = material.roughness;
 // 점광원마다 가시도(형광등 그림자)와 몸 가림을 곱하고, 직접광은 광원의 모양과 크기를 넣은 bcDirectPoint로 받는다(아래 TUBE_DIRECT)
 const LIGHTS_BEGIN = THREE.ShaderChunk.lights_fragment_begin.replace(
   'getPointLightInfo( pointLight, geometryPosition, directLight );',
-  'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= bcPV( uLmA[ i ], uLmB[ i ], uLm1[ i ] ); if ( uBody < 0.5 ) directLight.color *= uLmS[ i ]; if ( uBody > 0.5 ) directLight.color *= bcBodyVis( geometryPosition, pointLight.position );')
+  'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= bcPV( uLmA[ i ], uLmB[ i ], uLm1[ i ] ); if ( uBody < 0.5 ) directLight.color *= uLmS[ i ];\n#ifdef BC_BODY\n if ( uBody > 0.5 ) directLight.color *= bcBodyVis( geometryPosition, pointLight.position );\n#endif\n')
   .replace('#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )', 'material.roughness = bcR0;\n#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )')
   // 점광원 구간(첫 RE_Direct)만 형광등 관과 광원 크기를 넣은 bcDirectPoint로 바꾼다. 표준 재질이 아니면 그대로 둔다
   .replace('RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );',
@@ -506,7 +538,9 @@ const FRAG_LIGHT = `
   vec3 bcE0 = mix(eOpen, bcIrr(bcSh, bcWN), inV) * bcTint;
   // 입은 사람의 몸이 가린 만큼 빛이 줄고(가슴 카메라가 보는 면은 대부분 몸 쪽을 향한다), 거울 방향이 몸에 닿으면 어두운 옷이 비친다
   float bcBO = 0.0, bcBR = 0.0;
+#ifdef BC_BODY
   if (uBody > 0.5) { bcBO = bcBodyOcc(geometryPosition, geometryNormal); bcBR = bcBodyRefl(geometryPosition, reflect(-geometryViewDir, geometryNormal), bcR0); }
+#endif
   // 총의 부품끼리 가린 만큼(selfocc.js, 다른 형상은 0)도 줄인다
   vec3 bcE = bcE0 * (1.0 - bcBO) * (1.0 - vBcSO);
   irradiance += bcE;
@@ -535,12 +569,14 @@ const FRAG_LIGHT = `
 // physical: 유전체의 정반사 세기(specularIntensity)를 낮출 수 있는 재질로 만든다. 렌즈 바로 앞의 천과 무광 폴리머가 머리 위 형광등을 비스듬히 받아 하얗게 번들거리던 것을 막는다
 // 실내 벽 아래쪽 띠(회벽의 초록 칠)는 유성 페인트라 반들거린다. 복도와 방에서 형광등이 그 띠에 길게 비친다
 const BC_GLOSS = `
+#ifdef BC_DAMP9
 if (uDamp > 0.9) {
   float bcHf = vBcW.y - mix(0.0, uFL, bcInside(vBcW));
   vec3 bcNg2 = normalize(cross(dFdx(vBcW), dFdy(vBcW)));
   float bcLow = 1.0 - smoothstep(1.16, 1.2, bcHf);
   roughnessFactor = mix(roughnessFactor, max(0.18, roughnessFactor * 0.42), bcLow * (1.0 - abs(bcNg2.y)));
 }
+#endif
 `;
 
 // weather: 1이면 바깥에 놓였을 때 바래는 나무(노출에 따라 은회색과 빗물 얼룩)
@@ -553,13 +589,28 @@ export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical 
   const local = { uGrime: { value: grime }, uAO: { value: ao }, uDamp: { value: damp }, uWeather: { value: weather }, uRust: { value: rust },
     uFinish: { value: finish ? 1 : 0 }, uBare: { value: bare }, uPolish: { value: finish ? finish.polish : 0.5 }, uGlossOn: { value: gloss ? 1 : 0 }, uBody: { value: body ? 1 : 0 } };
   m.userData.bc = local;
+  // 셰이더 블록은 이 재질의 선택 사항이 켤 때만 컴파일한다(로딩 시간 묶음, 2026-11-26). D3D 컴파일러는 uniform 값으로 건너뛰는 분기도
+  // 모두 컴파일하고 잡음 함수(bcFbm)를 부를 때마다 펼친다. 그래서 한 재질을 위해 넣은 블록이 모든 재질 셰이더의 컴파일 시간을 늘렸다
+  // (재질 셰이더 하나 1.65초, 로딩 26초). define 안의 uniform 조건은 그대로 둔다: 같은 재질에서는 전과 같은 계산이고, 꺼진 블록은 전에도 아무것도 하지 않았다.
+  // 새 블록은 그것을 켜는 define 안에 넣는다. define은 three.js 프로그램 키에 들어가 같은 조합의 재질끼리 프로그램을 나눠 쓴다
+  const D = m.defines;   // three.js가 재질마다 새로 만든다(STANDARD, PHYSICAL)
+  if (grime > 0) D.BC_GRIME = '';
+  if (grime > 0.3) D.BC_GRIME3 = '';
+  if (grime > 0.5) D.BC_GRIME5 = '';
+  if (damp > 0) D.BC_DAMP = '';
+  if (damp > 0.9) D.BC_DAMP9 = '';
+  if (weather > 0.5) D.BC_WEATHER = '';
+  if (rust > 0.5) D.BC_RUST = '';
+  if (finish) D.BC_FINISH = '';
+  if (gloss) D.BC_GLOSSON = '';
+  if (body) D.BC_BODY = '';
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, envUniforms, volUniforms, bodyUniforms, local);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_HEAD)
       .replace('#include <project_vertex>', '#include <project_vertex>\n' + VERT_BODY);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG_HEAD)
       .replace('#include <map_fragment>', FRAG_GRIME)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = clamp(roughnessFactor + (bcFbm(vBcW.xz * 1.3 + vBcW.y * 0.7) - 0.5) * 0.55 * uGrime - smoothstep(0.62, 0.7, bcFbm(vBcW.xz * 0.5 + 9.0)) * 0.35 * uGrime, 0.04, 1.0);\n roughnessFactor = mix(mix(roughnessFactor, uPolish, bcEdge), 0.92, bcDust * 0.5);\n' + BC_GLOSS)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n#ifdef BC_GRIME\n roughnessFactor = clamp(roughnessFactor + (bcFbm(vBcW.xz * 1.3 + vBcW.y * 0.7) - 0.5) * 0.55 * uGrime - smoothstep(0.62, 0.7, bcFbm(vBcW.xz * 0.5 + 9.0)) * 0.35 * uGrime, 0.04, 1.0);\n#else\n roughnessFactor = clamp(roughnessFactor, 0.04, 1.0);\n#endif\n roughnessFactor = mix(mix(roughnessFactor, uPolish, bcEdge), 0.92, bcDust * 0.5);\n' + BC_GLOSS)
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, 1.0, bcBare);')
       // 반들거리는 자리(젖은 바닥, 닳은 길)는 물과 광이 잔결을 메워 평평하다. 노멀 맵을 거칠기에 따라 줄인다.
       // 그대로 두면 먼 바닥의 젖은 자리에서 잔결마다 반사가 흰 점으로 반짝였다(A/B 라운드 15). 거리로 거칠기를 올리면 젖은 반사 자체가 사라져서 이 방법을 쓴다
@@ -570,6 +621,23 @@ export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical 
   };
   m.customProgramCacheKey = () => 'bc3';
   return m;
+}
+
+// 드러난 속(꼭짓점 aCore > 5, 형상 도구가 떨어져 나간 회벽 밑에 싣는다)이 있는 형상을 그리는 재질에만 그 블록을 켠다(BC_CORE).
+// 속성이 없거나 모두 5 이하인 형상에서는 그 블록이 아무것도 하지 않는다. 형상을 다 만든 뒤, 처음 컴파일하기 전에 부른다
+export function markCoreMaterials(root) {
+  let n = 0;
+  root.traverse((o) => {
+    const a = o.isMesh && o.geometry && o.geometry.attributes.aCore;
+    if (!a) return;
+    let has = false;
+    for (let i = 0; i < a.array.length && !has; i++) has = a.array[i] > 5;
+    if (!has) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (m && m.userData.bc && m.defines.BC_CORE === undefined) { m.defines.BC_CORE = ''; m.needsUpdate = true; n++; }
+    }
+  });
+  return n;
 }
 
 // 사람이 바닥에 드리우는 그림자: 몸통을 캡슐 하나로 보고, 그 캡슐이 가린 빛의 비율만큼 바닥을 어둡게 한다.

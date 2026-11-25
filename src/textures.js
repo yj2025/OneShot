@@ -127,7 +127,8 @@ function blot(s, x, y, sx, sy, color, rough = -1, hcol = null) {
   if (rough >= 0) { const v = rough * 255 | 0; paint(s.rx, `rgba(${v},${v},${v},0.85)`); }
   if (hcol) paint(s.hx, hcol);
 }
-function finishSurface(s) {
+// 단계 사이마다 멈춘다(제너레이터). 불러오기가 그 사이에 로딩 화면을 그리게 한다(로딩 시간 묶음: 블록 외벽 한 장이 1.6초 한 덩어리였다). 계산 순서는 그대로다
+function* finishSurface(s) {
   const W = s.C.width, Hh = s.C.height, hd = s.hx.getImageData(0, 0, W, Hh).data;
   const h = new Float32Array(W * Hh); for (let i = 0; i < W * Hh; i++) h[i] = hd[i * 4] / 255;
   const at = (x, y) => h[((y + Hh) % Hh) * W + ((x + W) % W)];
@@ -139,6 +140,7 @@ function finishSurface(s) {
     nd[o] = (-dx / l * 0.5 + 0.5) * 255; nd[o + 1] = (dy / l * 0.5 + 0.5) * 255; nd[o + 2] = (1 / l * 0.5 + 0.5) * 255; nd[o + 3] = 255;
   }
   nx.putImageData(ni, 0, 0);
+  yield;
   // 틈새 그늘: 주변(반경 4화소)보다 확실히 낮은 곳(균열, 줄눈, 벗겨진 칠의 턱)만 어둡게 한다.
   // 문턱(0.04) 안쪽의 잔잔한 높낮이로는 색을 바꾸지 않는다. 잡음 덩어리마다 어두워지면 면 전체에 점박이가 깔려
   // '팝콘 천장', '반복 텍스처'로 읽힌다(A/B 라운드 17)
@@ -151,6 +153,7 @@ function finishSurface(s) {
     for (let i = 0; i < W * Hh; i++) { const d = h[i] - blur[i]; const m = clamp(1 + (Math.min(0, d + t) * 2.0 + Math.max(0, d - t) * 0.4) * s.cav, 0.55, 1.08); cd[i * 4] *= m; cd[i * 4 + 1] *= m; cd[i * 4 + 2] *= m; }
     s.cx.putImageData(ci, 0, 0);
   }
+  yield;
   // 색의 중간 크기 대비(고무찰흙 인상 묶음, 2026-11-26): 반지름 LC_R 화소(재질 대부분에서 2~5 cm)보다 작은 색 변화를 LC배만큼 더 벌린다.
   // 판정 크기에서 표면의 결이 놓이는 4~8화소 띠가 레퍼런스의 2/3였다(scripts/_detail.mjs). 잡음 덩어리를 새로 그리지 않고
   // 이미 있는 얼룩, 골재, 칠의 턱, 줄눈의 대비만 키운다(높이 잡음으로 덩어리를 그리면 '팝콘'으로 읽혔다, A/B 라운드 17)
@@ -593,20 +596,27 @@ function flashPlume(rng, W, H) {
   return c;
 }
 
-// 진행률을 알리며 하나씩 생성
-export async function buildTextures(seed, onProgress) {
+// 진행률을 알리며 하나씩 생성한다. 문구(k)는 지금 만드는 재질이다.
+// paint는 로딩 화면을 한 번 그리게 하고 돌아온다(main.js). 마지막으로 그린 뒤 50 ms가 지났을 때만 부른다. 표면 재질은 무늬를 그린 뒤와
+// 마무리 단계(노멀, 틈새 그늘, 대비) 사이에도 부른다(로딩 시간 묶음, 검사 (로2)). 계산 순서와 난수 소비는 한꺼번에 만들 때와 같다
+export async function buildTextures(seed, onProgress, paint = () => new Promise((r) => setTimeout(r, 0))) {
   const out = {};
   const rng = mulberry32(seed * 7 + 3);
-  let i = 0;
   const tex = (c, srgb) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 8; t.needsUpdate = true; return t; };
-  for (const k of TEXTURE_LIST) {
+  let painted = performance.now();
+  const y = async () => { if (performance.now() - painted < 50) return; await paint(); painted = performance.now(); };
+  for (const [i, k] of TEXTURE_LIST.entries()) {
+    onProgress?.(i / TEXTURE_LIST.length, k);
+    await y();
     const c = GEN[k](rng);
     // 표면 도구로 만든 재질은 색, 노멀(k + 'N'), 거칠기(k + 'R') 세 장을 낸다
-    if (c.C) { const f = finishSurface(c); out[k] = tex(f.map, true); out[k + 'N'] = tex(f.normal, false); out[k + 'R'] = tex(f.rough, false); }
-    else out[k] = tex(c, true);
-    i++;
-    onProgress?.(i / TEXTURE_LIST.length, k);
-    await new Promise(r => setTimeout(r, 0));
+    if (c.C) {
+      await y();
+      const it = finishSurface(c); let st;
+      while (!(st = it.next()).done) await y();
+      const f = st.value; out[k] = tex(f.map, true); out[k + 'N'] = tex(f.normal, false); out[k + 'R'] = tex(f.rough, false);
+    } else out[k] = tex(c, true);
   }
+  onProgress?.(1, TEXTURE_LIST[TEXTURE_LIST.length - 1]);
   return out;
 }

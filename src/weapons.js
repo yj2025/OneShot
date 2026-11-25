@@ -505,24 +505,42 @@ class Spring {
 }
 
 export class Viewmodel {
-  constructor(scene, rng) {
+  // 짓는 일은 build()가 단계마다 끊어 한다. new Viewmodel(...)은 한꺼번에 짓는다. 불러오기(main.js)는 Viewmodel.create로 짓고
+  // 단계 사이마다 화면에 돌려준다(로딩 시간 묶음: 총과 손이 한 덩어리 1.6초, GPU가 셰이더를 컴파일하는 동안에는 3초였다). 짓는 순서와 결과는 같다
+  constructor(scene, rng, staged = false) {
+    this._build = this.build(scene, rng);
+    if (!staged) { while (!this._build.next().done); this._build = null; }
+  }
+  static async create(scene, rng, y) {
+    const vm = new Viewmodel(scene, rng, true);
+    while (!vm._build.next().done) await y();
+    vm._build = null;
+    return vm;
+  }
+  *build(scene, rng) {
     this.rng = rng;
     this.M = buildMaterials();
+    yield;
     this.root = new THREE.Group();
     scene.add(this.root);
-    this.models = { rifle: buildRifle(this.M), pistol: buildPistol(this.M) };
+    const rifle = buildRifle(this.M);
+    yield;
+    this.models = { rifle, pistol: buildPistol(this.M) };
+    yield;
     // 부품끼리 가린 간접광(selfocc.js). 불러올 때 한 번 굽는다
     // 소총은 조준기(4배 조준경 / 가늠자)마다 따로 굽는다. 굽기는 보이는지와 상관없이 그룹 안의 모든 메시를 쓰므로, 쓰지 않는 조준기는 잠시 떼고 굽는다.
     // 바꿀 때(setOptic)는 구운 값만 갈아 끼운다
-    const so0 = performance.now();
+    let so = 0, so0 = performance.now();   // 굽는 시간(멈춘 동안은 뺀다)
     for (const k in this.models) if (k !== 'rifle') bakeSelfOcclusion(this.models[k].group);
+    so += performance.now() - so0; yield; so0 = performance.now();
     const R = this.models.rifle; R.occ = {};
     for (const [key, off] of [['iron', R.scope.group], ['scope', R.iron.group]]) {
       R.group.remove(off); bakeSelfOcclusion(R.group); R.group.add(off);
       const list = []; R.group.traverse((o) => { if (o.isMesh && o.geometry.attributes.aSelfOcc && !(key === 'iron' ? R.scope.group : R.iron.group).getObjectById(o.id)) list.push([o, o.geometry.attributes.aSelfOcc]); });
       R.occ[key] = list;
+      so += performance.now() - so0; yield; so0 = performance.now();
     }
-    this.selfOccMs = performance.now() - so0;
+    this.selfOccMs = so + performance.now() - so0;
     this.setOptic('scope');
     // root(카메라 = 몸) → leadPivot(어깨 쪽 축: 조준 앞섬과 관성) → gunHolder(총의 자세)
     this.leadPivot = new THREE.Group();
@@ -532,10 +550,13 @@ export class Viewmodel {
     for (const k in this.models) { this.gunHolder.add(this.models[k].group); this.models[k].group.visible = false; }
     // 손: 거리장으로 지은 스키닝 메시(hands.js). 쥔 자세는 무기마다 손잡이에 맞춰 구한다
     this.gloveMat = this.M.glove;
-    this.hR = createHand(this.gloveMat, false); this.hL = createHand(this.gloveMat, true);
+    this.hR = createHand(this.gloveMat, false);
+    yield;
+    this.hL = createHand(this.gloveMat, true);
     this.handR = this.hR.mesh; this.handL = this.hL.mesh;
     this.gunHolder.add(this.handR, this.handL);
     for (const k in this.models) this.models[k].grips = fitGrips(this.models[k]);
+    yield;
     this.gripOrig = null;
     const sleeveMat = this.M.sleeve;
     this.foreR = new THREE.Mesh(sleeveGeo(0.066, 0.05, 1.3), sleeveMat); this.foreL = new THREE.Mesh(sleeveGeo(0.066, 0.05, 4.1), sleeveMat);

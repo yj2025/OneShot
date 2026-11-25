@@ -987,6 +987,39 @@ async function main() {
   //  (벽2) 바닥에 놓인 것(낙엽, 얼룩, 웅덩이, 종이, 전선)과 잎 카드가 바깥벽 겉면을 가로지르지 않고, 식물의 꼭짓점이 건물 실내에 없다.
   //   문틀, 창턱, 처마, 차양, 가지처럼 벽에 박히는 것이 겉면을 가로지르는 것은 정상이다.
   //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=seams 이면 이 검사만 돈다
+  // 2-17. 로딩 시간(로딩 시간 묶음, 2026-11-26). 셰이더 캐시가 빈 새 브라우저로 연다(같은 브라우저에서는 앞 검사가 컴파일한 셰이더를 다시 쓴다)
+  //  (로1) 페이지를 열고 메뉴가 뜨기까지 20초 이하(RTX 5060 Ti. 기준선 빌드 1c0188e 19.0초, 고치기 전 26.3초)
+  //  (로2) 로딩 화면이 떠 있는 동안 화면 갱신(requestAnimationFrame)이 2초 넘게 멈추지 않는다(고치기 전: 셰이더 준비 13.4초, 건물과 마당 짓기 7.6초)
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 로딩 시간). CHECK_ONLY=load 이면 이 검사만 돈다
+  async function loadChecks() {
+    const L2 = await launch({ width: W, height: H });
+    await L2.context.addInitScript(() => {
+      // 멈춤은 페이지를 연 순간(0)부터 잰다. 마지막 멈춤(메뉴가 뜨기 직전)도 넣으려고 멈춤을 먼저 적고 준비 여부를 본다
+      const st = window.__ld = { gaps: [], maxGap: 0, atMsg: '', frames: 0, readyAt: 0 };
+      const msg = () => { const m = document.getElementById('load-msg'); return m ? m.textContent : '(문서 읽는 중)'; };
+      // 시각은 rAF가 넘기는 프레임 시각이 아니라 콜백이 실제로 돈 시각(performance.now)으로 잰다. 메인 스레드가 막혀 있는 동안 예약된 프레임은 막히기 전 시각을 넘긴다
+      let last = 0, lastMsg = '(첫 화면 전)';
+      const f = () => {
+        const t = performance.now(), d = t - last, at = `${lastMsg} → ${msg()}`;
+        if (d > st.maxGap) { st.maxGap = d; st.atMsg = at; }
+        if (d > 1000) st.gaps.push([Math.round(last), Math.round(d), at]);
+        if (window.__bc && window.__bc.ready) { st.readyAt = performance.now(); return; }
+        last = t; lastMsg = msg(); st.frames++;
+        requestAnimationFrame(f);
+      };
+      requestAnimationFrame(f);
+    });
+    const g = await openGame(L2.context, 'test=1&clock=manual&seed=11&view=1');
+    await g.page.waitForFunction(() => window.__ld && window.__ld.readyAt > 0, null, { timeout: 10000 });
+    const r = await g.page.evaluate(() => ({ ld: window.__ld, stages: window.__bc.game().loadMs, programs: window.__bc.game().renderer.info.programs.length }));
+    extraErrors.push(...g.errors); extraExternal.push(...g.external);
+    await L2.browser.close();
+    const sec = (ms) => (ms / 1000).toFixed(1);
+    rec('(로1) 페이지를 열고 메뉴가 뜨기까지 20초 이하', r.ld.readyAt <= 20000,
+      `${sec(r.ld.readyAt)}초(셰이더 프로그램 ${r.programs}개, 렌더러 ${L2.renderer}), 단계별 ms ${JSON.stringify(r.stages)}`);
+    rec('(로2) 로딩 화면이 2초 넘게 멈추지 않는다', r.ld.maxGap <= 2000,
+      `가장 긴 멈춤 ${sec(r.ld.maxGap)}초('${r.ld.atMsg}'), 1초 넘는 멈춤 ${r.ld.gaps.length}번${r.ld.gaps.length ? ' [' + r.ld.gaps.map((x) => `${sec(x[1])}초 '${x[2]}'`).join(', ') + ']' : ''}, 화면 갱신 ${r.ld.frames}번`);
+  }
   async function seamChecks() {
     const g = await openGame(L.context, 'test=1&clock=manual&seed=11&view=1');
     await clickStart(g.page);
@@ -1036,6 +1069,7 @@ async function main() {
   }
   if (process.env.CHECK_ONLY === 'guard') { await guardChecks(); return; }
   if (process.env.CHECK_ONLY === 'seams') { await seamChecks(); return; }
+  if (process.env.CHECK_ONLY === 'load') { await loadChecks(); return; }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
   if (process.env.CHECK_ONLY === 'difficulty') { await difficultyChecks(); return; }
   if (process.env.CHECK_ONLY === 'feedback') { await feedbackChecks(); return; }
@@ -1334,7 +1368,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await loadChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

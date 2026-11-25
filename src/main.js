@@ -12,6 +12,7 @@ import { FX } from './fx.js';
 import { Viewmodel, BUTT } from './weapons.js';
 import { Player } from './player.js';
 import { Bot, angDiff } from './bots.js';
+import { prepareBody } from './body.js';
 import { AIAUDIT } from './aiaudit.js';
 import { makeLayout, prepareLayout } from './layout.js';
 import { Sound, MIX } from './audio.js';
@@ -20,7 +21,7 @@ import { ScopeView } from './scope.js';
 import { LocalProbe } from './localprobe.js';
 import { OSD } from './osd.js';
 import { bakeLight, skyGain, volUniforms, probeLight } from './lightbake.js';
-import { bcMaterial, setBodyArms } from './materials.js';
+import { bcMaterial, setBodyArms, markCoreMaterials } from './materials.js';
 
 // 공개용 빌드(npm run release, 4단계 ④)는 주소의 매개변수를 읽지 않는다: 시험용 진입 경로(test, clock, view, tour, vp …)와 window.__bc가 열리지 않는다
 const RELEASE = __RELEASE__;
@@ -157,13 +158,20 @@ class Game {
   setLoad(p, msg) { $('load-fill').style.width = `${Math.round(p * 100)}%`; if (msg) $('load-msg').textContent = msg; }
 
   async load() {
+    // 단계별 시간(ms): 로딩이 길어지면 어디서 늘었는지 본다(window.__bc.game().loadMs)
+    const lm = this.loadMs = {}; let lt = performance.now();
+    const lap = (k) => { const t = performance.now(); lm[k] = Math.round(t - lt); lt = t; };
+    // 화면을 한 번 그리게 하고 이어 간다. 긴 단계 사이에 부르면 로딩 화면의 진행률과 문구가 멈추지 않는다(로딩 시간 묶음, 검사 (로2)).
+    // setTimeout(0)만으로는 그 사이에 화면을 그린다는 보장이 없다. 가려진 탭에서는 rAF가 돌지 않으므로 타이머로 이어 간다
+    const frame = () => new Promise((r) => { if (document.hidden) setTimeout(r, 0); else requestAnimationFrame(() => setTimeout(r, 0)); });
     const T = { concrete: '콘크리트 바닥', plaster: '회반죽 벽', ceiling: '천장 타일', block: '블록 외벽', asphalt: '아스팔트', gravel: '자갈', corrugated: '골판 강판', plywood: '합판', linoleum: '리놀륨', cardboard: '종이 상자', locker: '사물함', fabric: '천', chainlink: '철망', holes: '탄흔', puff: '먼지', weeds: '잡초', sign: '안내판', plywoodB: '합판', plywoodC: '합판', flash: '총구 화염', stain: '얼룩', paper: '서류', crack: '균열' };
-    this.tex = await buildTextures(SEED, (p, k) => this.setLoad(p * 0.45, `재질 만드는 중: ${T[k] || k}`));
+    this.tex = await buildTextures(SEED, (p, k) => this.setLoad(p * 0.45, `재질 만드는 중: ${T[k] || k}`), frame); lap('texGen');
     this.sound = new Sound(SEED);
-    await this.sound.generate((p) => this.setLoad(0.45 + p * 0.35, '소리 합성 중: 총성, 발소리, 공간 잔향'));
-    this.setLoad(0.82, '건물과 마당 짓는 중');
-    await new Promise(r => setTimeout(r, 0));
+    await this.sound.generate((p) => this.setLoad(0.45 + p * 0.35, '소리 합성 중: 총성, 발소리, 공간 잔향')); lap('sound');
+    this.setLoad(0.8, '건물과 마당 짓는 중');
+    await frame();
     this.level = new Level(this.tex, SEED, this.settings.quality);
+    await this.level.finish((f) => { this.setLoad(0.8 + 0.05 * f); return frame(); }); lap('level');
     this.scene.add(this.level.group);
     this.sky = makeSky(); this.scene.add(this.sky);
     // 하늘빛과 반사광은 조도 볼륨이 맡는다(lightbake.js). 환경맵은 하늘이 비치는 반사에만 쓴다
@@ -173,16 +181,35 @@ class Game {
     const gnd = new THREE.Mesh(new THREE.CircleGeometry(250, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.42 * skyGain, 0.4 * skyGain, 0.36 * skyGain) })); gnd.position.y = -2; envScene.add(gnd);
     this.scene.environment = pm.fromScene(envScene, 0.02).texture;
     this.envScene = envScene;   // 건물 밖에서는 뷰모델의 반사 프로브가 이 장면을 그린다(localprobe.js)
-    pm.dispose();
+    pm.dispose(); lap('sky+env');
     // 총구 화염의 점광원 두 개는 FX가 만든다(형광등 뒤에 놓여야 가시도 채널이 없다)
     this.fx = new FX(this.scene, this.tex, this.level, this.rng);
-    this.fx.cameraPos = this.camera.position;
+    this.fx.cameraPos = this.camera.position; lap('fx');
     this.fx.onCasingLand = (pos, mat, b) => this.sound.play('tink_' + (mat === 'metal' ? 'metal' : (mat === 'gravel' || mat === 'water') ? 'gravel' : 'concrete'), { gain: MIX.casing.gain / (b + 1), send: MIX.casing.send });
-    this.vm = new Viewmodel(this.scene, this.rng);
-    this.vm.setOptic(this.settings.optic);
+    // 빛 굽기: 하늘빛 가시도, 형광등 그림자, 반사광을 한 번 계산한다. 레벨만 쓰므로 총과 봇보다 먼저 한다.
+    // 아래에서 레벨 셰이더를 맡긴 뒤에 하면, 굽기가 처음 쓰는 작은 셰이더들이 그 뒤에 줄 서서 기다린다
+    this.setLoad(0.85, '빛 계산 중: 하늘빛');
+    await frame();
+    this.bake = await bakeLight(this.renderer, {
+      casters: this.level.casters, nearCasters: this.level.nearCasters, occ: this.level.occ, lights: this.level.bakeLights(),
+      onProgress: (p, k) => this.setLoad(0.85 + p * 0.05, `빛 계산 중: ${k}`),
+    });
+    this.level.lightBaked = this.bake.ok; lap('bake');
+    if (TEST && Q.get('clay') === '1') volUniforms.uClay.value = 1;
+    // 셰이더 준비를 총과 봇을 만드는 동안 GPU에 맡긴다(KHR_parallel_shader_compile). 켜진 광원 수가 셰이더를 정하므로 품질부터 맞춘다.
+    // 반사 프로브의 PMREM 변환은 그 전에 한 번 해 둔다(warmProbePMREM)
+    this.level.setQuality(this.settings.quality); this.fx.setQuality(this.settings.quality);
+    this.probe = new LocalProbe(this.renderer);   // 뷰모델의 환경 반사(총 자리에서 그린 작은 큐브맵). 낮은 품질에서는 끈다
+    if (this.settings.quality !== 'low') this.warmProbePMREM();
+    this.submitShaders(); lap('submitLevel');
+    this.setLoad(0.9, '총과 손 만드는 중');
+    await frame();
+    this.vm = await Viewmodel.create(this.scene, this.rng, frame);
+    this.vm.setOptic(this.settings.optic); lap('viewmodel');
     this._nearP = new THREE.Vector3();
-    this.player = new Player(this.level, this.rng);
-    this.setLoad(0.88, '훈련 상대 배치 중');
+    this.player = new Player(this.level, this.rng); lap('player');
+    this.setLoad(0.92, '훈련 상대 배치 중');
+    await frame();
     // 살펴보기와 촬영 시점(?view, ?vp)이 쓰는 고정 배치. 판마다 바뀌는 배치는 layout.js가 만든다(3단계 ②)
     this.fixedLayout = [
       { spawn: [-15.5, 2.6, Math.PI * 0.9], patrol: [[-13, 3.0], [-16, 10.5], [-12, 12], [-20, 4]], role: 'hold' },
@@ -190,47 +217,44 @@ class Game {
       { spawn: [-6, -11.4, -0.6], patrol: [[-6, -11.4], [-2, -13.6], [-10, -12.2], [-6, -9.5]], role: 'flank' },
       { spawn: [6.2, -12.3, 1.8], patrol: [[6.2, -12.3], [9.8, -13], [8, -9.5], [6.2, -14.6]], role: 'flank' },
     ];
-    this.bots = this.fixedLayout.map((b, i) => new Bot(this, i, b.spawn, b.patrol, b.role));
-    { const t0 = performance.now(); prepareLayout(this.level); this.layoutPrepMs = performance.now() - t0; }
+    // 네 봇이 함께 쓰는 몸 형상(거리장에서 뽑은 면, 1.7초)은 첫 봇 안에서 한 덩어리로 만들어졌다. 미리 단계로 나눠 짓는다
+    await prepareBody(frame); lap('botBody');
+    const bots = [];
+    for (const [i, b] of this.fixedLayout.entries()) {
+      bots.push(new Bot(this, i, b.spawn, b.patrol, b.role));
+      this.setLoad(0.92 + 0.03 * (i + 1) / this.fixedLayout.length);
+      await frame();
+    }
+    this.bots = bots; lap('bots');
+    { const t0 = performance.now(); prepareLayout(this.level); this.layoutPrepMs = performance.now() - t0; } lap('layout');
     this.round = -1;
     this.post = new Post(this.renderer); this.post.gt = this.gt;
     this.scope = new ScopeView(this.renderer);   // 소총 조준경 안의 상(조준할 때만 그린다)
-    this.probe = new LocalProbe(this.renderer);   // 뷰모델의 환경 반사(총 자리에서 그린 작은 큐브맵). 낮은 품질에서는 끈다
-    // 빛 굽기: 하늘빛 가시도, 형광등 그림자, 반사광을 한 번 계산한다
-    this.setLoad(0.9, '빛 계산 중: 하늘빛');
-    await new Promise(r => setTimeout(r, 0));
-    this.bake = await bakeLight(this.renderer, {
-      casters: this.level.casters, nearCasters: this.level.nearCasters, occ: this.level.occ, lights: this.level.bakeLights(),
-      onProgress: (p, k) => this.setLoad(0.9 + p * 0.06, `빛 계산 중: ${k}`),
-    });
-    this.level.lightBaked = this.bake.ok;
-    if (TEST && Q.get('clay') === '1') volUniforms.uClay.value = 1;
+    lap('post+scope');
     this.resize();
     addEventListener('resize', () => this.resize());
     this.setLoad(0.96, '셰이더 준비 중');
-    // 단계별 시간(ms): 로딩이 길어지면 어디서 늘었는지 본다(window.__bc.game().loadMs)
-    const lm = this.loadMs = {}; let lt = performance.now();
-    const lap = (k) => { const t = performance.now(); lm[k] = Math.round(t - lt); lt = t; };
     this.applyQuality();
     this.reset(); lap('reset');
-    await new Promise(r => setTimeout(r, 0));
+    await frame();
     // 플레이 중에만 보이는 물체(숨겨 둔 권총, 화염 판, 연기와 먼지, 탄흔·파편·탄피 하나씩 등)도 셰이더를 지금 만든다. compile은 보이는 물체만 다뤄서,
     // 그것들은 처음 보이는 프레임에 컴파일되며 수십 ms 멈췄다(4단계 ① 검사 (성1)). 광원은 건드리지 않는다(광원 수가 셰이더를 바꾼다)
-    const hiddenWarm = [];
-    this.scene.traverse((o) => { if (!o.visible && !o.isLight) { hiddenWarm.push(o); o.visible = true; } });
-    this.renderer.compile(this.scene, this.camera); lap('compile');
-    // 반사 프로브를 한 바퀴 그리고 다시 컴파일해 PMREM 셰이더까지 만들어 둔다. 안 하면 첫 갱신 프레임이 40~70 ms 걸렸다
+    const hiddenWarm = this.submitShaders(true); lap('compile');
+    const wait = (from, to) => this.waitShaders((k, n) => this.setLoad(from + (to - from) * k / n, `셰이더 준비 중 (${k}/${n})`), frame);
+    await wait(0.96, 0.99); lap('compileWait');
+    // 반사 프로브를 한 바퀴 그리고 다시 컴파일해 PMREM 셰이더까지 만들어 둔다. 안 하면 첫 갱신 프레임이 40~70 ms 걸렸다.
+    // 그리는 것은 셰이더가 모두 준비된 뒤에 한다. 준비 안 된 셰이더로 그리면 그 컴파일이 끝날 때까지 메인 스레드가 멈춘다
     if (this.probe.on) {
       this.scene.updateMatrixWorld();
       this.probe.update(this.scene, this.envScene, this.vm, this.vm.nodes, (c, fn) => this.withBotsCulled(c, fn), false);
       this.renderer.compile(this.scene, this.camera);
+      await wait(0.99, 0.99);
     }
     lap('probe');
-    // 장면은 화면이 아니라 선형 렌더 타깃에 그린다. 그 상태(톤 매핑 없음, 선형 출력)의 셰이더와 모든 텍스처를 여기서 만들어 둔다.
+    // 장면은 화면이 아니라 선형 렌더 타깃에 그린다. 그 상태(톤 매핑 없음, 선형 출력)의 셰이더는 submitShaders가 함께 맡겼다. 모든 텍스처를 여기서 올려 둔다.
     // 반사 프로브는 360°를 보므로, 아니면 처음 시야에 든 물체의 컴파일과 텍스처 업로드가 플레이 중에 한 프레임 45~55 ms를 썼다
     {
       const R = this.renderer, prevT = R.getRenderTarget();
-      R.setRenderTarget(this.post.rtScene); R.compile(this.scene, this.camera); R.setRenderTarget(prevT); lap('compileRT');
       const seen = new Set();
       const up = (tx) => { if (tx && tx.isTexture && !tx.isRenderTargetTexture && !seen.has(tx)) { seen.add(tx); R.initTexture(tx); } };
       this.scene.traverse((o) => { for (const t of o.userData.warmTextures || []) up(t); for (const m of o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : []) { for (const v of Object.values(m)) up(v); if (m.uniforms) for (const u of Object.values(m.uniforms)) up(u && u.value); } });
@@ -251,6 +275,41 @@ class Game {
     this.last = performance.now();
     if (MANUAL) this.tick(1 / 60); else requestAnimationFrame((t) => this.frame(t));
     if (!RELEASE) window.__bc.ready = true;
+  }
+
+  // 반사 프로브의 큐브맵은 three.js가 처음 볼 때(renderer.compile 안에서) PMREM으로 바꾸며 그린다. 무거운 셰이더를 맡긴 뒤에
+  // 그 일이 일어나면 PMREM의 작은 셰이더가 그 뒤에 줄 서서 메인 스레드가 6초 넘게 멈췄다(로딩 시간 묶음). 맡기기 전에 작은 재질 하나로 변환해 둔다
+  warmProbePMREM() {
+    const m = new THREE.MeshStandardMaterial({ envMap: this.probe.rt.texture }), g = new THREE.PlaneGeometry(0.01, 0.01);
+    const s = new THREE.Scene(); s.add(new THREE.Mesh(g, m));
+    this.renderer.compile(s, this.camera);
+    m.dispose(); g.dispose();
+  }
+
+  // 지금 장면의 셰이더를 GPU에 맡긴다(화면용과 장면 렌더 타깃용). 기다리지 않는다. 숨겨 둔 물체도 잠깐 보이게 해서 함께 맡긴다.
+  // keep이면 숨겼던 물체를 보이는 채로 두고 그 목록을 돌려준다(정점 버퍼 올리기까지 마친 뒤 되돌린다)
+  submitShaders(keep = false) {
+    markCoreMaterials(this.scene);   // 드러난 속이 있는 형상의 재질만 그 블록을 켠다(materials.js)
+    const hidden = [];
+    this.scene.traverse((o) => { if (!o.visible && !o.isLight) { hidden.push(o); o.visible = true; } });
+    const R = this.renderer, prevT = R.getRenderTarget();
+    R.compile(this.scene, this.camera);
+    if (this.post) { R.setRenderTarget(this.post.rtScene); R.compile(this.scene, this.camera); R.setRenderTarget(prevT); }
+    if (!keep) for (const o of hidden) o.visible = false;
+    return hidden;
+  }
+
+  // 맡긴 셰이더가 모두 준비될 때까지 화면을 그리며 기다린다. KHR_parallel_shader_compile이 있으면 준비됐는지 묻는 것이 막히지 않는다.
+  // 없는 기기에서는 three.js의 isReady()가 바로 참이고, 처음 그릴 때 하나씩 기다린다(전과 같다)
+  async waitShaders(onProgress, frame) {
+    const progs = this.renderer.info.programs;
+    for (;;) {
+      let k = 0;
+      for (const p of progs) if (p.isReady()) k++;
+      onProgress(k, progs.length);
+      if (k === progs.length) return;
+      await frame();
+    }
   }
 
   resize() {

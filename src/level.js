@@ -227,7 +227,7 @@ export class Level {
     this.decalSpots = [];
     this.makeMaterials();
     this.build();
-    this.finish();
+    // finish()는 불러오는 쪽(main.js)이 부른다. 단계마다 화면에 돌려주어 로딩 화면이 멈추지 않게 한다(로딩 시간 묶음, 검사 (로2))
   }
 
   makeMaterials() {
@@ -1131,7 +1131,8 @@ export class Level {
     envUniforms.uSupH.value = tx; envUniforms.uSupB.value.set(X0, Z0, 1 / (NX * C), 1 / (NZ * C));
   }
 
-  finish() {
+  // y(진행 0~1): 단계 사이에 부르는 함수. 화면을 한 번 그리게 하는 약속을 돌려주면 그동안 진행률과 문구가 바뀐다
+  async finish(y = () => {}) {
     // 바깥벽 창턱을 재질 셰이더에 알린다(창턱 밑 빗물 줄)
     { const U = envUniforms.uSill.value; let n = 0; for (const o of this.extOps || []) { if (o.b < FL + 0.1 || n >= U.length) continue; U[n++].set(o.at + (o.ax === 'z' ? 1000 : 0), o.c - o.w / 2, o.c + o.w / 2, o.b); } for (; n < U.length; n++) U[n].set(0, 0, 0, -99); }
     // 단계별 시간(ms): 로딩이 길어지면 어디서 늘었는지 본다(window.__bc.game().level.finishMs)
@@ -1140,14 +1141,14 @@ export class Level {
     this.clutter();
     this.exteriorDetails();
     this.missingTiles();
-    this.wallClutter(); lap('clutter');
-    this.buildBoxes(); lap('buildBoxes');
+    this.wallClutter(); lap('clutter'); await y(0.15);
+    this.buildBoxes(); lap('buildBoxes'); await y(0.45);
     this.scatterLitter(); lap('litter');
     for (const m of this.trees.meshes()) this.group.add(m);
-    lap('trees');
+    lap('trees'); await y(0.55);
     this.settleLoose(); lap('settle');
     this.bakeTops(); lap('bakeTops');
-    this.crackDecals(); lap('cracks');
+    this.crackDecals(); lap('cracks'); await y(0.65);
     { const tc = this.trees.casterGeometry(); if (tc) this.casterGeos.push({ key: 'treeBark', geo: tc }); }
     for (const [k, list] of this.buckets) {
       if (!list.length) continue;
@@ -1159,7 +1160,7 @@ export class Level {
         this.group.add(mesh);
       }
     }
-    this.buckets.clear(); lap('merge');
+    this.buckets.clear(); lap('merge'); await y(0.8);
     // 빛을 가리는 메시(빛 굽기용): 형상 도구를 거치지 않은 반듯한 상자와 그 밖의 도형. 멀리 있는 것은 형광등을 가릴 일이 없다
     const posOnly = (g) => { const n = new THREE.BufferGeometry(); n.setAttribute('position', g.attributes.position); n.setIndex(g.index); return n; };
     const far = ['treeBark', 'grass'];
@@ -1167,7 +1168,7 @@ export class Level {
     this.nearCasters = [new THREE.Mesh(mergeGeometries(this.casterGeos.filter(c => !far.includes(c.key) && !c.key.startsWith('bg')).map(c => posOnly(c.geo)), false))];
     this.casterGeos = null;
     // 탄의 길: 보이는 삼각형의 BVH(bullettrace.js)
-    this.trace = new BulletTrace(this.group); lap('casters+trace');
+    this.trace = new BulletTrace(this.group); lap('casters+trace'); await y(0.9);
     // 품질 낮음: 형광등 일부 끔(광원 수를 줄임)
     this.buildNav();
     this.buildSpots(); lap('nav');

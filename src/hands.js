@@ -232,18 +232,29 @@ function handField(J) {
 // ---------- 표면 뽑기: surface nets ----------
 // 칸마다 부호가 바뀌면 그 칸 안에 정점 하나(모서리 교차점의 평균)를 두고, 부호가 바뀌는 격자 모서리마다 그 둘레 네 칸을 사각형으로 잇는다.
 // 정점은 거리장의 기울기를 따라 표면으로 두 번 당긴다
+// 단계로 끊어 짓는 판(surfaceNetsSteps): 격자를 재는 바깥 고리 몇 장마다 멈춘다. 계산 순서는 한꺼번에 지을 때와 같다.
+// 불러오기가 그 사이에 화면에 돌려준다(로딩 시간 묶음, 봇의 몸 형상 1.7초가 한 덩어리였다)
 function surfaceNets(f, min, max, h) {
+  const it = surfaceNetsSteps(f, min, max, h);
+  for (;;) { const r = it.next(); if (r.done) return r.value; }
+}
+function* surfaceNetsSteps(f, min, max, h) {
   const nx = Math.ceil((max.x - min.x) / h) + 1, ny = Math.ceil((max.y - min.y) / h) + 1, nz = Math.ceil((max.z - min.z) / h) + 1;
   const N = nx * ny * nz, val = new Float32Array(N);
   // 굵은 격자(4칸)로 먼저 재서 표면에서 먼 덩어리는 건너뛴다(거리장은 1-립시츠라 굵은 값이 크면 그 안에 표면이 없다)
   const C = 4, cx = Math.ceil(nx / C) + 1, cy = Math.ceil(ny / C) + 1, cz = Math.ceil(nz / C) + 1, coarse = new Float32Array(cx * cy * cz);
   for (let k = 0; k < cz; k++) for (let j = 0; j < cy; j++) for (let i = 0; i < cx; i++) coarse[i + cx * (j + cy * k)] = f(min.x + i * C * h, min.y + j * C * h, min.z + k * C * h);
   const far = C * h * 0.9;
-  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const ci = Math.round(i / C), cj = Math.round(j / C), ck = Math.round(k / C);
-    const cv = coarse[ci + cx * (cj + cy * ck)];
-    val[i + nx * (j + ny * k)] = Math.abs(cv) > far ? cv : f(min.x + i * h, min.y + j * h, min.z + k * h);
+  yield;
+  for (let k = 0; k < nz; k++) {
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const ci = Math.round(i / C), cj = Math.round(j / C), ck = Math.round(k / C);
+      const cv = coarse[ci + cx * (cj + cy * ck)];
+      val[i + nx * (j + ny * k)] = Math.abs(cv) > far ? cv : f(min.x + i * h, min.y + j * h, min.z + k * h);
+    }
+    if (k % 12 === 11) yield;
   }
+  yield;
   const idx = (i, j, k) => i + nx * (j + ny * k);
   const vmap = new Int32Array(N).fill(-1), pos = [];
   const corner = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
@@ -272,7 +283,9 @@ function surfaceNets(f, min, max, h) {
   }
   // 표면으로 당기기와 노멀(기울기). 삼각형 감김은 마지막에 노멀과 맞춘다
   const e = h * 0.25, nrm = new Float32Array(pos.length);
+  yield;
   for (let v = 0; v < pos.length; v += 3) {
+    if (v % 60000 === 59997) yield;
     let x = pos[v], y = pos[v + 1], z = pos[v + 2], gx = 0, gy = 0, gz = 0;
     for (let it = 0; it < 3; it++) {
       const d = f(x, y, z);
@@ -448,4 +461,4 @@ export function fitGrasp(sk, wrist, boxes, start, opts = {}) {
 }
 export { FINGERS, THUMB };
 // 거리장 도구: 봇의 몸(body.js)도 같이 쓴다
-export { surfaceNets, sdRoundCone, sdEllipsoid, smin };
+export { surfaceNets, surfaceNetsSteps, sdRoundCone, sdEllipsoid, smin };

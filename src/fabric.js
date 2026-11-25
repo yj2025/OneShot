@@ -49,13 +49,15 @@ export function fabricMaps(base, { kind = 'ripstop', seed = 1, bump = 1 } = {}) 
   // 반사율: 선형 평균을 1로 맞춘 뒤 base 색을 곱한다
   let m = 0; for (let i = 0; i < S * S; i++) m += A[i]; m /= S * S;
   const cv = document.createElement('canvas'); cv.width = cv.height = S;
-  const ctx = cv.getContext('2d'), img = ctx.createImageData(S, S);
+  // 화소를 그대로 넣기만 하는 캔버스는 소프트웨어 캔버스로 둔다(willReadFrequently). 결과는 같고, GPU 프로세스를 거치지 않아
+  // 불러오는 동안 GPU가 셰이더를 컴파일하고 있어도 기다리지 않는다(로딩 시간 묶음: 장갑과 소매 두 장에 2초가 걸렸다)
+  const ctx = cv.getContext('2d', { willReadFrequently: true }), img = ctx.createImageData(S, S);
   for (let i = 0; i < S * S; i++) for (let k = 0; k < 3; k++) img.data[i * 4 + k] = Math.round(Math.min(1, srgb(rgb[k] * A[i] / m)) * 255);
   for (let i = 0; i < S * S; i++) img.data[i * 4 + 3] = 255;
   ctx.putImageData(img, 0, 0);
   // 노멀: 높이 단위 1 = 0.15 mm. 기울기는 화소 크기로 나눠 실제 경사로 만든다
   const hn = document.createElement('canvas'); hn.width = hn.height = S;
-  const nctx = hn.getContext('2d'), nimg = nctx.createImageData(S, S);
+  const nctx = hn.getContext('2d', { willReadFrequently: true }), nimg = nctx.createImageData(S, S);
   const unit = 0.00015 * bump;
   const at = (x, y) => H[((y + S) % S) * S + ((x + S) % S)];
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
