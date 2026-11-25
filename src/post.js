@@ -2,10 +2,18 @@
 import * as THREE from 'three';
 import { skyGain } from './lightbake.js';
 
-// 장면은 화면보다 가로세로 OVERSCAN배 넓은 화각과 그만큼 큰 렌더 타깃에 그린다(화소 밀도는 그대로).
-// 어안 왜곡은 화면 가장자리에서 화면 밖을 읽는다(좌우 끝 중간 높이에서 약 9%). 렌더 타깃이 화면과 같으면 맨 끝 화소 열이 가로로 늘어난 줄무늬가 된다.
+// 장면은 화면보다 가로세로 OVERSCAN배 넓은 화각에 그린다.
+// 어안 왜곡은 화면 가장자리에서 화면 밖을 읽는다. 렌더 타깃이 화면과 같으면 맨 끝 화소 열이 가로로 늘어난 줄무늬가 된다.
 // 바깥이 하늘과 안개일 때는 보이지 않았고, 화면 끝에 나무가 들어오면서 드러났다(A/B 라운드 29, 판정 3명 모두)
-export const OVERSCAN = 1.1;
+// 1.1 → 1.25(렌즈 가장자리 묶음, 2026-11-25): 4차 항을 더한 왜곡이 좌우 끝과 무른 테두리 안쪽에서 장면을 더 넓게 읽는다.
+// 테두리 가림이 0이 아닌 곳은 모두 렌더 타깃 안이다(out/dev/lens/design2.mjs). 가운데 배율은 OVERSCAN과 상관없다(렌즈 단계 uNorm)
+export const OVERSCAN = 1.25;
+// 렌더 타깃의 화소 수는 화면의 가로세로 RT_PIX배로 따로 둔다(예전 OVERSCAN 1.1과 같은 수). 화각만 넓혀 가운데의 화소 밀도가 12% 낮다.
+// 화소까지 1.25배로 늘리면 장면과 후처리 화소가 29% 늘어 4K에서 프레임이 3.5 ms 길어졌고 교전 p99가 목표(16.7 ms)를 넘었다
+// (out/dev/lens/gpucost-4k.log, perf-V.log)
+const RT_PIX = 1.1;
+// 주변부 흐림: 상 높이 1(화면 모서리 근처)에서의 착란원 반지름(화면 높이 비)
+const FIELD_BLUR = 0.03;
 
 const VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
@@ -20,8 +28,8 @@ void main(){
   vec2 sv = (vUv - 0.5) * uOver + 0.5;
   if (any(lessThan(sv, vec2(0.0))) || any(greaterThan(sv, vec2(1.0)))) { gl_FragColor = vec4(0.0); return; }
   // 중앙 가중 평균 로그 휘도 (r: w*log, g: w)
-  vec3 c = texture2D(tScene, vUv).rgb;
-  vec3 c2 = texture2D(tScene, vUv + vec2(0.006, 0.004)).rgb;
+  vec3 c = textureLod(tScene, vUv, 0.0).rgb;
+  vec3 c2 = textureLod(tScene, vUv + vec2(0.006, 0.004), 0.0).rgb;
   // 0~1e4로 묶는다. 재질 셰이더에서 NaN이나 음수가 한 화소라도 나오면 평균 휘도와 번짐을 거쳐 화면 전체로 퍼진다
   float l = clamp(dot(mix(c, c2, 0.5), vec3(0.2126, 0.7152, 0.0722)), 0.0, 1e4);
   // 날아간 부분은 날아간 만큼만 센다. 센서는 포화된 화소가 얼마나 더 밝은지 모른다
@@ -48,8 +56,8 @@ void main(){
   float ad = texture2D(tAdapt, vec2(0.5)).r;
   float ex = clamp(uKey / ad, 0.03, 7.0);
   vec3 c = vec3(0.0);
-  c += texture2D(tScene, vUv + uTexel * vec2(-1.0, -1.0)).rgb; c += texture2D(tScene, vUv + uTexel * vec2(1.0, -1.0)).rgb;
-  c += texture2D(tScene, vUv + uTexel * vec2(-1.0, 1.0)).rgb; c += texture2D(tScene, vUv + uTexel * vec2(1.0, 1.0)).rgb;
+  c += textureLod(tScene, vUv + uTexel * vec2(-1.0, -1.0), 0.0).rgb; c += textureLod(tScene, vUv + uTexel * vec2(1.0, -1.0), 0.0).rgb;
+  c += textureLod(tScene, vUv + uTexel * vec2(-1.0, 1.0), 0.0).rgb; c += textureLod(tScene, vUv + uTexel * vec2(1.0, 1.0), 0.0).rgb;
   c = clamp(c * (0.25 * ex), 0.0, 1e4);   // NaN 화소 하나가 저해상도 번짐에서 네모난 검은 구역으로 퍼지지 않게 묶는다
   float l = dot(c, vec3(0.333));
   // 번짐의 세기는 1단계 ①에서 하늘 밝기 2.5배일 때 맞춘 값이다. 하늘을 6.0배로 밝힌 뒤(1단계 ④)에도 같은 번짐이 나오도록
@@ -78,7 +86,7 @@ void main(){
     vec2 q = vUv + vec2(mod(float(i), 2.0) * 2.0 - 1.0, float(i / 2) * 2.0 - 1.0) * uTexel;
     float m = linDepth(q) < uNearZ ? 1.0 : 0.0;
     m = mix(m, 1.0 - m, uSel);
-    acc += vec4(clamp(texture2D(tScene, q).rgb, 0.0, 60.0) * m, m);
+    acc += vec4(clamp(textureLod(tScene, q, 0.0).rgb, 0.0, 60.0) * m, m);
   }
   gl_FragColor = acc * 0.25;
 }`;
@@ -164,19 +172,29 @@ uniform float uOver; uniform float uAspect; uniform float uK; uniform float uCA;
 uniform float uTime; uniform float uKey; uniform float uFlash; uniform vec2 uRimShift; uniform float uGhost; uniform float uNoise;
 uniform float uSat; uniform float uHit; uniform float uFrame; uniform float uDead;
 uniform float uDofK; uniform float uFocus; uniform float uNearR; uniform float uNearZ; uniform sampler2D tNear; uniform sampler2D tFar;
+uniform float uK2; uniform float uNorm; uniform float uRtH; uniform float uRimS; uniform float uRimFloor; uniform float uFB; uniform float uFBStart; uniform float uRimR; uniform float uRimW; uniform float uRimDisp; uniform float uRimGlow;
 varying vec2 vUv;
 float h12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-vec2 distort(vec2 uv, float k){
-  vec2 p = (uv - 0.5) * vec2(uAspect, 1.0);
-  float r2 = dot(p, p);
-  float rmax2 = 0.25 * (uAspect * uAspect + 1.0);
-  vec2 q = p * (1.0 + k * r2) / (1.0 + k * rmax2 * 0.62);
-  return q / vec2(uAspect, 1.0) / uOver + 0.5;
+// 렌즈 모형(렌즈 가장자리 묶음, 2026-11-25). 화면 자리 p(화면 높이 단위, 가운데 0)에서 상 높이 하나로 다섯 효과가 함께 나온다.
+//  왜곡: 출력 반지름 → 직선 사영 반지름 r·(1 + k1 r² + k2 r⁴)/uNorm. 가운데 배율 uNorm은 예전 2차식(0.32)과 같게 둔다(총·손의 구도, 조준경과 가늠자 검사).
+//  상 높이 rho: 렌즈 축에서 잰 반지름 / 0.95(좌우 끝 가운데가 0.94). 주변부 흐림과 배율 색수차가 쓴다.
+//  경통 테두리는 가로로 넓은 타원(uRimS)이다. 카메라 창이 가로로 넓어 네 모서리만 가린다
+vec2 lensQ(vec2 p){ float r2 = dot(p, p); return p * (1.0 + uK * r2 + uK2 * r2 * r2) / uNorm; }
+vec2 toUV(vec2 q){ return q / vec2(uAspect, 1.0) / uOver + 0.5; }
+// 경통 가림: 타원 반지름 uRimR에서 uRimR + uRimW까지의 반영에서 0이 되고, 그 바깥은 상이 완전히 가려진다.
+// 파장마다 반영의 자리가 조금씩 달라(R이 바깥, B가 안쪽) 밝은 곳이 테두리에 닿으면 흰빛 → 노랑 → 주황 → 갈색 → 어둠으로 갈라진다.
+// 노출 곡선 앞에서 곱한다. 가림의 꼬리가 길면(가우스) 노출 기준의 몇 배인 하늘이 꼬리를 뚫고 하얗게 남아 테두리가 모서리 끝에만 남았다.
+// 모양은 레퍼런스 열 장의 모서리 밝기 중앙값(out/dev/lens/cornermap.mjs)에 맞췄다: 절반이 되는 자리가 왼쪽 가장자리 위에서 높이의 11%, 위 가장자리 왼쪽에서 폭의 4%
+vec3 rimMaskRGB(float x){
+  vec3 k = vec3(1.0 + uRimDisp, 1.0, 1.0 - uRimDisp), a = uRimR * k, b = (uRimR + uRimW) * k;
+  return vec3(smoothstep(b.r, a.r, x), smoothstep(b.g, a.g, x), smoothstep(b.b, a.b, x));
 }
+// 경통 벽에 비친 빛의 띠: 가림이 절반쯤인 자리 둘레에 좁게 놓이고, 파장마다 자리가 다르다(바깥부터 R, G, B → 안쪽은 푸르고 바깥은 주황)
+float rimBand(float x, float c){ float d = (x - c) / (uRimW * 0.3); return exp(-d * d); }
 float linDepth(vec2 uv){ float d = texture2D(tDepth, uv).r; return uNear * uFar / (uFar - d * (uFar - uNear)); }
 vec3 defocus(vec2 uv, vec3 base){
   // 알파 0 = 조준경 안의 상(무한대에 맺힌 상이라 렌즈 바로 앞이어도 초점이 맞는다. scope.js)
-  if (texture2D(tScene, uv).a < 0.2) return base;
+  if (textureLod(tScene, uv, 0.0).a < 0.2) return base;
   float z = linDepth(uv);
   // 렌즈 바로 앞(손과 총)은 초점이 나간다. 흐림 반지름은 얇은 렌즈의 착란원처럼 (1/거리 − 1/초점 거리)에 비례한다(화면 높이 기준).
   // 실제 바디캠 렌즈(초점 거리 약 2 mm, f/2, 초점 1.2 m)라면 uDofK는 0.00028이라 팔 길이 안에서도 거의 흐려지지 않는다.
@@ -199,7 +217,7 @@ vec3 defocus(vec2 uv, vec3 base){
     float zz = linDepth(uv + o);
     // 먼 배경이 가까운 물체 위로 번지지 않도록
     // 깊이가 비슷한 것끼리만 섞는다(가까운 밝은 벽이 손과 총 위로 번져 총이 하얗게 보였다)
-    if (zz < 1.2 && abs(zz - z) < 0.12 + z * 0.4) { acc += texture2D(tScene, uv + o).rgb; n += 1.0; }
+    if (zz < 1.2 && abs(zz - z) < 0.12 + z * 0.4) { acc += textureLod(tScene, uv + o, 0.0).rgb; n += 1.0; }
   }
   return acc / n;
 }
@@ -226,29 +244,65 @@ vec3 sampleBlur(vec2 uv){
   vec2 rad = (uv - 0.5) * uZoomBlur;
   vec2 dir = uBlur * uBlurAmt / uOver + rad;
   float len = length(dir * vec2(uAspect, 1.0));
-  if (len < 0.0008) return texture2D(tScene, uv).rgb;
+  if (len < 0.0008) return textureLod(tScene, uv, 0.0).rgb;
   vec3 acc = vec3(0.0); float wsum = 0.0;
   for (int i = 0; i < 9; i++) {
     float t = float(i) / 8.0 - 0.5;
     float w = 1.0 - abs(t) * 0.8;
-    acc += texture2D(tScene, uv + dir * t).rgb * w; wsum += w;
+    acc += textureLod(tScene, uv + dir * t, 0.0).rgb * w; wsum += w;
+  }
+  return acc / wsum;
+}
+// 주변부 흐림: 싼 광각 렌즈는 상면이 휘고 비점수차가 있어 가장자리로 갈수록 상이 번진다. 착란원 반지름 b(화면 높이 단위)는 상 높이와 함께 커지고,
+// 원주 방향으로 조금 길다. 배율 색수차(파장별 배율 차 ca)와 셔터 동안의 움직임 흐림을 같은 표본 묶음에서 함께 읽어서, 가장자리의 색 테두리도
+// 함께 번진다(예전에는 색수차를 흐림 없이 한 점에서 읽어 가장자리에 또렷한 색 선이 남았다). 표본 자리는 출력 면에서 잡고 왜곡을 거쳐 읽는다
+vec3 fieldBlur(vec2 p, float b, float ca){
+  vec2 er = p / max(length(p), 1e-4), et = vec2(-er.y, er.x);
+  vec2 dir = uBlur * uBlurAmt / uOver + (toUV(lensQ(p)) - 0.5) * uZoomBlur;
+  vec2 fc = gl_FragCoord.xy + 3.718 * mod(uFrame, 64.0);
+  float rot = fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715)))) * 6.2831;
+  float sh = fract(rot * 0.7071);
+  // 표본 14개의 간격(착란원 반지름의 약 절반)을 렌더 타깃 화소로 바꿔 그만큼 밉맵 단계를 올려 읽는다. 큰 착란원도 표본 사이가 비지 않는다
+  float r2 = dot(p, p), gt = (1.0 + uK * r2 + uK2 * r2 * r2) / uNorm;
+  // 착란원이 렌더 타깃 10화소보다 작으면(상 높이 0.6~0.78) 표본 8개로 읽고 밉맵을 그만큼 올린다(4K에서 흐림 비용이 절반)
+  float bpx = b * gt * uRtH;
+  int n = bpx > 10.0 ? 14 : 8; float fn = float(n);
+  float lod = log2(max(1.0, 0.5 * bpx * sqrt(14.0 / fn)));
+  vec3 acc = vec3(0.0); float wsum = 0.0;
+  for (int i = 0; i < 14; i++) {
+    if (i >= n) break;
+    float a = float(i) * 2.39996 + rot, rr = sqrt((float(i) + 0.5) / fn) * b;
+    vec2 qt = lensQ(p + (er * cos(a) + et * (sin(a) * 1.3)) * rr);
+    float t = fract(float(i) * 0.6180339 + sh) - 0.5;
+    float w = 1.0 - abs(t) * 0.8;
+    vec2 mo = dir * t;
+    acc += vec3(textureLod(tScene, toUV(qt * (1.0 + ca)) + mo, lod).r, textureLod(tScene, toUV(qt) + mo, lod).g, textureLod(tScene, toUV(qt * (1.0 - ca)) + mo, lod).b) * w;
+    wsum += w;
   }
   return acc / wsum;
 }
 void main(){
   vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
   float r = length(p);
-  // --- 렌즈: 어안 왜곡과 색수차 (가장자리에서 커짐)
-  vec2 uvG = distort(vUv, uK);
-  vec2 uvR = distort(vUv, uK * (1.0 + uCA));
-  vec2 uvB = distort(vUv, uK * (1.0 - uCA));
+  // 상 높이: 경통 타원에서 잰다. 흔들림에 경통이 조금 따라 움직인다(uRimShift)
+  float e = length((p - uRimShift) * vec2(uRimS, 1.0));
+  float rho = r / 0.95;
+  // --- 렌즈: 어안 왜곡, 주변부 흐림, 배율 색수차(모두 상 높이에서)
+  vec2 q = lensQ(p);
+  vec2 uvG = toUV(q);
+  float ca = uCA * rho * rho;
+  float fbT = clamp((rho - uFBStart) / (1.0 - uFBStart), 0.0, 1.0);
+  float fb = uFB * fbT * fbT;
+  bool field = fb > 0.0006;
   float nearCover;
-  vec3 col = nearLayer(uvG, defocus(uvG, sampleBlur(uvG)), nearCover);
-  float rr = texture2D(tScene, uvR).r, bb = texture2D(tScene, uvB).b, gg = texture2D(tScene, uvG).g;
-  float caK = 0.9 * (1.0 - smoothstep(0.0, 0.25, nearCover));
-  col.r += (rr - gg) * caK; col.b += (bb - gg) * caK;
+  vec3 col = nearLayer(uvG, defocus(uvG, field ? fieldBlur(p, fb, ca) : sampleBlur(uvG)), nearCover);
+  if (!field) {
+    float rr = textureLod(tScene, toUV(q * (1.0 + ca)), 0.0).r, bb = textureLod(tScene, toUV(q * (1.0 - ca)), 0.0).b, gg = textureLod(tScene, uvG, 0.0).g;
+    float caK = 0.9 * (1.0 - smoothstep(0.0, 0.25, nearCover));
+    col.r += (rr - gg) * caK; col.b += (bb - gg) * caK;
+  }
   col = max(col, 0.0);
-  col *= mix(1.0, texture2D(tAO, uvG).r, uAOAmt * step(0.2, texture2D(tScene, uvG).a));
+  col *= mix(1.0, texture2D(tAO, uvG).r, uAOAmt * step(0.2, textureLod(tScene, uvG, 0.0).a));
   // 하이라이트 번짐(렌즈 산란)
   vec3 bloom = texture2D(tBloomA, uvG).rgb * 0.45 + texture2D(tBloomB, uvG).rgb * 0.55 + texture2D(tBloomC, uvG).rgb * 0.75;
   // 베일링 글레어: 렌즈 안에서 여러 번 반사된 빛이 밝은 면 둘레로 화면 폭의 10~20%까지 옅게 퍼진다.
@@ -259,8 +313,25 @@ void main(){
   float ex = clamp(uKey / ad, 0.03, 7.0);
   // 총구 화염의 번쩍임은 화면 전체에 색을 더하지 않는다. 화염(HDR)과 그 빛이 번짐과 노출을 거쳐 스스로 만든다(fx.js FLASH)
   col = col * ex + bloom * 0.32;
+  // 경통 테두리 반지름(조금 찌그러진 타원: 경통과 창이 완전한 원이 아니다)
+  vec2 pr = p - uRimShift;
+  float eR = e - 0.012 * sin(atan(pr.y, pr.x) * 3.0);
+  // 경통에 비친 빛: 테두리 바로 안쪽 장면이 밝으면 그 빛이 경통 벽에 비쳐 테두리를 따라 번진다.
+  // 파장마다 자리가 달라(R이 바깥) 안쪽은 푸르고 바깥은 주황인 띠가 된다
+  vec2 uvIn = toUV(lensQ(p * 0.86));
+  float glow = dot(texture2D(tBloomC, uvIn).rgb + texture2D(tBloomD, uvIn).rgb, vec3(0.1063, 0.3576, 0.0361));
+  // 경통은 네 모서리에서만 상을 가리므로 비친 빛도 모서리 쪽에만 있다(좌우 가장자리 가운데, |y| 0.2 안쪽에서는 끈다)
+  float cg = uRimR + uRimW * 0.55;
+  vec3 band = vec3(rimBand(eR, cg + uRimW * 0.2), rimBand(eR, cg), rimBand(eR, cg - uRimW * 0.2)) * smoothstep(0.2, 0.36, abs(pr.y));
+  col += glow * uRimGlow * band;
   // 렌즈 주변부 광량 저하
   col *= mix(1.0, 0.55, smoothstep(0.35, 1.0, r));
+  // 둥근 테두리: 경통이 상을 가린다. 파장마다 가리는 반지름이 달라(R이 가장 바깥) 띠 안에서 흰빛 → 주황 → 갈색 → 검정으로 갈라진다.
+  // 센서 앞(노출 곡선 전)에서 가린다. 어두운 테두리에도 센서 노이즈와 압축이 얹힌다(예전에는 센서 효과 뒤에 곱해 순검정이었다)
+  vec3 mk = rimMaskRGB(eR);
+  col *= mk;
+  // 가려진 곳에 남는 빛: 경통 안벽이 렌즈 안으로 흩어 보내는 어두운 갈색 빛(장면 밝기와 상관없이 노출 기준의 몇 %)
+  col += (1.0 - mk.g) * uRimFloor * vec3(1.35, 1.0, 0.6);
   // 좁은 계조: 빠르게 하얗게 날아가는 어깨, 뭉개지는 그늘
   // 렌즈 안에서 흩어진 빛이 가장 어두운 곳을 조금 띄운다
   vec3 x = col + 0.002;
@@ -291,13 +362,6 @@ void main(){
   // 피격 순간의 노출 흔들림과 사망 후 어두워짐
   x *= 1.0 - uHit * 0.25;
   x *= 1.0 - uDead * 0.85;
-  // 둥근 렌즈 테두리 (흔들림을 조금 따라 움직이고, 주변이 밝으면 테두리 안쪽이 번진다)
-  vec2 pr = p - uRimShift;
-  float rim = length(pr * vec2(0.93, 1.0));
-  float edge = 0.915 + 0.012 * sin(atan(pr.y, pr.x) * 3.0);
-  float m = smoothstep(edge, edge - 0.08, rim);
-  vec3 rimGlow = bloom * 0.25 * smoothstep(edge - 0.2, edge, rim);
-  x = x * m + rimGlow * m;
   gl_FragColor = vec4(clamp(x, 0.0, 1.0), 1.0);
 }`;
 
@@ -336,7 +400,8 @@ export class Post {
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
     this.scene = new THREE.Scene(); this.scene.add(this.quad);
     const HF = { type: THREE.HalfFloatType, depthBuffer: false };
-    this.rtScene = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 0 });
+    // 밉맵: 렌즈 단계의 주변부 흐림이 큰 착란원을 표본 몇 개로 읽는다(다른 읽기는 모두 0단계)
+    this.rtScene = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 0, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
     this.rtScene.depthTexture = new THREE.DepthTexture(4, 4); this.rtScene.depthTexture.type = THREE.UnsignedIntType;
     this.rtLum = new THREE.WebGLRenderTarget(64, 64, { ...HF, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
     this.rtAdapt = [new THREE.WebGLRenderTarget(1, 1, HF), new THREE.WebGLRenderTarget(1, 1, HF)];
@@ -348,10 +413,13 @@ export class Post {
     this.mBlur = pass(BLUR_FS, { tIn: { value: null }, uDir: { value: new THREE.Vector2() } });
     this.mCam = pass(CAM_FS, {
       tScene: { value: null }, tBloomA: { value: null }, tBloomB: { value: null }, tBloomC: { value: null }, tBloomD: { value: null }, tBloomE: { value: null }, uVeil: { value: 0.4 }, tAdapt: { value: null }, tPrev: { value: null },
-      uOver: { value: OVERSCAN }, uAspect: { value: 1.78 }, uK: { value: 0.32 }, uCA: { value: 0.035 }, uBlur: { value: new THREE.Vector2() }, uBlurAmt: { value: 1 }, uZoomBlur: { value: 0 },
+      uOver: { value: OVERSCAN }, uAspect: { value: 1.78 }, uK: { value: 0.25 }, uCA: { value: 0.014 }, uBlur: { value: new THREE.Vector2() }, uBlurAmt: { value: 1 }, uZoomBlur: { value: 0 },
       uTime: { value: 0 }, uKey: { value: 0.2 }, uFlash: { value: 0 }, uRimShift: { value: new THREE.Vector2() }, uGhost: { value: 0.12 }, uNoise: { value: 1 },
       uSat: { value: 0.62 }, uHit: { value: 0 }, uFrame: { value: 0 }, uDead: { value: 0 }, tDepth: { value: null }, uNear: { value: 0.04 }, uFar: { value: 420 }, tAO: { value: null }, uAOAmt: { value: 0.9 },
       uDofK: { value: 0.0035 }, uFocus: { value: 0.4 }, uNearR: { value: 0 }, uNearZ: { value: 0 }, tNear: { value: null }, tFar: { value: null },
+      // 렌즈 모형(렌즈 가장자리 묶음): 4차 왜곡, 주변부 흐림(상 높이 1에서의 착란원 반지름, 시작 상 높이), 경통 테두리(반지름, 반폭, 파장별 반지름 차, 비친 빛)
+      uK2: { value: 0.2 }, uNorm: { value: 1.2067 }, uFB: { value: FIELD_BLUR }, uFBStart: { value: 0.55 },
+      uRimS: { value: 0.8 }, uRimR: { value: 0.76 }, uRimW: { value: 0.06 }, uRimFloor: { value: 0.045 }, uRimDisp: { value: 0.02 }, uRimGlow: { value: 0.8 }, uRtH: { value: 1080 },
     });
     this.mNearPrep = pass(NEARPREP_FS, { tScene: { value: null }, tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uNearZ: { value: 0 }, uNear: { value: 0.04 }, uFar: { value: 420 }, uSel: { value: 0 } });
     this.mNearBlur = pass(NEARBLUR_FS, { tIn: { value: null }, uDir: { value: new THREE.Vector2() }, uSigma: { value: 1 } });
@@ -369,16 +437,24 @@ export class Post {
 
   setSize(w, h, scale) {
     this.w = w; this.h = h; this.scale = scale;
-    const sw = Math.max(4, Math.floor(w * scale * OVERSCAN)), sh = Math.max(4, Math.floor(h * scale * OVERSCAN));
+    const sw = Math.max(4, Math.floor(w * scale * RT_PIX)), sh = Math.max(4, Math.floor(h * scale * RT_PIX));
     this.rtScene.setSize(sw, sh);
-    let bw = Math.floor(sw / 4), bh = Math.floor(sh / 4);
+    // 번짐 사슬은 화각 기준 크기로 둔다(렌더 타깃 화소 수 RT_PIX와 따로). 흐림 커널이 화소 단위라, 렌더 타깃을 따르면
+    // 화면에서 번짐 반지름이 1.25/1.1배 넓어진다(critic 56 판정 하나의 '밝은 곳마다 넓게 퍼지는 빛 번짐')
+    let bw = Math.floor(w * scale * OVERSCAN / 4), bh = Math.floor(h * scale * OVERSCAN / 4);
     for (const pair of this.rtB) { pair[0].setSize(bw, bh); pair[1].setSize(bw, bh); bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); }
     this.rtCam.forEach(rt => rt.setSize(w, h));
     for (const rt of [...this.rtNear, ...this.rtFar]) rt.setSize(Math.max(2, sw >> 2), Math.max(2, sh >> 2));
     this.rtAO.forEach(rt => rt.setSize(Math.max(2, sw >> 1), Math.max(2, sh >> 1)));
     this.mCam.uniforms.uAspect.value = w / h;
+    this.mCam.uniforms.uRtH.value = sh / OVERSCAN;
+    // 가운데 배율: 예전 2차 왜곡(계수 0.32, 모서리 기준 0.62)과 같게 둔다. 화면비마다 같은 식이다
+    this.mCam.uniforms.uNorm.value = 1 + 0.32 * 0.25 * ((w / h) ** 2 + 1) * 0.62;
     this.mCodec.uniforms.uRes.value.set(w, h);
   }
+
+  // 주변부 흐림(탭 14개)은 낮은 품질에서 끈다. 끄면 예전처럼 한 번 읽고 색수차만 둔다
+  setFieldBlur(on) { this.mCam.uniforms.uFB.value = on ? FIELD_BLUR : 0; }
 
   run(mat, target) { this.quad.material = mat; this.r.setRenderTarget(target); this.r.render(this.scene, this.cam); }
 
