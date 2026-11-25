@@ -18,8 +18,10 @@ export function build({ quiet = true } = {}) {
   execSync('npx vite build', { cwd: ROOT, stdio: quiet ? 'pipe' : 'inherit' });
 }
 
+// BC_QUERY: 모든 시험 주소 뒤에 덧붙일 값. 예를 들어 BC_QUERY=optic=iron npm run shots 는 소총을 가늠자(조준경 뺌)로 찍는다(2026-11-25)
 export function distUrl(query = '') {
-  return pathToFileURL(DIST).href + (query ? `?${query}` : '');
+  const q = [query, process.env.BC_QUERY || ''].filter(Boolean).join('&');
+  return pathToFileURL(DIST).href + (q ? `?${q}` : '');
 }
 
 const GPU_ARGS = [

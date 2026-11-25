@@ -68,16 +68,21 @@ class Input {
 }
 
 // ---------------- 설정 ----------------
-const DEFAULTS = { sens: 1.0, shake: 1.0, blur: 1.0, quality: 'high' };
+// optic: 소총 조준기. 'scope'(4배 조준경) 또는 'iron'(조준경을 빼고 가늠자·가늠쇠). 주소의 optic=…이 저장한 값보다 앞선다
+const DEFAULTS = { sens: 1.0, shake: 1.0, blur: 1.0, quality: 'high', optic: 'scope' };
 function loadSettings() {
   let s = { ...DEFAULTS };
   try { const j = JSON.parse(localStorage.getItem('bc-settings') || '{}'); s = { ...s, ...j }; } catch (e) {}
   if (Q.get('quality')) s.quality = Q.get('quality');
+  if (Q.get('optic')) s.optic = Q.get('optic');
+  s.optic = s.optic === 'iron' ? 'iron' : 'scope';
   return s;
 }
 function hasSavedSettings() { try { return !!localStorage.getItem('bc-settings'); } catch (e) { return false; } }
 function saveSettings(s) { try { localStorage.setItem('bc-settings', JSON.stringify(s)); } catch (e) {} }
 const SCALE = { high: 1.0, medium: 0.8, low: 0.62 };
+// 가늠자 고리의 흐림 배율(렌즈 앞 흐림 계수 0.0035에 곱한다)
+const NEAR_K = 0.55;
 
 // ---------------- 하늘 ----------------
 function makeSky() {
@@ -174,6 +179,8 @@ class Game {
     this.fx.cameraPos = this.camera.position;
     this.fx.onCasingLand = (pos, mat, b) => this.sound.play('tink_' + (mat === 'metal' ? 'metal' : (mat === 'gravel' || mat === 'water') ? 'gravel' : 'concrete'), { gain: MIX.casing.gain / (b + 1), send: MIX.casing.send });
     this.vm = new Viewmodel(this.scene, this.rng);
+    this.vm.setOptic(this.settings.optic);
+    this._nearP = new THREE.Vector3();
     this.player = new Player(this.level, this.rng);
     this.setLoad(0.88, '훈련 상대 배치 중');
     // 살펴보기와 촬영 시점(?view, ?vp)이 쓰는 고정 배치. 판마다 바뀌는 배치는 layout.js가 만든다(3단계 ②)
@@ -265,11 +272,14 @@ class Game {
       $('set-shake').value = S.shake; $('val-shake').textContent = Math.round(S.shake * 100) + '%';
       $('set-blur').value = S.blur; $('val-blur').textContent = Math.round(S.blur * 100) + '%';
       $('set-quality').value = S.quality;
+      $('set-optic').value = S.optic;
     };
     sync();
     $('set-sens').oninput = (e) => { S.sens = +e.target.value; sync(); saveSettings(S); };
     $('set-shake').oninput = (e) => { S.shake = +e.target.value; sync(); saveSettings(S); };
     $('set-blur').oninput = (e) => { S.blur = +e.target.value; sync(); saveSettings(S); };
+    // 조준기는 바로 바뀐다(형상은 불러올 때 둘 다 만들어 두었다)
+    $('set-optic').onchange = (e) => { S.optic = e.target.value === 'iron' ? 'iron' : 'scope'; sync(); saveSettings(S); this.vm?.setOptic(S.optic); };
     // 품질은 불러올 때 한 번 정한다. 형상의 양(닳은 모서리, 나무, 낙엽)은 레벨을 만들 때 정해져서, 메뉴에서 빛과 해상도만 바꾸면
     // 반만 적용되고 바뀐 조합의 셰이더가 플레이 중에 컴파일됐다(4단계 ① 검사 (성3)). 바꾸면 저장하고 다시 불러온다
     $('set-quality').onchange = (e) => {
@@ -671,6 +681,16 @@ class Game {
     P.key = 0.28;   // 노출 목표. 화면값 중앙값을 레퍼런스(81) 가까이 둔다(85). 0.275(77)에서는 하늘을 6.0배로 밝힌 뒤 문간 장면의 실내가 기준선보다 어두웠고(A/B 라운드 28) 0.30으로 올렸다. 넓은 번짐(post.js uVeil)을 더한 뒤 실제 카메라처럼 글레어가 낀 화면을 측광한 만큼 0.28로 내렸다
     // 조준경 시점을 먼저 그린다: 본 화면에서 접안렌즈 셰이더가 이 상을 읽는다
     const vm = this.vm, cull = (cam, fn) => this.withBotsCulled(cam, fn);
+    // 가늠자로 조준하면 가늠자 고리가 렌즈 앞 5 cm에 온다. 렌즈 앞 흐림(post.js defocus)과 같은 얇은 렌즈 식으로 착란원을 구해
+    // 배경 위로 번지는 가까운 층으로 흐린다(post.js nearField). 착란원이 defocus의 상한(0.017)을 넘을 때만 켠다
+    P.nearR = 0; P.nearZ = 0;
+    const RF = vm.models.rifle;
+    if (vm.optic === 'iron' && vm.current === 'rifle' && RF.group.visible && !this.vmView) {
+      RF.group.updateWorldMatrix(true, false); this.camera.updateMatrixWorld();
+      const z = -RF.group.localToWorld(this._nearP.copy(RF.iron.rear)).applyMatrix4(this.camera.matrixWorldInverse).z;
+      const coc = NEAR_K * 0.0035 * Math.max(0, 1 / Math.max(z, 0.02) - 1 / 0.4);
+      P.nearR = Math.min(0.08, coc) * THREE.MathUtils.smoothstep(coc, 0.014, 0.03); P.nearZ = z * 1.8;
+    }
     // 살펴보기용(테스트): __bc.vmView({az, el, d, side})로 총과 손을 다른 각도에서 본다
     if (this.vmView && !this.vmView.fp) {
       const c = this.vmView, t = new THREE.Vector3();
@@ -882,6 +902,19 @@ class Game {
       // 조준경 상태: 상을 그리는지, 그린 횟수, 카메라와 사출동공의 어긋남(m)
       scope() { const s = g.scope; return { on: s.on, frames: s.frames, pupilOffset: s.pupilOffset, axialOffset: s.axialOffset, size: s.size, calls: s.calls, tris: s.tris, cpu: s.cpu, ads: g.vm.ads, weapon: g.vm.current }; },
       scopeSkip(b) { g.scope.skip = !!b; },
+      // 소총 조준기를 바꾼다(성능 측정용. 설정에 저장하지 않는다)
+      setOptic(m) { g.settings.optic = m === 'iron' ? 'iron' : 'scope'; g.vm.setOptic(g.settings.optic); },
+      // 소총 조준기(조준경 빼기와 가늠자 묶음, 2026-11-25): 고른 조준기, 보이는 조준기, 가늠자 구멍 중심과 가늠쇠 끝의 카메라 좌표(m, -z가 앞),
+      // 총구 방향과 화면 가운데(카메라 앞)의 각(°)
+      optic() {
+        const vm = g.vm, R = vm.models.rifle; vm.root.updateMatrixWorld(true); g.camera.updateMatrixWorld();
+        const inv = new THREE.Matrix4().copy(g.camera.matrixWorld).invert();
+        const cam = (p) => { const v = R.group.localToWorld(p.clone()).applyMatrix4(inv); return [v.x, v.y, v.z].map((x) => +x.toFixed(5)); };
+        const f = new THREE.Vector3(0, 0, -1).applyQuaternion(g.camera.getWorldQuaternion(new THREE.Quaternion()));
+        const d = new THREE.Vector3(0, 0, -1).applyQuaternion(R.muzzle.getWorldQuaternion(new THREE.Quaternion()));
+        return { optic: vm.optic, scopeVisible: R.scope.group.visible, ironVisible: R.iron.group.visible, ads: vm.ads, weapon: vm.current,
+          rear: cam(R.iron.rear), post: cam(R.iron.post), muzzleDeg: +(Math.acos(Math.min(1, f.dot(d))) * 180 / Math.PI).toFixed(4) };
+      },
       // 충돌 상자 목록과 플레이어 옮기기(검사와 살펴보기용)
       boxes() { return g.level.boxes.map(b => ({ min: b.min, max: b.max, mat: b.mat, thin: !!b.thin, cover: !!b.cover })); },
       vmView(c) { g.vmView = c || null; },

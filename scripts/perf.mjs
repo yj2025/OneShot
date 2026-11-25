@@ -53,10 +53,19 @@ for (const quality of ['high', 'medium', 'low']) {
   }
   await page.evaluate(() => window.__bc.scopeSkip(false));
   await page.mouse.up({ button: 'right' });
+  // 가늠자(설정에서 조준경을 뺌)로 조준: 렌즈 바로 앞 가늠자 고리의 흐림(post.js 가까운 층)이 켜진다(조준경 빼기와 가늠자 묶음, 2026-11-25)
+  await page.evaluate(() => window.__bc.setOptic('iron'));
+  await page.mouse.down({ button: 'right' }); await sleep(900);
+  await page.evaluate(() => window.__bc.perfStart()); await sleep(6000);
+  const ir = await page.evaluate(() => window.__bc.perfStop());
+  await page.mouse.up({ button: 'right' }); await page.evaluate(() => window.__bc.setOptic('scope'));
+  const is = stat(ir.frames);
+  const iron = { adsMeanMs: +is.mean.toFixed(2), adsP95Ms: +is.p95.toFixed(2), frames: is.n };
+  console.log(`    가늠자 조준: 평균 ${is.mean.toFixed(2)} ms (p95 ${is.p95.toFixed(2)}), 프레임 ${is.n}`);
   const so = stat(blk.on), sf = stat(blk.off);
   const scope = { onMeanMs: +so.mean.toFixed(2), onP95Ms: +so.p95.toFixed(2), offMeanMs: +sf.mean.toFixed(2), offP95Ms: +sf.p95.toFixed(2), costMs: +(so.mean - sf.mean).toFixed(2), renderedShare: +(rendered / Math.max(1, onTotal)).toFixed(2), maxCalls: calls, maxTris: tris };
   console.log(`    조준경: 켬 평균 ${so.mean.toFixed(2)} ms (p95 ${so.p95.toFixed(2)}), 끔 평균 ${sf.mean.toFixed(2)} ms (p95 ${sf.p95.toFixed(2)}), 차이 ${(so.mean - sf.mean).toFixed(2)} ms, 켠 구간에서 실제로 그린 비율 ${(scope.renderedShare * 100).toFixed(0)}%, 그리기 호출 최대 ${calls}, 삼각형 최대 ${tris}`);
-  runs.push({ quality, frames: ft.length, seconds: r.seconds, meanMs: +mean.toFixed(2), p95Ms: +q(0.95).toFixed(2), p99Ms: +q(0.99).toFixed(2), worstMs: +ft[ft.length - 1].toFixed(2), meanFps: +(1000 / mean).toFixed(1), renderScale: r.renderScale, canvas: r.canvas, distanceM: +r.distance.toFixed(1), scope });
+  runs.push({ quality, iron, frames: ft.length, seconds: r.seconds, meanMs: +mean.toFixed(2), p95Ms: +q(0.95).toFixed(2), p99Ms: +q(0.99).toFixed(2), worstMs: +ft[ft.length - 1].toFixed(2), meanFps: +(1000 / mean).toFixed(1), renderScale: r.renderScale, canvas: r.canvas, distanceM: +r.distance.toFixed(1), scope });
   console.log(`  ${quality}: 평균 ${mean.toFixed(2)} ms (${(1000 / mean).toFixed(0)} fps), p95 ${q(0.95).toFixed(2)} ms, 최악 ${ft[ft.length - 1].toFixed(2)} ms, 프레임 ${ft.length}, 이동 ${r.distance.toFixed(0)} m`);
   await page.close();
 }
@@ -87,7 +96,7 @@ const res = {
   otherGpuLoad: loadBefore === null ? null : { before: loadBefore, after: loadAfter || [] },
   note: L.software ? '소프트웨어 렌더러에서 잰 값 — 참고용' : '실제 GPU에서 잰 값(vsync 해제). 목표 기기(데스크톱 RTX 5060 Ti)가 아닌 GPU에서 쟀다면 추정치다.',
   resolution: `${W}x${H}`, target: TARGET, runs, combat,
-  meetsTarget: runs[0].p95Ms <= TARGET.frameMs && runs[0].scope.onP95Ms <= TARGET.frameMs && combat.every((c) => c.ok),
+  meetsTarget: runs[0].p95Ms <= TARGET.frameMs && runs[0].scope.onP95Ms <= TARGET.frameMs && runs[0].iron.adsP95Ms <= TARGET.frameMs && combat.every((c) => c.ok),
   measuredAt: new Date().toISOString(),
 };
 ensureDir(OUT);

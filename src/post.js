@@ -67,6 +67,33 @@ void main(){
   gl_FragColor = vec4(c, 1.0);
 }`;
 
+// 렌즈 바로 앞의 층(가늠자로 조준할 때 렌즈 앞 5 cm의 가늠자 고리. main.js가 켠다): 1/4 해상도로 줄이며 가까운 층(uSel 0)이나
+// 나머지(uSel 1)만 골라 (색 × 덮임, 덮임)으로 적는다. 흐린 뒤 렌즈·센서 패스가 덮임으로 섞는다(nearLayer)
+const NEARPREP_FS = `
+uniform sampler2D tScene; uniform sampler2D tDepth; uniform vec2 uTexel; uniform float uNearZ; uniform float uNear; uniform float uFar; uniform float uSel; varying vec2 vUv;
+float linDepth(vec2 uv){ float d = texture2D(tDepth, uv).r; return uNear * uFar / (uFar - d * (uFar - uNear)); }
+void main(){
+  vec4 acc = vec4(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec2 q = vUv + vec2(mod(float(i), 2.0) * 2.0 - 1.0, float(i / 2) * 2.0 - 1.0) * uTexel;
+    float m = linDepth(q) < uNearZ ? 1.0 : 0.0;
+    m = mix(m, 1.0 - m, uSel);
+    acc += vec4(clamp(texture2D(tScene, q).rgb, 0.0, 60.0) * m, m);
+  }
+  gl_FragColor = acc * 0.25;
+}`;
+// 가우스 흐림(한 방향). 덮임(알파)도 함께 흐린다. 표본 13개를 ±2.4σ에 고르게 둔다
+const NEARBLUR_FS = `
+uniform sampler2D tIn; uniform vec2 uDir; uniform float uSigma; varying vec2 vUv;
+void main(){
+  vec4 acc = vec4(0.0); float ws = 0.0;
+  for (int i = -6; i <= 6; i++) {
+    float x = float(i) * uSigma * 0.4, w = exp(-0.5 * float(i * i) * 0.16);
+    acc += texture2D(tIn, vUv + uDir * x) * w; ws += w;
+  }
+  gl_FragColor = acc / ws;
+}`;
+
 // 화면 공간 차폐: 조도 볼륨의 격자(0.2 m)보다 작은 것만 맡는다. 넓은 그늘은 볼륨이 계산한다.
 // 두 단계로 본다. 반경 0.45 m는 물체 둘레의 부드러운 어둠, 반경 0.13 m는 물체와 바닥이 닿은 선과 좁은 틈이다.
 const AO_FS = `
@@ -136,7 +163,7 @@ uniform sampler2D tAdapt; uniform sampler2D tPrev; uniform sampler2D tDepth; uni
 uniform float uOver; uniform float uAspect; uniform float uK; uniform float uCA; uniform vec2 uBlur; uniform float uBlurAmt; uniform float uZoomBlur;
 uniform float uTime; uniform float uKey; uniform float uFlash; uniform vec2 uRimShift; uniform float uGhost; uniform float uNoise;
 uniform float uSat; uniform float uHit; uniform float uFrame; uniform float uDead;
-uniform float uDofK; uniform float uFocus;
+uniform float uDofK; uniform float uFocus; uniform float uNearR; uniform float uNearZ; uniform sampler2D tNear; uniform sampler2D tFar;
 varying vec2 vUv;
 float h12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 vec2 distort(vec2 uv, float k){
@@ -176,6 +203,24 @@ vec3 defocus(vec2 uv, vec3 base){
   }
   return acc / n;
 }
+// 렌즈 바로 앞의 층(uNearZ 안. 가늠자로 조준할 때 렌즈 앞 5 cm의 가늠자 고리, main.js가 켠다).
+// defocus()는 깊이가 비슷한 것끼리만 섞어서 가까운 물체의 흐림이 배경 위로 번지지 못한다. 그래서 착란원이 화면 높이의 수 %인
+// 고리도 테두리가 칼같이 남아 렌더처럼 보였다. 실제 렌즈에서는 가까운 물체의 착란원이 뒤의 배경을 덮는다(테두리가 반투명해진다).
+// 가까운 층과 나머지를 따로 흐려 둔 것(tNear, tFar: 색 × 덮임, 덮임)으로 섞는다. 가까운 층에 가려 안 보이는 배경은 둘레에 보이는
+// 배경을 흐린 색으로 채운다. 실루엣 양쪽이 같은 배경 색을 써야 테두리에 이음매가 남지 않는다. cover에 덮임을 돌려준다(색수차를 그만큼 줄인다)
+vec3 nearLayer(vec2 uv, vec3 col, out float cover){
+  cover = 0.0;
+  if (uNearR <= 0.0) return col;
+  vec4 nl = texture2D(tNear, uv);
+  if (nl.a < 0.003) return col;
+  cover = clamp(nl.a, 0.0, 1.0);
+  vec3 nearC = nl.rgb / nl.a;
+  vec4 fl = texture2D(tFar, uv);
+  vec3 farC = fl.a > 0.003 ? fl.rgb / fl.a : nearC;
+  float selfNear = linDepth(uv) < uNearZ ? 1.0 : 0.0;
+  vec3 back = mix(col, farC, max(selfNear, smoothstep(0.0, 0.5, cover)));
+  return mix(back, nearC, cover);
+}
 vec3 sampleBlur(vec2 uv){
   // 카메라 회전 방향 + 전진 방향(가장자리 방사형)으로 셔터 시간 동안 번짐
   vec2 rad = (uv - 0.5) * uZoomBlur;
@@ -197,9 +242,11 @@ void main(){
   vec2 uvG = distort(vUv, uK);
   vec2 uvR = distort(vUv, uK * (1.0 + uCA));
   vec2 uvB = distort(vUv, uK * (1.0 - uCA));
-  vec3 col = defocus(uvG, sampleBlur(uvG));
+  float nearCover;
+  vec3 col = nearLayer(uvG, defocus(uvG, sampleBlur(uvG)), nearCover);
   float rr = texture2D(tScene, uvR).r, bb = texture2D(tScene, uvB).b, gg = texture2D(tScene, uvG).g;
-  col.r += (rr - gg) * 0.9; col.b += (bb - gg) * 0.9;
+  float caK = 0.9 * (1.0 - smoothstep(0.0, 0.25, nearCover));
+  col.r += (rr - gg) * caK; col.b += (bb - gg) * caK;
   col = max(col, 0.0);
   col *= mix(1.0, texture2D(tAO, uvG).r, uAOAmt * step(0.2, texture2D(tScene, uvG).a));
   // 하이라이트 번짐(렌즈 산란)
@@ -304,8 +351,12 @@ export class Post {
       uOver: { value: OVERSCAN }, uAspect: { value: 1.78 }, uK: { value: 0.32 }, uCA: { value: 0.035 }, uBlur: { value: new THREE.Vector2() }, uBlurAmt: { value: 1 }, uZoomBlur: { value: 0 },
       uTime: { value: 0 }, uKey: { value: 0.2 }, uFlash: { value: 0 }, uRimShift: { value: new THREE.Vector2() }, uGhost: { value: 0.12 }, uNoise: { value: 1 },
       uSat: { value: 0.62 }, uHit: { value: 0 }, uFrame: { value: 0 }, uDead: { value: 0 }, tDepth: { value: null }, uNear: { value: 0.04 }, uFar: { value: 420 }, tAO: { value: null }, uAOAmt: { value: 0.9 },
-      uDofK: { value: 0.0035 }, uFocus: { value: 0.4 },
+      uDofK: { value: 0.0035 }, uFocus: { value: 0.4 }, uNearR: { value: 0 }, uNearZ: { value: 0 }, tNear: { value: null }, tFar: { value: null },
     });
+    this.mNearPrep = pass(NEARPREP_FS, { tScene: { value: null }, tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uNearZ: { value: 0 }, uNear: { value: 0.04 }, uFar: { value: 420 }, uSel: { value: 0 } });
+    this.mNearBlur = pass(NEARBLUR_FS, { tIn: { value: null }, uDir: { value: new THREE.Vector2() }, uSigma: { value: 1 } });
+    this.rtNear = [new THREE.WebGLRenderTarget(4, 4, HF), new THREE.WebGLRenderTarget(4, 4, HF)];
+    this.rtFar = [new THREE.WebGLRenderTarget(4, 4, HF), new THREE.WebGLRenderTarget(4, 4, HF)];
     this.mAO = pass(AO_FS, { tDepth: { value: null }, uProj: { value: new THREE.Matrix4() }, uInvProj: { value: new THREE.Matrix4() }, uRes: { value: new THREE.Vector2() }, uFrame: { value: 0 } });
     this.rtAO = [new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }), new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false })];
     this.mAOBlur = pass(AOBLUR_FS, { tIn: { value: null }, tDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uDir: { value: new THREE.Vector2() } });
@@ -323,6 +374,7 @@ export class Post {
     let bw = Math.floor(sw / 4), bh = Math.floor(sh / 4);
     for (const pair of this.rtB) { pair[0].setSize(bw, bh); pair[1].setSize(bw, bh); bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); }
     this.rtCam.forEach(rt => rt.setSize(w, h));
+    for (const rt of [...this.rtNear, ...this.rtFar]) rt.setSize(Math.max(2, sw >> 2), Math.max(2, sh >> 2));
     this.rtAO.forEach(rt => rt.setSize(Math.max(2, sw >> 1), Math.max(2, sh >> 1)));
     this.mCam.uniforms.uAspect.value = w / h;
     this.mCodec.uniforms.uRes.value.set(w, h);
@@ -362,14 +414,30 @@ export class Post {
       B.tIn.value = this.rtAO[0].texture; B.uDir.value.set(1 / this.rtAO[0].width, 0); this.run(this.mAOBlur, this.rtAO[1]);
       B.tIn.value = this.rtAO[1].texture; B.uDir.value.set(0, 1 / this.rtAO[0].height); this.run(this.mAOBlur, this.rtAO[0]);
     }
+    // 렌즈 바로 앞의 층(가늠자 고리): 가까운 층과 나머지를 1/4 해상도로 골라 같은 반지름으로 흐린다. 꺼져 있으면 건너뛴다
+    if (P.nearR > 0) {
+      gt.mark('가까운 층');
+      const NP = this.mNearPrep.uniforms, NB = this.mNearBlur.uniforms;
+      NP.tScene.value = this.rtScene.texture; NP.tDepth.value = this.rtScene.depthTexture; NP.uTexel.value.set(1 / this.rtScene.width, 1 / this.rtScene.height);
+      NP.uNearZ.value = P.nearZ; NP.uNear.value = camera.near; NP.uFar.value = camera.far;
+      // 착란원 반지름(화면 높이 기준) → 1/4 해상도의 화소. 원반을 가우스로 바꾸면 σ는 반지름의 절반쯤이다
+      NB.uSigma.value = Math.max(0.5, 0.5 * P.nearR / OVERSCAN * this.rtNear[0].height);
+      for (const [pair, sel] of [[this.rtNear, 0], [this.rtFar, 1]]) {
+        NP.uSel.value = sel; this.run(this.mNearPrep, pair[0]);
+        NB.tIn.value = pair[0].texture; NB.uDir.value.set(1 / pair[0].width, 0); this.run(this.mNearBlur, pair[1]);
+        NB.tIn.value = pair[1].texture; NB.uDir.value.set(0, 1 / pair[0].height); this.run(this.mNearBlur, pair[0]);
+      }
+    }
     // 렌즈 + 센서
     const U = this.mCam.uniforms;
+    U.tNear.value = this.rtNear[0].texture; U.tFar.value = this.rtFar[0].texture;
     U.tAO.value = this.rtAO[0].texture; U.uAOAmt.value = this.aoEnabled ? 1.0 : 0.0;
     const cur = this.rtCam[this.ping], prev = this.rtCam[1 - this.ping];
     U.tScene.value = this.rtScene.texture; U.tBloomA.value = this.rtB[0][0].texture; U.tBloomB.value = this.rtB[1][0].texture; U.tBloomC.value = this.rtB[2][0].texture; U.tBloomD.value = this.rtB[3][0].texture; U.tBloomE.value = this.rtB[4][0].texture;
     U.tAdapt.value = adapt; U.tPrev.value = prev.texture; U.tDepth.value = this.rtScene.depthTexture; U.uNear.value = camera.near; U.uFar.value = camera.far;
     U.uBlur.value.copy(P.blurVec); U.uBlurAmt.value = P.blur; U.uZoomBlur.value = P.zoomBlur * P.blur;
     U.uKey.value = P.key; U.uFlash.value = P.flash; U.uRimShift.value.copy(P.rim); U.uHit.value = P.hit; U.uDead.value = P.dead;
+    U.uNearR.value = P.nearR || 0; U.uNearZ.value = P.nearZ || 0;
     U.uFrame.value = (this.frame++ % 997); U.uTime.value += dt;
     U.uGhost.value = Math.min(0.3, 0.06 + P.blurVec.length() * 3.5 * P.blur);
     gt.mark('렌즈·센서');

@@ -154,6 +154,58 @@ async function main() {
     // (손1) 소매 굵기 검사(총과 손 묶음, 2026-11-23)는 뺐다. 소매를 사람 팔 치수(+3.5 cm, +5 cm)로 줄인 빌드가 A/B 79(0–49)와 80(5–31)에서 졌고,
     //  기준선 굵기의 빌드가 A/B 81(22–5)에서 이겼다. 굵기가 원인이라는 가설이 반박돼 검사도 근거를 잃었다(묶음은 미달로 되돌렸다, PROGRESS.md). __bc.vmArmSize()는 살펴보기용으로 남긴다.
   }
+  // (조1)~(조3) 소총 조준기를 설정에서 고른다: 4배 조준경(기본) 또는 가늠자(조준경 빼기와 가늠자 묶음, 2026-11-25. 사용자 지시 '스코프는 설정에서 뺄 수 있게,
+  //  가늠자를 영상의 화면처럼'). 고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=optic 이면 이 검사만 돈다
+  //   (조1) 설정 화면에 소총 조준기 선택(#set-optic: scope, iron)이 있고, 고르면 저장되어 다시 불러와도 남는다. 주소의 optic 값이 저장된 값보다 앞선다
+  //   (조2) 가늠자로 조준하면 조준경을 그리지 않는다(보이지 않고 조준경 시점 0번). 가늠자 구멍 중심과 가늠쇠 끝이 서로 0.3° 안에 겹치고 화면 가운데에서 1° 안이며,
+  //         가늠자는 렌즈 앞 5 cm보다 멀다(카메라의 가까운 면 4 cm)
+  //   (조3) 가늠자로 조준했을 때 총구 방향이 화면 가운데에서 0.3° 안이다(탄은 가늠쇠가 가리키는 곳으로 간다)
+  async function opticChecks() {
+    // (조1)은 따로 연 브라우저 문맥에서 한다(저장한 설정이 다른 검사에 남지 않게)
+    const ctx = await L.browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    let ok1 = false, why1 = '';
+    try {
+      const g = await openGame(ctx, 'test=1&clock=manual&seed=11'), Q = g.page;
+      const opts = await Q.evaluate(() => { const el = document.getElementById('set-optic'); return el ? [...el.options].map((o) => o.value) : null; });
+      if (!opts) why1 = '설정에 소총 조준기 선택(#set-optic)이 없다';
+      else {
+        await Q.click('#btn-settings'); await Q.selectOption('#set-optic', 'iron'); await Q.click('#btn-settings-back');
+        const a = await Q.evaluate(() => ({ optic: window.__bc.optic ? window.__bc.optic().optic : null, saved: JSON.parse(localStorage.getItem('bc-settings') || '{}').optic }));
+        await Q.reload(); await Q.waitForFunction(() => window.__bc && window.__bc.ready, null, { timeout: 120000 });
+        const b = await Q.evaluate(() => ({ optic: window.__bc.optic ? window.__bc.optic().optic : null, sel: document.getElementById('set-optic').value }));
+        const g2 = await openGame(ctx, 'test=1&clock=manual&seed=11&optic=scope');
+        const c = await g2.page.evaluate(() => (window.__bc.optic ? window.__bc.optic().optic : null));
+        extraErrors.push(...g2.errors); extraExternal.push(...g2.external); await g2.page.close();
+        ok1 = opts.includes('scope') && opts.includes('iron') && a.optic === 'iron' && a.saved === 'iron' && b.optic === 'iron' && b.sel === 'iron' && c === 'scope';
+        why1 = `선택지 ${opts.join('·')}, 고른 뒤 ${a.optic}(저장 ${a.saved}), 다시 불러온 뒤 ${b.optic}(선택 ${b.sel}), 주소 optic=scope이면 ${c}`;
+      }
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
+    } finally { await ctx.close(); }
+    rec('(조1) 설정에서 소총 조준기(4배 조준경, 가늠자)를 고르고 저장한다', ok1, why1);
+    // (조2)(조3) 가늠자로 조준(흔들림 몫은 끈다: carry 0은 낮춰 든 자세의 떠돎, still은 조준 중의 떠돎과 숨·손떨림. 조준선이 맞는지만 잰다)
+    const res = [];
+    for (const [name, view] of [['방', 4], ['마당', 0], ['복도', 2]]) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}&optic=iron`), Q = g.page; await clickStart(Q);
+      const stepQ = (k) => Q.evaluate((m) => window.__bc.step(m), k);
+      await Q.evaluate(() => window.__bc.vmTune({ carry: 0, still: 1 })); await stepQ(60);
+      const s0 = await Q.evaluate(() => window.__bc.scope());
+      await Q.mouse.down({ button: 'right' }); await stepQ(90);
+      const o = await Q.evaluate(() => (window.__bc.optic ? window.__bc.optic() : null));
+      const s1 = await Q.evaluate(() => window.__bc.scope());
+      await Q.mouse.up({ button: 'right' }); await stepQ(5);
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
+      res.push({ name, o, sf: s1.frames - s0.frames, son: s1.on });
+    }
+    const deg = (v) => (v ? Math.atan2(Math.hypot(v[0], v[1]), -v[2]) * 180 / Math.PI : NaN);
+    const sep = (a, b) => (a && b ? Math.acos(Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / Math.hypot(...a) / Math.hypot(...b))) * 180 / Math.PI : NaN);
+    const ok2 = res.every(({ o, sf, son }) => o && o.optic === 'iron' && o.ads > 0.95 && !o.scopeVisible && o.ironVisible && sf === 0 && !son
+      && sep(o.rear, o.post) <= 0.3 && deg(o.rear) <= 1 && deg(o.post) <= 1 && -o.rear[2] > 0.05);
+    rec('(조2) 가늠자로 조준하면 조준경을 그리지 않고 가늠자 구멍과 가늠쇠가 화면 가운데에 겹친다', ok2, res.map(({ name, o, sf }) => (o
+      ? `${name}: 조준 ${o.ads.toFixed(2)}, 조준경 보임 ${o.scopeVisible} 시점 ${sf}번, 가늠자 보임 ${o.ironVisible}, 구멍-가늠쇠 ${sep(o.rear, o.post).toFixed(2)}°, 가운데에서 구멍 ${deg(o.rear).toFixed(2)}° 가늠쇠 ${deg(o.post).toFixed(2)}°, 구멍 거리 ${(-o.rear[2]).toFixed(3)} m`
+      : `${name}: 조준기 정보 없음(__bc.optic)`)).join(' / '));
+    const ok3 = res.every(({ o }) => o && o.muzzleDeg <= 0.3);
+    rec('(조3) 가늠자로 조준하면 총구 방향이 화면 가운데에서 0.3° 안이다', ok3, res.map(({ name, o }) => `${name} ${o ? o.muzzleDeg.toFixed(3) + '°' : '정보 없음'}`).join(', '));
+  }
   // (받1)(받2) 소총 받침손(왼손)이 실제 쥐는 법으로, 사람 팔이 닿는 자리를 쥔다(왼손 파지법 묶음, 2026-11-24. 사용자 플레이 기록 '총기 파지법이 이상함, 왼손 위치').
   //  이전 빌드는 핸드가드 윗면을 위에서 덮어 쥐었고(손등이 위, 손가락이 윗면을 넘어 오른쪽 옆으로), 손목이 왼쪽 어깨 관절에서 0.72~0.76 m였다(docs/grip-research.md).
   //  소총 낮춤·쏘기 다섯 장면(검사 (p)와 같은 자리)에서
@@ -856,6 +908,7 @@ async function main() {
   if (process.env.CHECK_ONLY === 'layout') { await layoutChecks(); return; }
   if (process.env.CHECK_ONLY === 'arms') { await armChecks(); return; }
   if (process.env.CHECK_ONLY === 'grip') { await gripChecks(); return; }
+  if (process.env.CHECK_ONLY === 'optic') { await opticChecks(); return; }
   if (process.env.CHECK_ONLY === 'bot') { await botMotionChecks(); return; }
   if (process.env.CHECK_ONLY === 'motion') { await motionChecks(); return; }
 
@@ -1145,7 +1198,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await opticChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

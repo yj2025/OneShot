@@ -7,7 +7,7 @@ export const CONTROLS = [
   { id: 'move', input: ['KeyW', 'KeyA', 'KeyS', 'KeyD'], key: 'W A S D', text: '이동' },
   { id: 'look', input: ['mouse:move'], key: '마우스', text: '둘러보기와 조준. 총이 먼저 움직이고 몸과 카메라가 뒤따른다. 조준점은 없다' },
   { id: 'fire', input: ['mouse:left'], key: '좌클릭', text: '발사. 소총은 누르고 있으면 연사, 권총은 한 발씩' },
-  { id: 'ads', input: ['mouse:right'], key: '우클릭', text: '누르고 있는 동안 견착 조준. 소총은 4배 조준경을 들여다본다' },
+  { id: 'ads', input: ['mouse:right'], key: '우클릭', text: '누르고 있는 동안 견착 조준. 소총은 4배 조준경을 들여다본다(설정에서 조준경을 빼면 가늠자 구멍과 가늠쇠)' },
   { id: 'reload', input: ['KeyR'], key: 'R', text: '재장전' },
   { id: 'sprint', input: ['ShiftLeft', 'ShiftRight'], key: 'Shift', text: '앞으로 가며 누르고 있으면 달리기' },
   { id: 'crouch', input: ['KeyC'], key: 'C', text: '앉기 / 일어서기(누를 때마다 바뀐다)' },

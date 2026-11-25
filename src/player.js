@@ -112,7 +112,9 @@ export class Player {
     this.bodyYaw += dyaw * (1 - Math.exp(-dt * (8 + weapon.ads * 6)));
     dyaw = this.aimYaw - this.bodyYaw;
     if (dyaw > maxLag) this.bodyYaw = this.aimYaw - maxLag; if (dyaw < -maxLag) this.bodyYaw = this.aimYaw + maxLag;
-    const pitchTarget = this.aimPitch * (0.7 + weapon.ads * 0.15);
+    // 가슴 카메라는 시선의 70%만 숙인다(나머지는 총이 앞선다). 조준하면 85%(조준경은 제 상을 따로 그린다).
+    // 가늠자로 조준하면 렌즈가 가늠자 구멍 바로 뒤에 있으므로 시선을 다 따른다. 총이 앞서면 가늠쇠가 화면 가운데에서 벗어난다(2026-11-25)
+    const pitchTarget = this.aimPitch * (0.7 + weapon.ads * (weapon.optic === 'iron' && weapon.current === 'rifle' ? 0.3 : 0.15));
     this.camPitch += (pitchTarget - this.camPitch) * (1 - Math.exp(-dt * 8));
 
     // 파쿠르 중에는 경로를 따라 움직인다(충돌, 중력, 걸음 없음). 끝나면 웅크림과 숙임이 천천히 풀린다

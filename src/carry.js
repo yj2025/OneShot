@@ -164,7 +164,7 @@ export class Carry {
       noise1(t * 1.9, 75) * 0.06 * fAct);
 
     // 4. 숨: 빠르기(분당 15~36회)와 깊이가 운동량을 따른다. 위상은 쌓아서 빠르기가 바뀌어도 이어진다
-    const ex = o.exertion || 0, steady = 1 - (o.ads || 0) * 0.6;
+    const ex = o.exertion || 0, steady = (1 - (o.ads || 0) * 0.6) * (o.still ? 0 : 1);   // still: 검사용(weapons.js tune.still)
     this.breath += dt * Math.PI * 2 * (0.25 + ex * 0.35) * (1 + 0.15 * noise1(t * 0.13, 63));
     const bA = (0.0025 + ex * 0.006) * steady;
     // 5. 손떨림: 생리적 떨림(8~12 Hz)은 긴장, 피로, 운동량이 키운다

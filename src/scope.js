@@ -213,7 +213,7 @@ export class ScopeView {
     const ax = off.dot(U.uAF.value);
     off.addScaledVector(U.uAF.value, -ax);
     this.pupilOffset = off.length(); this.axialOffset = ax;
-    const active = vm.current === 'rifle' && g.visible && vm.ads > 0.02;
+    const active = vm.current === 'rifle' && g.visible && sc.group.visible && vm.ads > 0.02;   // 설정에서 조준경을 빼면(가늠자) 그리지 않는다
     this.on = active && this.pupilOffset < SCOPE.exitR + SCOPE.soft + Math.abs(ax) * SCOPE.stopTan + 0.002;
     U.uOn.value = this.on ? 1 : 0;
     U.tScope.value = this.rt.texture;
