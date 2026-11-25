@@ -63,8 +63,10 @@ function surface(size, fn, h = size) {
     const rv = clamp(p[4]) * 255; rd[o] = rd[o + 1] = rd[o + 2] = rv; rd[o + 3] = 255;   // 거칠기는 초록 채널을 읽는다
   }
   cx.putImageData(ci, 0, 0); hx.putImageData(hi, 0, 0); rx.putImageData(ri, 0, 0);
-  return { C, H, R, cx, hx, rx, k: 4, cav: 1 };
+  return { C, H, R, cx, hx, rx, k: 4, cav: 1, lc: LC };
 }
+// 색의 중간 크기 대비(finishSurface): 세기와 흐림 반지름(화소). 재질마다 s.lc로 바꿀 수 있다
+const LC = 0.8, LC_R = 5;
 // 균열: 색에는 어두운 선, 높이에는 홈, 거칠기에는 거친 선으로 같은 경로를 그린다
 function cracks(s, rng, size, n, width, color) {
   const paths = [];
@@ -113,6 +115,23 @@ function finishSurface(s) {
     const ci = s.cx.getImageData(0, 0, W, Hh), cd = ci.data;
     const t = 0.04;
     for (let i = 0; i < W * Hh; i++) { const d = h[i] - blur[i]; const m = clamp(1 + (Math.min(0, d + t) * 2.0 + Math.max(0, d - t) * 0.4) * s.cav, 0.55, 1.08); cd[i * 4] *= m; cd[i * 4 + 1] *= m; cd[i * 4 + 2] *= m; }
+    s.cx.putImageData(ci, 0, 0);
+  }
+  // 색의 중간 크기 대비(고무찰흙 인상 묶음, 2026-11-26): 반지름 LC_R 화소(재질 대부분에서 2~5 cm)보다 작은 색 변화를 LC배만큼 더 벌린다.
+  // 판정 크기에서 표면의 결이 놓이는 4~8화소 띠가 레퍼런스의 2/3였다(scripts/_detail.mjs). 잡음 덩어리를 새로 그리지 않고
+  // 이미 있는 얼룩, 골재, 칠의 턱, 줄눈의 대비만 키운다(높이 잡음으로 덩어리를 그리면 '팝콘'으로 읽혔다, A/B 라운드 17)
+  if (s.lc > 0) {
+    const ci = s.cx.getImageData(0, 0, W, Hh), cd = ci.data, r = LC_R, n = W * Hh;
+    const ch = new Float32Array(n), tmp = new Float32Array(n), bl = new Float32Array(n);
+    const box = (src, dst) => {
+      for (let y = 0; y < Hh; y++) { let acc = 0; for (let i = -r; i <= r; i++) acc += src[y * W + ((i + W) % W)]; for (let x = 0; x < W; x++) { tmp[y * W + x] = acc / (2 * r + 1); acc += src[y * W + (x + r + 1) % W] - src[y * W + (x - r + W) % W]; } }
+      for (let x = 0; x < W; x++) { let acc = 0; for (let i = -r; i <= r; i++) acc += tmp[((i + Hh) % Hh) * W + x]; for (let y = 0; y < Hh; y++) { dst[y * W + x] = acc / (2 * r + 1); acc += tmp[((y + r + 1) % Hh) * W + x] - tmp[((y - r + Hh) % Hh) * W + x]; } }
+    };
+    for (let c = 0; c < 3; c++) {
+      for (let i = 0; i < n; i++) ch[i] = cd[i * 4 + c];
+      box(ch, bl); box(bl, bl);
+      for (let i = 0; i < n; i++) cd[i * 4 + c] = Math.max(0, Math.min(255, ch[i] + s.lc * (ch[i] - bl[i])));
+    }
     s.cx.putImageData(ci, 0, 0);
   }
   return { map: s.C, normal: N, rough: s.R };

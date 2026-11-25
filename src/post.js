@@ -175,6 +175,9 @@ uniform float uDofK; uniform float uFocus; uniform float uNearR; uniform float u
 uniform float uK2; uniform float uNorm; uniform float uRtH; uniform float uRimS; uniform float uRimFloor; uniform float uFB; uniform float uFBStart; uniform float uRimR; uniform float uRimW; uniform float uRimDisp; uniform float uRimGlow;
 varying vec2 vUv;
 float h12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+// 격자 값 잡음(이웃 격자점 사이를 부드럽게 잇는다, −0.5~0.5). s는 프레임마다 바꾸는 씨앗
+float vn2(vec2 p, vec2 s){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h12(i + s), h12(i + vec2(1.0, 0.0) + s), f.x), mix(h12(i + vec2(0.0, 1.0) + s), h12(i + vec2(1.0, 1.0) + s), f.x), f.y) - 0.5; }
 // 렌즈 모형(렌즈 가장자리 묶음, 2026-11-25). 화면 자리 p(화면 높이 단위, 가운데 0)에서 상 높이 하나로 다섯 효과가 함께 나온다.
 //  왜곡: 출력 반지름 → 직선 사영 반지름 r·(1 + k1 r² + k2 r⁴)/uNorm. 가운데 배율 uNorm은 예전 2차식(0.32)과 같게 둔다(총·손의 구도, 조준경과 가늠자 검사).
 //  상 높이 rho: 렌즈 축에서 잰 반지름 / 0.95(좌우 끝 가운데가 0.94). 주변부 흐림과 배율 색수차가 쓴다.
@@ -350,12 +353,16 @@ void main(){
   float l = dot(x, vec3(0.2126, 0.7152, 0.0722));
   x = mix(vec3(l), x, uSat);
   x *= vec3(0.97, 1.0, 1.01);
-  // 노이즈: 노출을 끌어올릴수록(어두울수록) 커지고, 어두운 부분에 더 보인다
+  // 노이즈: 노출을 끌어올릴수록(어두울수록) 커지고, 어두운 부분에 남는다. 센서의 잡음은 카메라 안의 잡음 제거와 압축을 지나
+  // 화소 단위 알갱이가 아니라 몇 화소짜리 얼룩으로 남고, 밝은 곳에서는 거의 지워진다(고무찰흙 인상 묶음, 2026-11-26).
+  // 예전에는 1080p 기준 2화소 칸마다 따로 뽑은 알갱이를 밝은 곳에도 0.4배 남겼다. 가장 고운 띠(약 2화소)의 세기가 레퍼런스의 1.8배였고
+  // (scripts/_detail.mjs: 레퍼런스 1.63, 빌드 2.93, 잡음을 끄면 1.67), 매끈한 면 위에 알갱이만 얹힌 그림이 되었다
   float gain = clamp((ex - 0.8) / 5.0, 0.0, 1.0);
-  vec2 px = floor(vUv * vec2(1920.0, 1080.0) * 0.5);
-  float n1 = h12(px + uFrame * 17.31) - 0.5, n2 = h12(px.yx + uFrame * 9.17) - 0.5;
-  float namp = (0.018 + gain * 0.09) * uNoise * (1.0 - l * 0.6);
-  x += vec3(n1 + n2 * 0.3, n1, n1 - n2 * 0.4) * namp;
+  vec2 np = vUv * vec2(1920.0, 1080.0) / 3.0, ns = vec2(17.31, 9.17) * mod(uFrame, 61.0);
+  float n1 = vn2(np, ns), n2 = vn2(np * 0.5, ns + 41.7);
+  float dk = 1.0 - l;
+  float namp = (0.008 + gain * 0.1) * uNoise * dk * dk;
+  x += vec3(n1 + n2 * 0.6, n1, n1 - n2 * 0.7) * namp;
   // 센서 잔상 (롤링 셔터/노출 겹침)
   vec3 prev = texture2D(tPrev, vUv).rgb;
   x = mix(x, prev, uGhost);
@@ -367,7 +374,7 @@ void main(){
 
 // 압축 열화: 8×8 블록 크로마, 움직일수록 커지는 블록 양자화, 과한 샤프닝
 const CODEC_FS = `
-uniform sampler2D tIn; uniform vec2 uRes; uniform float uQ; uniform float uSharp; varying vec2 vUv;
+uniform sampler2D tIn; uniform vec2 uRes; uniform float uQ; uniform float uSharp; uniform float uDQ; varying vec2 vUv;
 vec3 rgb2ycc(vec3 c){ return vec3(dot(c, vec3(0.299, 0.587, 0.114)), dot(c, vec3(-0.1687, -0.3313, 0.5)), dot(c, vec3(0.5, -0.4187, -0.0813))); }
 vec3 ycc2rgb(vec3 y){ return vec3(y.x + 1.402 * y.z, y.x - 0.34414 * y.y - 0.71414 * y.z, y.x + 1.772 * y.y); }
 void main(){
@@ -378,9 +385,10 @@ void main(){
   // 블록 평균 (4탭)
   vec3 avg = (texture2D(tIn, bc + vec2(-o.x, -o.y)).rgb + texture2D(tIn, bc + vec2(o.x, -o.y)).rgb + texture2D(tIn, bc + vec2(-o.x, o.y)).rgb + texture2D(tIn, bc + vec2(o.x, o.y)).rgb) * 0.25;
   vec3 c = texture2D(tIn, vUv).rgb;
-  vec2 t = 1.0 / uRes;
+  // 카메라 내장 샤프닝(테두리 헤일로). 1080p 영상의 샤프닝은 화면 크기로 줄여 보면 1~2화소 폭이다. 이웃 1화소로 키우면
+  // 화소 단위 띠만 커져 알갱이처럼 보였다(고무찰흙 인상 묶음). 1.5화소 떨어진 네 점(겹선형으로 1·2화소를 섞어 읽는다)과 견준다
+  vec2 t = 1.5 / uRes;
   vec3 nb = (texture2D(tIn, vUv + vec2(t.x, 0.0)).rgb + texture2D(tIn, vUv - vec2(t.x, 0.0)).rgb + texture2D(tIn, vUv + vec2(0.0, t.y)).rgb + texture2D(tIn, vUv - vec2(0.0, t.y)).rgb) * 0.25;
-  // 카메라 내장 샤프닝 (테두리 헤일로)
   c = c + (c - nb) * uSharp;
   vec3 y = rgb2ycc(c), ya = rgb2ycc(avg);
   // 크로마는 블록 단위 (4:2:0 + 블록 경계)
@@ -389,7 +397,7 @@ void main(){
   float step = 0.012 + uQ * 0.06;
   float dl = y.x - ya.x;
   dl = floor(dl / step + 0.5) * step;
-  y.x = mix(y.x, ya.x + dl, clamp(uQ * 1.5 + 0.25, 0.0, 1.0));
+  y.x = mix(y.x, ya.x + dl, clamp(uQ * 1.5 + 0.25, 0.0, 1.0) * uDQ);
   gl_FragColor = vec4(clamp(ycc2rgb(y), 0.0, 1.0), 1.0);
 }`;
 
@@ -429,15 +437,16 @@ export class Post {
     this.rtAO = [new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false }), new THREE.WebGLRenderTarget(4, 4, { depthBuffer: false })];
     this.mAOBlur = pass(AOBLUR_FS, { tIn: { value: null }, tDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uDir: { value: new THREE.Vector2() } });
     this.aoEnabled = true;
-    this.mCodec = pass(CODEC_FS, { tIn: { value: null }, uRes: { value: new THREE.Vector2() }, uQ: { value: 0.2 }, uSharp: { value: 0.45 } });
+    this.mCodec = pass(CODEC_FS, { tIn: { value: null }, uRes: { value: new THREE.Vector2() }, uQ: { value: 0.2 }, uSharp: { value: 0.45 }, uDQ: { value: 1 } });
     this.ping = 0; this.frame = 0; this.init = true;
     this.scale = 1;
+    this.rtPix = RT_PIX;   // 살펴보기(__bc.postTune)가 바꿀 수 있다
     this.params = { key: 0.2, blur: 1, flash: 0, rim: new THREE.Vector2(), hit: 0, dead: 0, zoomBlur: 0, blurVec: new THREE.Vector2(), q: 0.2 };
   }
 
   setSize(w, h, scale) {
     this.w = w; this.h = h; this.scale = scale;
-    const sw = Math.max(4, Math.floor(w * scale * RT_PIX)), sh = Math.max(4, Math.floor(h * scale * RT_PIX));
+    const sw = Math.max(4, Math.floor(w * scale * this.rtPix)), sh = Math.max(4, Math.floor(h * scale * this.rtPix));
     this.rtScene.setSize(sw, sh);
     // 번짐 사슬은 화각 기준 크기로 둔다(렌더 타깃 화소 수 RT_PIX와 따로). 흐림 커널이 화소 단위라, 렌더 타깃을 따르면
     // 화면에서 번짐 반지름이 1.25/1.1배 넓어진다(critic 56 판정 하나의 '밝은 곳마다 넓게 퍼지는 빛 번짐')
