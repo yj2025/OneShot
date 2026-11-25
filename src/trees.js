@@ -208,6 +208,9 @@ export class TreeTool {
     this.bark = new Buf(); this.cards = new Buf(); this.litter = new Buf();
     this.trees = [];   // {x, z, r, h}: 낙엽 밀도와 배치 검사용
     this.casters = []; // 줄기 관(빛 굽기용)
+    // blocked(p): 그 점이 막힌 곳(건물 벽과 실내)인가. Level이 정한다. 가지는 그 자리에서 끊기고, 그 너머의 가지와 잎 카드는 만들지 않는다.
+    // 건물 모서리에 붙여 심은 관목의 잎이 벽을 지나 실내에 돋았다(규칙성과 반듯함, 2026-11-26). 난수는 그대로 뽑는다(다른 나무의 모양이 바뀌지 않는다)
+    this.blocked = null;
   }
 
   // 관 하나: 점 목록과 반지름 목록. 고리마다 seg개의 꼭짓점
@@ -235,7 +238,7 @@ export class TreeTool {
   }
 
   // 잔가지 카드: 가지 끝 근처의 점 p에서 방향 d로 자라는 사각형
-  card(p, d, size, cell, sway) {
+  card(p, d, size, cell, sway, dead = false) {
     const r = this.rng, C = this.cards;
     const up = d.clone().add(V((r() - 0.5) * 0.7, (r() - 0.5) * 0.5, (r() - 0.5) * 0.7)).normalize();
     const side = perp(up).applyAxisAngle(up, r() * Math.PI * 2).multiplyScalar(size * 0.5);
@@ -243,13 +246,14 @@ export class TreeTool {
     const u0 = (cell % 2) * 0.5, v0 = 1 - (Math.floor(cell / 2) + 1) * 0.5;   // 캔버스는 위아래가 뒤집혀 올라간다
     const P = [p.clone().sub(side), p.clone().add(side), p.clone().add(side).add(top), p.clone().sub(side).add(top)];
     const UV = [[u0 + 0.004, v0 + 0.004], [u0 + 0.496, v0 + 0.004], [u0 + 0.496, v0 + 0.496], [u0 + 0.004, v0 + 0.496]];
+    if (dead || (this.blocked && P.some((q) => this.blocked(q)))) return;
     const i0 = C.count;
     for (let k = 0; k < 4; k++) C.v(P[k], UP, UV[k][0], UV[k][1], [1, 1, 1], sway + (k >= 2 ? 0.25 : 0));
     C.idx.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
   }
 
   // 가지 하나를 키운다. 반환: 없음. 끝 단계에서는 카드를 단다
-  branch(p0, dir, len, r0, lvl, sp, sway0, ctx) {
+  branch(p0, dir, len, r0, lvl, sp, sway0, ctx, dead = false) {
     const r = this.rng;
     const lastLvl = sp.levels.length;
     const nSeg = lvl === 0 ? 7 : lvl === 1 ? 4 : 3;
@@ -264,12 +268,16 @@ export class TreeTool {
       pts.push(p); rad.push(r0 + (rEnd - r0) * (i / nSeg)); sw.push(sway0 + (lvl === 0 ? 0.25 : 0.35) * (i / nSeg) * (len / 4));
     }
     for (let i = 0; i < pts.length; i++) ao[i] = ctx.ao(pts[i]);
+    // 막힌 곳에 닿은 가지는 그 마디까지만 만든다(마지막 마디는 벽 속에 묻힌다)
+    let cut = pts.length;
+    if (this.blocked && !dead) { if (this.blocked(pts[0])) dead = true; else for (let i = 1; i < pts.length; i++) if (this.blocked(pts[i])) { cut = i + 1; break; } }
     // 아주 가는 가지는 관을 만들지 않는다(카드의 잔가지 그림이 맡는다)
     const minR = 0.006 / this.q;
-    if (r0 > minR) {
+    if (r0 > minR && !dead) {
       const seg = r0 > 0.12 ? 7 : r0 > 0.05 ? 5 : r0 > 0.02 ? 4 : 3;
-      this.tube(pts, rad, seg, sp.bark * 0.5, sw, ao);
-      if (lvl === 0) this.casters.push({ pts, rad });
+      const P2 = pts.slice(0, cut), R2 = rad.slice(0, cut);
+      this.tube(P2, R2, seg, sp.bark * 0.5, sw.slice(0, cut), ao.slice(0, cut));
+      if (lvl === 0) this.casters.push({ pts: P2, rad: R2 });
     }
     const along = (t) => { const f = t * nSeg, i = Math.min(nSeg - 1, Math.floor(f)), k = f - i; return { p: pts[i].clone().lerp(pts[i + 1], k), r: rad[i] + (rad[i + 1] - rad[i]) * k, s: sw[i] + (sw[i + 1] - sw[i]) * k, d: pts[i + 1].clone().sub(pts[i]).normalize() }; };
     if (lvl < lastLvl) {
@@ -287,17 +295,17 @@ export class TreeTool {
         const shape = sp.conifer && lvl === 0 ? (1 - t) * 1.25 + 0.1 : 0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, t * 1.1));
         const cl = len * (L.len[0] + (L.len[1] - L.len[0]) * r()) * shape * (sp.conifer && lvl === 0 ? 1.0 : 1);
         if (cl < 0.12) continue;
-        this.branch(A.p, cd, cl, Math.max(0.003, A.r * L.rr * (0.8 + 0.3 * r())), lvl + 1, sp, A.s, ctx);
+        this.branch(A.p, cd, cl, Math.max(0.003, A.r * L.rr * (0.8 + 0.3 * r())), lvl + 1, sp, A.s, ctx, dead || t * nSeg > cut - 1);
       }
     }
     // 잔가지 카드: 끝 단계 가지, 그리고 그 앞 단계 가지의 끝 부분
     if (lvl >= lastLvl - 1 || (sp.conifer && lvl >= 1)) {
       const nc = Math.max(1, Math.round(sp.cardPer * len * this.q * (lvl === lastLvl ? 1 : 0.4)));
       for (let k = 0; k < nc; k++) {
-        const A = along(0.25 + 0.75 * r());
+        const tc = 0.25 + 0.75 * r(), A = along(tc);
         const cell = r() < sp.cardMix[1] ? sp.cardMix[0] : sp.card;
         const size = (sp.cardSize[0] + (sp.cardSize[1] - sp.cardSize[0]) * r()) * ctx.scale;
-        this.card(A.p, A.d, size, cell, A.s + 0.3);
+        this.card(A.p, A.d, size, cell, A.s + 0.3, dead || tc * nSeg > cut - 1);
       }
     }
   }
@@ -350,13 +358,25 @@ export class TreeTool {
   }
 
   // 낙엽 한 무더기(바닥에 누운 카드). 놓인 면의 높이 y
-  leafPatch(x, y, z, s, dark, dense) {
+  // clip: [x0, z0, x1, z1]. 낮은 면(하역장, 계단) 위에 놓인 잎은 그 면의 테두리에서 자른다. 면 밖으로 나간 부분은 허공에 뜬다(규칙성과 반듯함, 2026-11-26)
+  leafPatch(x, y, z, s, dark, dense, clip = null) {
     const r = this.rng, L = this.litter, a = r() * Math.PI * 2, c = Math.cos(a) * s * 0.5, sn = Math.sin(a) * s * 0.5;
-    const tx = (r() - 0.5) * 0.08, tz = (r() - 0.5) * 0.08;   // 살짝 기울어 땅의 굴곡을 따른다
+    const tx = (r() - 0.5) * 0.08, tz = (r() - 0.5) * 0.08;   // 살짝 기울어 땅의 굴곡을 따른다(평평한 판 위에서는 기울이지 않는다. 난수는 같은 횟수를 쓴다)
     const P = [[-c + sn, -sn - c], [c + sn, sn - c], [c - sn, sn + c], [-c - sn, -sn + c]];
-    const i0 = L.count, o = (0.75 + 0.3 * r()) * (dark ? 0.6 : 1), u0 = dense ? 0.5 : 0;
-    for (let k = 0; k < 4; k++) L.v(V(x + P[k][0], y + 0.012 + P[k][0] * tx + P[k][1] * tz, z + P[k][1]), UP, u0 + (k === 1 || k === 2 ? 0.5 : 0), k >= 2 ? 1 : 0, [o, o * 0.97, o * 0.93], 0);
-    L.idx.push(i0, i0 + 2, i0 + 1, i0, i0 + 3, i0 + 2);
+    const i0 = L.count, o = (0.75 + 0.3 * r()) * (dark ? 0.6 : 1), u0 = dense ? 0.5 : 0, tl = clip ? 0 : 1;
+    let poly = P.map((q, k) => [x + q[0], y + 0.012 + (q[0] * tx + q[1] * tz) * tl, z + q[1], u0 + (k === 1 || k === 2 ? 0.5 : 0), k >= 2 ? 1 : 0]);
+    if (clip) for (const [ax, lim, sg] of [[0, clip[0], 1], [2, clip[1], 1], [0, clip[2], -1], [2, clip[3], -1]]) {
+      const out = [];
+      for (let k = 0; k < poly.length; k++) {
+        const A = poly[k], B = poly[(k + 1) % poly.length], da = sg * (A[ax] - lim), db = sg * (B[ax] - lim);
+        if (da >= 0) out.push(A);
+        if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); out.push(A.map((v, i) => v + (B[i] - v) * t)); }
+      }
+      poly = out;
+      if (poly.length < 3) return;
+    }
+    for (const q of poly) L.v(V(q[0], q[1], q[2]), UP, q[3], q[4], [o, o * 0.97, o * 0.93], 0);
+    for (let k = 1; k + 1 < poly.length; k++) L.idx.push(i0, i0 + k + 1, i0 + k);
   }
 
   // 메시를 만든다. 카드와 낙엽은 빛을 가리지 않는다(구멍이 숭숭한 잔가지를 불투명한 판으로 굽게 된다)

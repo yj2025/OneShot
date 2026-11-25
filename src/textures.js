@@ -86,6 +86,40 @@ function cracks(s, rng, size, n, width, color) {
     }
   }
 }
+// 무리 지은 불규칙 흔적(규칙성과 반듯함, 2026-11-26): 칠 조각, 깨진 자리, 튄 때, 긁혀 벗겨진 자리를 가장자리가 또렷한 들쭉날쭉한 다각형으로 그린다.
+// 고르게 흩은 둥근 점은 판정 크기에서 'CG 점박이, 팝콘'으로 읽혔다(A/B 라운드 17, 108의 콘크리트 기공과 자갈). 그래서 ① 모양은 길쭉하고 들쭉날쭉하고,
+// ② 크기는 작은 것이 많고 큰 것이 적고, ③ 자리는 무리로 몰리고 무리 사이는 비어 있다. 색, 높이, 거칠기에 같은 모양을 그린다(이음매 없이 감싼다).
+// o: { n: 무리 수, per: [최소, 최대] 무리당 개수, r: [최소, 최대] 반지름(화소), spread: 무리 퍼짐(화소), col: 색 목록,
+//      hcol: 높이 칠(없으면 높이를 안 바꾼다), rough: 거칠기(없으면 그대로), v: [v0, v1] 세로 자리(0~1, 캔버스 위가 0), elong: 길쭉함(0~1) }
+function marks(s, rng, o) {
+  const W = s.C.width, H = s.C.height, polys = [];
+  for (let c = 0; c < o.n; c++) {
+    const cx = rng() * W, cy = H * (o.v ? o.v[0] + rng() * (o.v[1] - o.v[0]) : rng());
+    const m = o.per[0] + Math.floor(rng() * (o.per[1] - o.per[0] + 1)), dir = rng() * Math.PI;
+    for (let i = 0; i < m; i++) {
+      const x = cx + (rng() + rng() + rng() - 1.5) * o.spread, y = cy + (rng() + rng() + rng() - 1.5) * o.spread;
+      const r = o.r[0] * Math.pow(o.r[1] / o.r[0], rng() * rng());
+      const e = 1 - (o.elong ?? 0.5) * rng(), a = dir + (rng() - 0.5) * 0.9, k = 6 + Math.floor(rng() * 7), pts = [];
+      for (let j = 0; j < k; j++) {
+        const t = (j + (rng() - 0.5) * 0.7) / k * Math.PI * 2, rr = r * (0.4 + rng() * 0.8), px = Math.cos(t) * rr, py = Math.sin(t) * rr * e;
+        pts.push([x + px * Math.cos(a) - py * Math.sin(a), y + px * Math.sin(a) + py * Math.cos(a)]);
+      }
+      polys.push({ x, y, r, pts, col: o.col[Math.floor(rng() * o.col.length)] });
+    }
+  }
+  const fill = (ctx, style) => {
+    for (const p of polys) {
+      ctx.fillStyle = style ?? p.col;
+      for (const ox of [-W, 0, W]) for (const oy of [-H, 0, H]) {
+        if (p.x + ox < -p.r * 2 || p.x + ox > W + p.r * 2 || p.y + oy < -p.r * 2 || p.y + oy > H + p.r * 2) continue;
+        ctx.beginPath(); p.pts.forEach(([x, y], j) => (j ? ctx.lineTo(x + ox, y + oy) : ctx.moveTo(x + ox, y + oy))); ctx.closePath(); ctx.fill();
+      }
+    }
+  };
+  fill(s.cx);
+  if (o.hcol) fill(s.hx, o.hcol);
+  if (o.rough !== undefined) { const v = o.rough * 255 | 0; fill(s.rx, `rgba(${v},${v},${v},0.8)`); }
+}
 // 둥근 얼룩: 색에 덧칠하고, rough >= 0이면 그 자리의 거칠기를 rough 쪽으로, hcol이 있으면 높이도 칠한다
 function blot(s, x, y, sx, sy, color, rough = -1, hcol = null) {
   const paint = (ctx, col) => { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, col); g.addColorStop(1, col.replace(/[\d.]+\)$/, '0)')); ctx.save(); ctx.translate(x, y); ctx.scale(sx, sy); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, 7); ctx.fill(); ctx.restore(); };
@@ -157,7 +191,11 @@ const GEN = {
     ctx.strokeStyle = 'rgba(60,56,50,0.18)'; ctx.lineWidth = 3;
     for (let i = 0; i < 14; i++) { const x = rng() * S, y = rng() * S, a = rng() * 6.28, l = 40 + rng() * 120; ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + (rng() - 0.5) * 30, y + Math.sin(a) * l * 0.5, x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke(); }
     speckle(ctx, rng, S, 25, ['rgba(200,190,150,0.5)', 'rgba(170,60,40,0.35)', 'rgba(220,220,215,0.5)'], 1, 4);
-    speckle(ctx, rng, S, 900, ['rgba(70,68,64,0.5)', 'rgba(160,158,150,0.4)', 'rgba(50,45,40,0.35)'], 0.5, 1.8);
+    // 잔 알갱이를 줄이자 계단과 방호벽 윗면이 '매끈한 바탕'으로 읽혀 기준선이 이겼다(A/B 109). 기준선처럼 900개를 찍고 무리 지은 흔적을 더한다.
+    // 텍스처들은 난수 하나를 차례로 나눠 쓰므로 여기서 쓰는 횟수가 바뀌면 뒤의 텍스처(회벽 균열의 자리 등)가 모두 바뀐다. 더한 600개는 따로 둔 난수로 찍는다
+    speckle(ctx, rng, S, 300, ['rgba(70,68,64,0.5)', 'rgba(160,158,150,0.4)', 'rgba(50,45,40,0.35)'], 0.5, 1.8);
+    speckle(ctx, mulberry32(4242), S, 600, ['rgba(70,68,64,0.5)', 'rgba(160,158,150,0.4)', 'rgba(50,45,40,0.35)'], 0.5, 1.8);
+    marks(s, rng, { n: 14, per: [4, 14], r: [1.5, 9], spread: 16, col: ['rgba(84,80,72,0.55)', 'rgba(150,146,136,0.5)', 'rgba(60,56,50,0.45)'], hcol: 'rgba(0,0,0,0.22)', rough: 0.97, elong: 0.6 });
     // 기름 얼룩: 어둡고 반들거린다
     for (let i = 0; i < 5; i++) blot(s, rng() * S, rng() * S, 20 + rng() * 60, 14 + rng() * 40, 'rgba(30,28,24,0.35)', 0.45);
     s.k = 3.5; s.cav = 0.7;
@@ -280,6 +318,8 @@ const GEN = {
       const rib = Math.sin(u * Math.PI * 2 * 12);
       const prof = Math.sign(rib) * Math.pow(Math.abs(rib), 0.5);
       const n = fbm(u * 8, v * 8, 8, 4, 61), dent = fbm(u * 3, v * 2, 3, 3, 64);
+      // 녹 반점은 그대로 둔다. 판정 크기에서 녹 반점을 옅게 하자 창고 천장과 컨테이너가 '깨끗한 새 금속'으로 읽혀 기준선이 일곱 쌍을 이겼다(A/B 109).
+      // 원인의 자리(윗레일 밑의 줄, 밑레일)의 녹은 재질 셰이더가 그 위에 더한다
       const rust = sstep(0.62, 0.72, fbm(u * 4, v * 4, 4, 5, 62) + sstep(0.85, 1, v) * 0.25);
       const streak = Math.pow(fbm(u * 30, v * 1.5, 30, 2, 63), 3) * 1.5;
       const base = 190 * (0.9 + n * 0.2);
@@ -421,11 +461,14 @@ const GEN = {
   },
   stain(rng, S = 256) {
     return field(S, (u, v) => {
-      const dx = u - 0.5, dy = v - 0.5, r = Math.sqrt(dx * dx + dy * dy) * 2;
-      const n = fbm(u * 5, v * 5, 5, 5, 131);
-      const a = clamp((1 - r) * 1.6 + (n - 0.5) * 1.8 - 0.4);
-      const edge = clamp(1 - Math.abs(a - 0.15) * 8) * 0.5;
-      return [40, 36, 30, (a * 0.55 + edge * 0.3) * 255];
+      // 규칙성과 반듯함(2026-11-26): 둥근 반지름 감쇠는 '매끈한 면 위의 큰 둥근 얼룩, CG 바닥'으로 읽혔다(A/B 108). 비튼 좌표의 잡음 문턱으로 가장자리를 들쭉날쭉하고 또렷하게
+      const wu = u + (fbm(u * 3, v * 3, 3, 3, 133) - 0.5) * 0.35, wv = v + (fbm(u * 3 + 4, v * 3, 3, 3, 134) - 0.5) * 0.35;
+      const dx = wu - 0.5, dy = wv - 0.5, r = Math.sqrt(dx * dx + dy * dy) * 2;
+      const n = fbm(u * 7, v * 7, 7, 5, 131), f = fbm(u * 22, v * 22, 22, 3, 132);
+      const t = (1 - r) * 1.3 + (n - 0.5) * 1.4 + (f - 0.5) * 0.35 - 0.35;
+      const a = sstep(0.0, 0.05, t) * (0.55 + (n - 0.5) * 0.5);
+      const edge = sstep(0.0, 0.03, t) - sstep(0.04, 0.1, t);
+      return [40, 36, 30, clamp(a * 0.8 + edge * 0.35) * 255];
     });
   },
   weeds(rng, S = 256) {
@@ -458,6 +501,30 @@ const GEN = {
     ctx.fillStyle = 'rgba(60,60,70,0.55)';
     for (let i = 0; i < 14; i++) ctx.fillRect(S * 0.1, S * (0.12 + i * 0.055), S * (0.5 + rng() * 0.3), 1.5);
     ctx.fillStyle = 'rgba(90,70,50,0.25)'; ctx.beginPath(); ctx.arc(S * 0.7, S * 0.75, S * 0.15, 0, 7); ctx.fill();
+    return c;
+  },
+  // 문과 창 모서리에서 비스듬히 뻗은 균열(규칙성과 반듯함, 2026-11-26). 2×2 칸, 칸마다 왼쪽 아래 모서리에서 오른쪽 위로 뻗는 균열 하나와 잔가지.
+  // 투명 바탕에 어두운 틈과 그 아래쪽의 밝은 턱을 그린다. 레벨이 개구부 모서리마다 칸 하나를 골라 붙인다(좌우와 위아래는 뒤집어 쓴다).
+  // 맨 끝에 둔다: 텍스처들은 난수 하나를 차례로 나눠 쓰므로, 앞에 넣으면 뒤의 텍스처가 모두 바뀐다
+  crack(rng, S = 512) {
+    const c = canvas(S), ctx = c.getContext('2d'), H = S / 2;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const walk = (x, y, ang, len, w, depth) => {
+      const pts = [[x, y]], n = Math.max(4, Math.round(len / 7)); let a = ang;
+      for (let i = 0; i < n; i++) { a += (rng() - 0.5) * 0.9 + (ang - a) * 0.3; x += Math.cos(a) * len / n; y -= Math.sin(a) * len / n; pts.push([x, y]); }
+      // 틈 둘레에 스민 때(넓고 옅다), 아래쪽의 밝은 턱, 어두운 틈. 오래된 균열은 둘레가 더러워져 멀리서도 선으로 읽힌다
+      for (const [col, d, k] of [['rgba(58,50,42,0.17)', 0, 3.6], ['rgba(226,221,206,0.34)', 1.4, 0.9], ['rgba(22,19,16,0.92)', 0, 1]]) {
+        ctx.strokeStyle = col;
+        for (let i = 1; i < pts.length; i++) { ctx.lineWidth = Math.max(0.8, w * k * (1 - 0.7 * i / pts.length)); ctx.beginPath(); ctx.moveTo(pts[i - 1][0] + d * 0.5, pts[i - 1][1] + d); ctx.lineTo(pts[i][0] + d * 0.5, pts[i][1] + d); ctx.stroke(); }
+      }
+      if (depth > 0) for (let b = 0; b < 2; b++) if (rng() < 0.65) { const i = 1 + Math.floor(rng() * (pts.length - 2)); walk(pts[i][0], pts[i][1], ang + (rng() < 0.5 ? -1 : 1) * (0.45 + rng() * 0.5), len * (0.22 + rng() * 0.3), w * 0.55, depth - 1); }
+    };
+    for (let k = 0; k < 4; k++) {
+      const ox = (k % 2) * H, oy = Math.floor(k / 2) * H;
+      ctx.save(); ctx.beginPath(); ctx.rect(ox + 1, oy + 1, H - 2, H - 2); ctx.clip();
+      walk(ox + 3, oy + H - 3, Math.PI / 4 + (rng() - 0.5) * 0.45 + (k === 1 ? 0.3 : 0) - (k === 2 ? 0.2 : 0), H * (1.0 + rng() * 0.3), 4.6 + rng() * 1.6, 2);
+      ctx.restore();
+    }
     return c;
   },
 };

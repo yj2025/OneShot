@@ -15,7 +15,7 @@ import * as THREE from 'three';
 // off: 모서리에서 격자선을 두는 거리(깎인 단면을 표현할 해상도), seg: 그 사이의 격자 간격,
 // relief: 큰 면의 굴곡 [높이(m), 물결 길이(m)]
 export const WEAR = {
-  masonry: { r: 0.011, chip: [0.6, 0.03, 0.09], brk: [0.09, 0.12, 0.3], tint: 0.7, spread: 3.4, off: [0.035, 0.08, 0.16, 0.3], seg: 0.16, relief: [0.004, 0.9] },
+  masonry: { r: 0.011, chip: [0.6, 0.03, 0.09], brk: [0.3, 0.06, 0.22], tint: 0.7, spread: 3.4, off: [0.035, 0.08, 0.16, 0.3], seg: 0.16, relief: [0.004, 0.9] },
   plaster: { r: 0.006, chip: [0.45, 0.03, 0.09], brk: [0.09, 0.12, 0.35], tint: -0.7, spread: 5.0, off: [0.04, 0.12], seg: 0.2, relief: [0.009, 0.7], cap: 28 },
   wood: { r: 0.004, chip: [0.9, 0.015, 0.05], brk: [0.12, 0.06, 0.15], tint: 0.55, spread: 3.2, off: [0.025, 0.07], seg: 0.12, relief: [0.0, 1] },
   metal: { r: 0.003, chip: [0.9, 0.012, 0.035], brk: [0.12, 0.04, 0.09], tint: -0.6, spread: 4.5, off: [0.03], seg: 0.2, relief: [0.005, 0.45] },
@@ -281,7 +281,7 @@ export class WearTool {
       if (vals.length >= 2) { const rc = Math.max(...vals); for (const [r, i] of ends) if (r[i] > 0) r[i] = rc; }
     }
 
-    const pos = [], nor = [], uv = [], wear = [], idx = [];
+    const pos = [], nor = [], uv = [], wear = [], core = [], idx = [];
     const tile = spec.tile || 2, sg = [1, 1, 1], d = [0, 0, 0], q = [0, 0, 0], out = [0, 0, 0], nrm = [0, 0, 0];
     let fade = 1;   // 드러난 모서리 가까이에서는 면의 굴곡을 줄인다(깎인 띠와 이어지도록)
     // 면의 굴곡은 면의 가장자리에서 0이 된다. 굴곡은 면의 법선 쪽으로 밀기 때문에, 깎이지 않은 모서리에서 두 면이 서로 다른 쪽으로 밀리면 모서리를 따라 실틈이 벌어진다.
@@ -302,8 +302,9 @@ export class WearTool {
       }
       patch = 0.85 * patch ** 1.2;
       if (!act) { out[0] = p[0]; out[1] = p[1]; out[2] = p[2]; nrm[0] = nrm[1] = nrm[2] = 0; nrm[fn] = fs; return patch; }
-      // 작은 폭은 둥글게(p=2), 이 빠진 자리는 비스듬히 잘린 면에 가깝게(p→1.25)
-      const pw = 2 - 0.75 * Math.min(1, Math.max(0, (r - rb * 1.6) / (rb * 3 + 1e-6)));
+      // 작은 폭은 둥글게(p=2), 이 빠진 자리는 평평하게 깨진 면으로(p→1.05). 이 빠진 자리를 둥근 홈(p 1.25~2)으로 파면 계단 끝과 모서리가
+      // 베개처럼 부풀어 보였다(critic 52·59, 규칙성과 반듯함). 폭이 이웃 격자점마다 달라 평면 조각이 이어진 각진 단면이 된다
+      const pw = 2 - 0.95 * Math.min(1, Math.max(0, (r - rb * 1.6) / (rb * 3 + 1e-6)));
       let len = 0;
       for (let a = 0; a < 3; a++) {
         if ((act >> a) & 1 && d[a] < r) q[a] = sg[a] * (h[a] - r); else q[a] = p[a];
@@ -342,7 +343,7 @@ export class WearTool {
             nor.push(me[0] * nrm[0] + me[4] * nrm[1] + me[8] * nrm[2], me[1] * nrm[0] + me[5] * nrm[1] + me[9] * nrm[2], me[2] * nrm[0] + me[6] * nrm[1] + me[10] * nrm[2]);
           } else { pos.push(x + c[0], y + c[1], z + c[2]); nor.push(nrm[0], nrm[1], nrm[2]); }
           const t = uvf(me ? p : [p[0] + c[0], p[1] + c[1], p[2] + c[2]]);
-          if (uvFace) uv.push(t[0] / (2 * h[fu]) + 0.5, t[1] / (2 * h[fv]) + 0.5); else uv.push((t[0] + uvo) / tile, (t[1] + uvo) / tile); wear.push(shade);
+          if (uvFace) uv.push(t[0] / (2 * h[fu]) + 0.5, t[1] / (2 * h[fv]) + 0.5); else uv.push((t[0] + uvo) / tile, (t[1] + uvo) / tile); wear.push(shade); core.push(0);
         }
         if (((fu + 1) % 3 === fv ? 1 : -1) * fs < 0) idx.push(b0, b0 + 2, b0 + 1, b0 + 1, b0 + 2, b0 + 3); else idx.push(b0, b0 + 1, b0 + 2, b0 + 1, b0 + 3, b0 + 2);
         continue;
@@ -368,8 +369,16 @@ export class WearTool {
         lp[k * 3] = x; lp[k * 3 + 1] = y; lp[k * 3 + 2] = z; ln[k * 3] = nrm[0]; ln[k * 3 + 1] = nrm[1]; ln[k * 3 + 2] = nrm[2];
         const t = uvf(me ? p : [p[0] + c[0], p[1] + c[1], p[2] + c[2]]);
         if (uvFace) uv.push(t[0] / (2 * h[fu]) + 0.5, t[1] / (2 * h[fv]) + 0.5); else uv.push((t[0] + uvo) / tile, (t[1] + uvo) / tile);
-        // 드러난 속(spec.coreAt)은 aWear를 6.5로 둔다. 재질 셰이더가 1.2보다 큰 값을 '드러난 속'으로 읽는다
-        wear.push(spec.coreAt && spec.coreAt(p[0], p[1], p[2]) > 0 ? 6.5 : wv * tintK + shade + (spec.wearAdd ? spec.wearAdd(p[0], p[1], p[2]) : 0));
+        // 드러난 속(spec.coreAt: 경계까지의 거리 m, 안쪽이 +)은 경계 둘레 4 cm 안에서 aCore = 10 + 거리/2 cm(8~13)로 싣는다. 없으면 0이다.
+        // 재질 셰이더가 5보다 큰 값을 '드러난 속'의 거리로 읽고 10을 화소마다 문턱으로 쓴다. 삼각형 안에서 거리가 선형이라 경계가 격자를 따르지 않는다.
+        // 닳음(aWear)과 따로 싣는다. 한 속성에 실었을 때 이웃 꼭짓점과의 보간이 '밝은 닳음' 범위(0~1)를 지나 경계 바깥에 밝은 띠가 생겼다
+        // (가까운 문간의 벗겨진 회벽이 흰 테두리를 두른 스티커처럼 보였다). 0과 8 사이의 보간값(5 이하는 없음, 5~8은 경계 바깥)은 아무것도 그리지 않는다
+        const cf = spec.coreAt ? spec.coreAt(p[0], p[1], p[2]) : -1;
+        core.push(cf > -0.04 ? 10 + Math.min(3, cf / 0.02) : 0);
+        // 밝게 닳는 재질(석재, 나무)도 닳은 자리가 모두 밝지는 않다. 새로 깨진 자리만 밝고, 오래된 자리는 때가 끼어 어둡다.
+        // 모서리 전체를 고르게 밝히면 판정 크기에서 둥근 모서리의 반사광으로 읽혔다(규칙성과 반듯함). 월드 좌표의 잡음으로 30 cm 안팎의 구간을 나눈다
+        const tk = tintK > 0 && wv > 0 ? (noise3(((me ? me[12] : c[0]) + p[0]) / 0.3 + 1.7, ((me ? me[13] : c[1]) + p[1]) / 0.3, ((me ? me[14] : c[2]) + p[2]) / 0.3 + 4.1) > 0.55 ? tintK : -0.5) : tintK;
+        wear.push(cf > -0.04 ? shade : wv * tk + shade + (spec.wearAdd ? spec.wearAdd(p[0], p[1], p[2]) : 0));
       }
       // 삼각형의 감는 방향: u × v 가 법선 쪽을 향하게
       const flip = ((fu + 1) % 3 === fv ? 1 : -1) * fs < 0;
@@ -402,6 +411,7 @@ export class WearTool {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setAttribute('aWear', new THREE.Float32BufferAttribute(wear, 1));
+    g.setAttribute('aCore', new THREE.Float32BufferAttribute(core, 1));
     g.setIndex(idx);
     this.tris += idx.length / 3;
     return g;

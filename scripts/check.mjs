@@ -979,7 +979,63 @@ async function main() {
     await trial('(멈2) check가 대답 없는 페이지에서 저절로 끝나고 멈춘 곳을 알린다', ['scripts/check.mjs'], { BC_DIST: promise, CHECK_ONLY: 'motion' });
     await trial('(멈3) 페이지가 바쁜 반복으로 멈춰도 shots가 저절로 끝난다', ['scripts/shots.mjs', '--nobuild'], { BC_DIST: busy, BC_SHOTS_DIR: path.join(hdir, 'shots') });
   }
+  // (벽1)(벽2) 바깥벽 겉면에는 바깥벽만 드러나고, 놓인 것은 막힌 것을 뚫지 않는다(규칙성과 반듯함, 2026-11-26).
+  //  critic 59가 '벽 아랫단에 같은 간격으로 이어진 점선 같은 검은 자국'으로 본 것은 실내 낙엽 카드가 바깥벽을 뚫고 나온 것이었다(실내 바닥 높이 0.71 m).
+  //  칸막이벽과 안쪽 회벽, 걸레받이, 바닥판, 천장판, 지붕의 끝면은 바깥벽 겉면과 같은 평면에 놓여 칸막이 끝이 흰 세로 띠로 보였고,
+  //  건물 모서리에 심은 관목의 잎은 벽을 지나 실내에 돋았다. 놓는 도구가 둘레의 막힌 것을 보지 않은 탓이다.
+  //  (벽1) 바깥벽 겉면(x ±12, z 0, −16에서 블록 벽이 있는 자리)에 놓여 바깥을 향한, 블록이 아닌 삼각형이 없다.
+  //  (벽2) 바닥에 놓인 것(낙엽, 얼룩, 웅덩이, 종이, 전선)과 잎 카드가 바깥벽 겉면을 가로지르지 않고, 식물의 꼭짓점이 건물 실내에 없다.
+  //   문틀, 창턱, 처마, 차양, 가지처럼 벽에 박히는 것이 겉면을 가로지르는 것은 정상이다.
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=seams 이면 이 검사만 돈다
+  async function seamChecks() {
+    const g = await openGame(L.context, 'test=1&clock=manual&seed=11&view=1');
+    await clickStart(g.page);
+    const r = await g.page.evaluate(() => {
+      const lv = window.__bc.game().level, FL = 0.7, CA = FL + 2.8;
+      const planes = [[0, -12, -1], [0, 12, 1], [2, 0, 1], [2, -16, -1]];
+      const faces = planes.map(([ax, at, dir]) => lv.specs.filter((s) => s.key === 'block' && s.min && Math.abs((dir > 0 ? s.max[ax] : s.min[ax]) - at) < 1e-3)
+        .map((s) => [s.min[2 - ax] + 0.03, s.max[2 - ax] - 0.03, s.min[1] + 0.03, s.max[1] - 0.03]));
+      const onWall = (pi, al, y) => faces[pi].some((f) => al > f[0] && al < f[1] && y > f[2] && y < f[3]);
+      const keyOf = new Map(Object.entries(lv.mats).map(([k, m]) => [m, k]));
+      const LOOSE = new Set(['treeLitter', 'stain', 'puddle', 'paper', 'cable']);
+      const A = {}, B = {}, C = {}, ex = [];
+      const add = (o, k, s) => { o[k] = (o[k] || 0) + 1; if (ex.length < 12) ex.push(s); };
+      lv.group.traverse((o) => {
+        if (!o.isMesh || !o.visible || !o.geometry?.attributes?.position || o.isInstancedMesh) return;
+        const k = keyOf.get(o.material) || o.name || '?';
+        if (k === 'block' || k.startsWith('bg')) return;
+        o.updateMatrixWorld();
+        const ge = o.geometry, p = ge.attributes.position, ix = ge.index ? ge.index.array : null, n = ix ? ix.length : p.count, e = o.matrixWorld.elements;
+        const W = (i) => { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); return [e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]]; };
+        const plant = /^tree|grass|weed/i.test(k) && k !== 'treeLitter', cards = plant && k !== 'treeBark';
+        if (plant) for (let i = 0; i < p.count; i++) {
+          const w = W(i);
+          if (w[0] > -11.68 && w[0] < 11.68 && w[2] > -15.68 && w[2] < -0.32 && w[1] > FL + 0.05 && w[1] < CA - 0.05) add(C, k, `${k} 실내 ${w.map((v) => v.toFixed(2))}`);
+        }
+        for (let t = 0; t < n; t += 3) {
+          const a = W(ix ? ix[t] : t), b = W(ix ? ix[t + 1] : t + 1), c = W(ix ? ix[t + 2] : t + 2);
+          planes.forEach(([ax, at, dir], pi) => {
+            const al = 2 - ax, da = (a[ax] - at) * dir, db = (b[ax] - at) * dir, dc = (c[ax] - at) * dir, lo = Math.min(da, db, dc), hi = Math.max(da, db, dc);
+            if (lo > 0.006 || hi < -0.006) return;
+            const ca = (a[al] + b[al] + c[al]) / 3, cy = (a[1] + b[1] + c[1]) / 3;
+            if (cy < 0.1 || !onWall(pi, ca, cy)) return;
+            const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            const nn = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], nl = Math.hypot(...nn) || 1;
+            const tag = `${k} ${'xyz'[ax]}=${at} (${ca.toFixed(2)}, ${cy.toFixed(2)})`;
+            if (hi - lo < 0.012 && nn[ax] / nl * dir > 0.9) add(A, k, `겉면 ${tag}`);
+            else if (lo < -0.005 && hi > 0.005 && (LOOSE.has(k) || cards)) add(B, k, `가로지름 ${tag}`);
+          });
+        }
+      });
+      return { A, B, C, ex };
+    });
+    extraErrors.push(...g.errors); extraExternal.push(...g.external); await g.page.close();
+    const tot = (o) => Object.values(o).reduce((s, x) => s + x, 0), fmt = (o) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(', ') || '없음';
+    rec('(벽1) 바깥벽 겉면에는 바깥벽만 드러난다', tot(r.A) === 0, `겉면에 놓인 다른 면: ${fmt(r.A)}`);
+    rec('(벽2) 놓인 것과 식물이 바깥벽을 뚫지 않는다', tot(r.B) + tot(r.C) === 0, `겉면을 가로지름: ${fmt(r.B)} / 실내에 든 식물 꼭짓점: ${fmt(r.C)}${r.ex.length ? ' / 예: ' + r.ex.slice(0, 4).join('; ') : ''}`);
+  }
   if (process.env.CHECK_ONLY === 'guard') { await guardChecks(); return; }
+  if (process.env.CHECK_ONLY === 'seams') { await seamChecks(); return; }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
   if (process.env.CHECK_ONLY === 'difficulty') { await difficultyChecks(); return; }
   if (process.env.CHECK_ONLY === 'feedback') { await feedbackChecks(); return; }
@@ -1278,7 +1334,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

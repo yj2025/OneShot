@@ -157,7 +157,7 @@ class Game {
   setLoad(p, msg) { $('load-fill').style.width = `${Math.round(p * 100)}%`; if (msg) $('load-msg').textContent = msg; }
 
   async load() {
-    const T = { concrete: '콘크리트 바닥', plaster: '회반죽 벽', ceiling: '천장 타일', block: '블록 외벽', asphalt: '아스팔트', gravel: '자갈', corrugated: '골판 강판', plywood: '합판', linoleum: '리놀륨', cardboard: '종이 상자', locker: '사물함', fabric: '천', chainlink: '철망', holes: '탄흔', puff: '먼지', weeds: '잡초', sign: '안내판', plywoodB: '합판', plywoodC: '합판', flash: '총구 화염', stain: '얼룩', paper: '서류' };
+    const T = { concrete: '콘크리트 바닥', plaster: '회반죽 벽', ceiling: '천장 타일', block: '블록 외벽', asphalt: '아스팔트', gravel: '자갈', corrugated: '골판 강판', plywood: '합판', linoleum: '리놀륨', cardboard: '종이 상자', locker: '사물함', fabric: '천', chainlink: '철망', holes: '탄흔', puff: '먼지', weeds: '잡초', sign: '안내판', plywoodB: '합판', plywoodC: '합판', flash: '총구 화염', stain: '얼룩', paper: '서류', crack: '균열' };
     this.tex = await buildTextures(SEED, (p, k) => this.setLoad(p * 0.45, `재질 만드는 중: ${T[k] || k}`));
     this.sound = new Sound(SEED);
     await this.sound.generate((p) => this.setLoad(0.45 + p * 0.35, '소리 합성 중: 총성, 발소리, 공간 잔향'));
@@ -208,34 +208,40 @@ class Game {
     this.resize();
     addEventListener('resize', () => this.resize());
     this.setLoad(0.96, '셰이더 준비 중');
+    // 단계별 시간(ms): 로딩이 길어지면 어디서 늘었는지 본다(window.__bc.game().loadMs)
+    const lm = this.loadMs = {}; let lt = performance.now();
+    const lap = (k) => { const t = performance.now(); lm[k] = Math.round(t - lt); lt = t; };
     this.applyQuality();
-    this.reset();
+    this.reset(); lap('reset');
     await new Promise(r => setTimeout(r, 0));
     // 플레이 중에만 보이는 물체(숨겨 둔 권총, 화염 판, 연기와 먼지, 탄흔·파편·탄피 하나씩 등)도 셰이더를 지금 만든다. compile은 보이는 물체만 다뤄서,
     // 그것들은 처음 보이는 프레임에 컴파일되며 수십 ms 멈췄다(4단계 ① 검사 (성1)). 광원은 건드리지 않는다(광원 수가 셰이더를 바꾼다)
     const hiddenWarm = [];
     this.scene.traverse((o) => { if (!o.visible && !o.isLight) { hiddenWarm.push(o); o.visible = true; } });
-    this.renderer.compile(this.scene, this.camera);
+    this.renderer.compile(this.scene, this.camera); lap('compile');
     // 반사 프로브를 한 바퀴 그리고 다시 컴파일해 PMREM 셰이더까지 만들어 둔다. 안 하면 첫 갱신 프레임이 40~70 ms 걸렸다
     if (this.probe.on) {
       this.scene.updateMatrixWorld();
       this.probe.update(this.scene, this.envScene, this.vm, this.vm.nodes, (c, fn) => this.withBotsCulled(c, fn), false);
       this.renderer.compile(this.scene, this.camera);
     }
+    lap('probe');
     // 장면은 화면이 아니라 선형 렌더 타깃에 그린다. 그 상태(톤 매핑 없음, 선형 출력)의 셰이더와 모든 텍스처를 여기서 만들어 둔다.
     // 반사 프로브는 360°를 보므로, 아니면 처음 시야에 든 물체의 컴파일과 텍스처 업로드가 플레이 중에 한 프레임 45~55 ms를 썼다
     {
       const R = this.renderer, prevT = R.getRenderTarget();
-      R.setRenderTarget(this.post.rtScene); R.compile(this.scene, this.camera); R.setRenderTarget(prevT);
+      R.setRenderTarget(this.post.rtScene); R.compile(this.scene, this.camera); R.setRenderTarget(prevT); lap('compileRT');
       const seen = new Set();
       const up = (tx) => { if (tx && tx.isTexture && !tx.isRenderTargetTexture && !seen.has(tx)) { seen.add(tx); R.initTexture(tx); } };
       this.scene.traverse((o) => { for (const t of o.userData.warmTextures || []) up(t); for (const m of o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : []) { for (const v of Object.values(m)) up(v); if (m.uniforms) for (const u of Object.values(m.uniforms)) up(u && u.value); } });
       // 정점 버퍼도 올린다. compile과 initTexture는 지오메트리를 올리지 않아, 주 카메라가 아직 보지 않은 물체(창밖 원경 등)를 반사 프로브가
       // 처음 그리는 프레임에 그 업로드가 몰렸다(창문을 넘는 자리의 +Z 면 한 장이 45~57 ms). 절두체 컬링을 끄고 장면을 한 번 그린다(로딩 중 한 번)
+      lap('textures');
       const culled = [];
       this.scene.traverse((o) => { if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
       R.setRenderTarget(this.post.rtScene); R.render(this.scene, this.camera); R.setRenderTarget(prevT);
       for (const o of culled) o.frustumCulled = true;
+      R.getContext().finish(); lap('drawAll');
     }
     for (const o of hiddenWarm) o.visible = false;
     this.setLoad(1, '준비 완료');
