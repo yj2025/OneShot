@@ -51,6 +51,9 @@ export function makeSkeleton(mir = 1) {
     if (k === 0) b.position.set(THUMB.cmc[0] * mir, THUMB.cmc[1], THUMB.cmc[2]); else b.position.set(0, 0, -THUMB.lens[k - 1]);
     rest.push(mirQ(k === 0 ? THUMB_Q.clone() : new THREE.Quaternion(), mir)); parent.add(b); bones.push(b); parent = b;
   }
+  // 소맷부리 뼈(16): 손목 축(CUFF_PIVOT)에 두고 weapons.js aimCuff가 팔뚝 방향으로 돌린다
+  const cuffBone = new THREE.Bone(); cuffBone.name = 'cuff'; cuffBone.position.set(0, 0, CUFF_PIVOT);
+  root.add(cuffBone); bones.push(cuffBone); rest.push(new THREE.Quaternion());
   const sk = { root, bones, rest, mir };
   setPose(sk, BIND);
   return sk;
@@ -115,60 +118,113 @@ function sdEllipsoid(px, py, pz, c, r) {
 const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 
 // 바인드 포즈의 관절로 손의 거리장을 짓는다. 부위별 거리도 돌려준다(정점 색과 스키닝에 쓴다)
+// 방향을 가진 타원체: 중심 c, 서로 수직인 단위 축 ax(가로), ay(높이), az(길이)와 그 축의 반지름 r
+function sdOEllipsoid(px, py, pz, c, ax, ay, az, r) {
+  const dx = px - c.x, dy = py - c.y, dz = pz - c.z;
+  const x = (dx * ax.x + dy * ax.y + dz * ax.z) / r.x, y = (dx * ay.x + dy * ay.y + dz * ay.z) / r.y, z = (dx * az.x + dy * az.y + dz * az.z) / r.z;
+  const k0 = Math.sqrt(x * x + y * y + z * z);
+  const x1 = x / r.x, y1 = y / r.y, z1 = z / r.z, k1 = Math.sqrt(x1 * x1 + y1 * y1 + z1 * z1);
+  return k1 > 1e-9 ? k0 * (k0 - 1) / k1 : -Math.min(r.x, r.y, r.z);
+}
+// 두 거리의 둥근 교집합(모서리 반지름 r): 띠와 고리처럼 모서리가 무른 판
+const rInter = (a, b, r) => { const x = a + r, y = b + r; return Math.hypot(Math.max(x, 0), Math.max(y, 0)) + Math.min(Math.max(x, y), 0) - r; };
+
+// 장갑 부품(2026-11-25 장갑 묶음). 화면에서 손가락 하나는 20~30화소라, 그 크기에서 읽히는 형태만 둔다.
+// 이전 장갑은 둥근 원뿔을 부드럽게 이어 손가락이 관절까지 고르게 가늘어졌고, 마디 보호대는 높이 5 mm의 둥근 띠, 손목 띠는 색뿐이라
+// 가까이서도 '매끈한 고무 손'이었다(critic 16~57라운드의 '손가락 마디 없는 부푼 덩어리').
+//  손가락 마디: 관절(PIP, DIP) 혹이 마디 사이보다 굵다(마디 사이는 관절 반지름의 SHAFT배). 실제 손가락은 가운데 마디가 관절보다 15%쯤 가늘다
+//  고무 보호대: 손허리손가락 관절(MCP) 위 마디마다 솟은 혹(3~4 mm)과 그 사이 다리, 첫 마디 손등의 덧댄 패드, 엄지 첫 마디 패드
+//  손목: 소맷부리(네오프렌)는 손목 뒤 12 cm까지 가고(소매가 말려 올라가도 틈이 없다, weapons.js sleeveRide), 손목 축(CUFF_PIVOT) 뒤는
+//        손이 아니라 팔뚝을 따라 굽는다(소맷부리 뼈 16, weapons.js aimCuff). 끝은 둥글게 닫는다.
+//        손목 축 바로 뒤를 두르는 조임 띠(벨크로, 폭 3.2 cm, 두께 2.6 mm)와 손등 바깥쪽의 당김 고리(고무)가 손목 경계를 만든다.
+//        소매가 말려 올라가 드러나는 자리가 이 띠다(무늬 없는 소맷부리가 드러나면 '원통'으로 읽혔다, A/B 105)
+const SHAFT = 0.88;
+export const CUFF_END = 0.12, CUFF_PIVOT = 0.042;
+const STRAP = { z: 0.060, half: 0.016, t: 0.0026 };
 function handField(J) {
   const P = (v) => V(v.x, v.y, v.z);
   // 손바닥: 손목 가까운 곳에서 MCP로 가는 손허리뼈 넷(손등이 살짝 둥글게)
   const metaBase = [V(-0.0175, 0.0005, -0.014), V(-0.006, 0.0015, -0.012), V(0.0058, 0.0005, -0.0135), V(0.0165, -0.0015, -0.016)];
   const metaR = [[0.0128, 0.0124], [0.013, 0.0128], [0.0122, 0.012], [0.0118, 0.0108]];
   const mcp = J.f.map(f => P(f[0]));
-  // 손등 보호대: MCP 위(손등 쪽 반지름만큼)를 잇는 띠, 가운데 마디(PIP) 위 작은 덧댐
-  const dorsal = (i, k, lift) => { const a = J.f[i][k], b = J.f[i][Math.min(3, k + 1)]; const d = b.clone().sub(a).normalize(); const up = V(0, 1, 0).sub(d.clone().multiplyScalar(d.y)).normalize(); return a.clone().addScaledVector(up, lift); };
-  const ridge = [0, 1, 2, 3].map(i => dorsal(i, 0, FINGERS[i].rad[0] * 0.78));
-  const pip = [0, 1, 2, 3].map(i => dorsal(i, 1, FINGERS[i].rad[1] * 0.72));
+  // 마디마다의 틀: d 마디 방향(손끝 쪽), up 손등 쪽, side 옆. 관절의 틀은 앞뒤 마디의 평균
+  const frame = (a, b) => { const d = b.clone().sub(a).normalize(); const up = V(0, 1, 0).sub(d.clone().multiplyScalar(d.y)).normalize(); const side = new THREE.Vector3().crossVectors(up, d).normalize(); return { d, up, side }; };
+  const mixF = (A, B) => { const d = A.d.clone().add(B.d).normalize(); const side = new THREE.Vector3().crossVectors(A.up.clone().add(B.up).normalize(), d).normalize(); return { d, up: new THREE.Vector3().crossVectors(d, side).normalize(), side }; };
+  const FR = J.f.map((j) => [frame(j[0], j[1]), frame(j[1], j[2]), frame(j[2], j[3])]);
+  const JF = FR.map((f) => [null, mixF(f[0], f[1]), mixF(f[1], f[2])]);
+  // 고무 보호대: MCP 위 혹 넷과 그 사이 다리, 첫 마디 손등 패드(가운데 마디에도 두면 가까이서 손가락이 구슬을 꿴 것처럼 보였다)
+  const knuck = [0, 1, 2, 3].map((i) => { const F = FINGERS[i], f = FR[i][0], k = F.rad[0] / 0.0107; return { c: J.f[i][0].clone().addScaledVector(f.up, F.rad[0] * 0.86).addScaledVector(f.d, -0.002), f, r: V(0.0094 * k, 0.0046, 0.0088) }; });
+  const bridge = [0, 1, 2].map((i) => [knuck[i].c.clone().addScaledVector(knuck[i].f.up, -0.0016), knuck[i + 1].c.clone().addScaledVector(knuck[i + 1].f.up, -0.0016)]);
+  const proxPad = [0, 1, 2, 3].map((i) => { const F = FINGERS[i], f = FR[i][0], j = J.f[i]; const L = j[1].distanceTo(j[0]); return { c: j[0].clone().lerp(j[1], 0.56).addScaledVector(f.up, F.rad[0] * 0.84), f, r: V(F.rad[0] * 0.7, 0.003, L * 0.3) }; });
   const thumbJ = J.t.map(P);
-  // 손목과 장갑 소맷부리(타원 단면): 손목은 납작하다(가로 0.03, 세로 0.022)
-  const cuffA = V(0, -0.002, -0.004), cuffB = V(0, -0.001, 0.07);
-  const sdCuff = (px, py, pz) => {
+  const TF = [frame(thumbJ[0], thumbJ[1]), frame(thumbJ[1], thumbJ[2]), frame(thumbJ[2], thumbJ[3])];
+  const thumbPad = (() => { const f = TF[1], L = thumbJ[2].distanceTo(thumbJ[1]); return { c: thumbJ[1].clone().lerp(thumbJ[2], 0.5).addScaledVector(f.up, THUMB.rad[1] * (SHAFT + 0.04) * 0.85), f, r: V(THUMB.rad[1] * 0.62, 0.0028, L * 0.32) }; })();
+  const thumbIP = mixF(TF[1], TF[2]);
+  // 손목과 장갑 소맷부리(타원 단면): 손목은 납작하다(가로 0.03, 세로 0.022). 팔뚝 쪽으로 조금 벌어진다
+  const cuffA = V(0, -0.002, -0.004), cuffB = V(0, -0.001, CUFF_END);
+  const cuffEll = (pz) => {
     const t = Math.max(0, Math.min(1, (pz - cuffA.z) / (cuffB.z - cuffA.z)));
-    const flare = 1 + 0.12 * Math.max(0, (pz - 0.02) / 0.05);           // 소맷부리가 조금 벌어진다
-    const rx = 0.0315 * flare, ry = 0.0235 * flare, cy = cuffA.y + (cuffB.y - cuffA.y) * t;
-    const e = Math.sqrt((px / rx) ** 2 + ((py - cy) / ry) ** 2) - 1;
-    const side = e * Math.min(rx, ry);
-    const cap = Math.max(cuffA.z - pz, pz - cuffB.z);
-    return Math.max(side, cap) > 0 ? Math.hypot(Math.max(side, 0), Math.max(cap, 0)) + Math.min(Math.max(side, cap), 0) : Math.max(side, cap);
+    const flare = 1 + 0.12 * Math.max(0, Math.min(1, (pz - 0.02) / 0.05)) + 0.06 * Math.max(0, Math.min(1, (pz - 0.07) / 0.035));
+    return { rx: 0.0315 * flare, ry: 0.0235 * flare, cy: cuffA.y + (cuffB.y - cuffA.y) * t };
+  };
+  const ellSide = (px, py, pz, grow) => { const E = cuffEll(pz), rx = E.rx + grow, ry = E.ry + grow; return (Math.sqrt((px / rx) ** 2 + ((py - E.cy) / ry) ** 2) - 1) * Math.min(rx, ry); };
+  // 팔꿈치 쪽 끝은 반지름 1.2 cm로 둥글게 닫는다. 평평한 끝면은 소매 밖으로 나오면 '무늬 없는 원판'으로 보였다(A/B 105)
+  const sdCuff = (px, py, pz) => rInter(ellSide(px, py, pz, 0), Math.max(cuffA.z - pz, pz - cuffB.z), pz > 0.06 ? 0.012 : 0.0005);
+  const sdStrap = (px, py, pz) => rInter(ellSide(px, py, pz, STRAP.t), Math.abs(pz - STRAP.z) - STRAP.half, 0.0011);
+  // 당김 고리: 손등 바깥쪽(새끼 쪽 +X, 왼손은 거울) 띠 위의 납작한 고무판. 띠의 손 쪽 가장자리보다 몇 mm 더 나온다
+  const tab = (() => {
+    const E = cuffEll(STRAP.z), th = 1.0, rx = E.rx + STRAP.t, ry = E.ry + STRAP.t;
+    const n = V(Math.cos(th) / rx, Math.sin(th) / ry, 0).normalize(), t = V(-n.y, n.x, 0);
+    return { c: V(Math.cos(th) * rx, E.cy + Math.sin(th) * ry, STRAP.z - 0.004).addScaledVector(n, 0.0012), n, t, h: V(0.0105, 0.0013, 0.0155) };
+  })();
+  const sdTab = (px, py, pz) => {
+    const dx = px - tab.c.x, dy = py - tab.c.y, dz = pz - tab.c.z;
+    const a = Math.abs(dx * tab.t.x + dy * tab.t.y) - tab.h.x + 0.001, b = Math.abs(dx * tab.n.x + dy * tab.n.y) - tab.h.y + 0.001, c = Math.abs(dz) - tab.h.z + 0.001;
+    return Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(c, 0)) + Math.min(Math.max(a, b, c), 0) - 0.001;
   };
   const pads = [
     { c: V(0.0005, -0.0085, -0.058), r: V(0.034, 0.0115, 0.032) },   // 손바닥 가운데
     { c: V(0.0215, -0.0075, -0.037), r: V(0.0135, 0.0115, 0.03) },   // 새끼 두덩
     { c: V(-0.0215, -0.0105, -0.03), r: V(0.0165, 0.0135, 0.026) },  // 엄지 두덩
   ];
+  const oe = (px, py, pz, o) => sdOEllipsoid(px, py, pz, o.c, o.f.side, o.f.up, o.f.d, o.r);
   const parts = (px, py, pz) => {
     let palm = 1;
     for (let i = 0; i < 4; i++) palm = smin(palm, sdRoundCone(px, py, pz, metaBase[i], mcp[i], metaR[i][0], metaR[i][1]), 0.014);
     for (const p of pads) palm = smin(palm, sdEllipsoid(px, py, pz, p.c, p.r), 0.01);
     const cuff = sdCuff(px, py, pz);
     palm = smin(palm, cuff, 0.012);
-    let rg = 1;
-    for (let i = 0; i < 3; i++) rg = Math.min(rg, sdRoundCone(px, py, pz, ridge[i], ridge[i + 1], 0.0062, 0.0062));
-    palm = smin(palm, rg, 0.003);
-    const fing = [], pipd = [];
+    const strap = sdStrap(px, py, pz), tb = sdTab(px, py, pz);
+    // 보호대: 혹끼리는 다리로 잇고, 손등과는 작은 반지름으로만 잇는다(field). 경계가 선다
+    let guard = 1;
+    for (const k of knuck) guard = Math.min(guard, oe(px, py, pz, k));
+    for (const [a, b] of bridge) guard = smin(guard, sdRoundCone(px, py, pz, a, b, 0.0038, 0.0038), 0.0018);
+    const fing = [];
+    let padD = guard;
     for (let i = 0; i < 4; i++) {
       const F = FINGERS[i], j = J.f[i];
       let d = 1;
-      for (let k = 0; k < 3; k++) d = smin(d, sdRoundCone(px, py, pz, j[k], j[k + 1], F.rad[k], F.rad[k + 1]), 0.002);
-      const pd = sdEllipsoid(px, py, pz, pip[i], V(F.rad[1] * 0.75, 0.0035, F.rad[1] * 0.9));
-      pipd.push(pd);
-      fing.push(smin(d, pd, 0.002));
+      for (let k = 0; k < 3; k++) d = smin(d, sdRoundCone(px, py, pz, j[k], j[k + 1], F.rad[k] * (k === 0 ? 1 : SHAFT), F.rad[k + 1] * (k === 2 ? 0.95 : SHAFT)), 0.0022);
+      for (let k = 1; k <= 2; k++) { const f = JF[i][k]; d = smin(d, sdOEllipsoid(px, py, pz, j[k], f.side, f.up, f.d, V(F.rad[k], F.rad[k] * 0.94, F.rad[k] * 0.74)), 0.0018); }
+      const pp = oe(px, py, pz, proxPad[i]);
+      padD = Math.min(padD, pp);
+      fing.push(smin(d, pp, 0.0012));
     }
     let th = 1;
-    for (let k = 0; k < 3; k++) th = smin(th, sdRoundCone(px, py, pz, thumbJ[k], thumbJ[k + 1], THUMB.rad[k], THUMB.rad[k + 1]), 0.002);
-    return { palm, cuff, rg, fing, pipd, th };
+    for (let k = 0; k < 3; k++) th = smin(th, sdRoundCone(px, py, pz, thumbJ[k], thumbJ[k + 1], THUMB.rad[k] * (k === 0 ? 1 : SHAFT + 0.04), THUMB.rad[k + 1] * (k === 2 ? 0.95 : SHAFT + 0.04)), 0.0022);
+    th = smin(th, sdOEllipsoid(px, py, pz, thumbJ[2], thumbIP.side, thumbIP.up, thumbIP.d, V(THUMB.rad[2], THUMB.rad[2] * 0.94, THUMB.rad[2] * 0.76)), 0.0018);
+    const tp = oe(px, py, pz, thumbPad);
+    padD = Math.min(padD, tp);
+    th = smin(th, tp, 0.0012);
+    return { palm, cuff, guard, padD, strap, tab: tb, fing, th };
   };
+  // 보호대와 조임 띠는 손바닥·손가락을 이은 다음에 붙인다(손가락과의 큰 반지름 잇기가 혹을 메우지 않게)
   const field = (px, py, pz) => {
     const q = parts(px, py, pz);
     let d = smin(q.palm, q.th, 0.011);
     for (let i = 0; i < 4; i++) d = Math.min(d, smin(q.palm, q.fing[i], 0.0065));
-    return d;
+    d = smin(d, q.guard, 0.0016);
+    return Math.min(d, smin(q.strap, q.tab, 0.0008));
   };
   return { field, parts };
 }
@@ -244,7 +300,7 @@ function buildRightHandData() {
   const J = joints(sk);
   const { field, parts } = handField(J);
   // 경계: 관절과 소맷부리를 감싸는 상자
-  const pts = [...J.f.flat(), ...J.t, V(0.04, 0.03, 0.075), V(-0.04, -0.03, -0.01)];
+  const pts = [...J.f.flat(), ...J.t, V(0.045, 0.036, CUFF_END + 0.005), V(-0.045, -0.036, -0.01)];
   const min = V(Infinity, Infinity, Infinity), max = V(-Infinity, -Infinity, -Infinity);
   for (const p of pts) { min.min(p); max.max(p); }
   min.subScalar(0.02); max.addScalar(0.02);
@@ -255,7 +311,7 @@ function buildRightHandData() {
   const segs = [];   // { bone, chain, a, b }
   const metaBase = [V(-0.0175, 0.0005, -0.014), V(-0.006, 0.0015, -0.012), V(0.0058, 0.0005, -0.0135), V(0.0165, -0.0015, -0.016)];
   for (let i = 0; i < 4; i++) segs.push({ bone: 0, chain: -1, a: metaBase[i], b: J.f[i][0].clone().lerp(metaBase[i], 0.25) });
-  segs.push({ bone: 0, chain: -1, a: V(0, 0, 0.07), b: V(0, 0, -0.02) });
+  segs.push({ bone: 0, chain: -1, a: V(0, 0, CUFF_END + 0.005), b: V(0, 0, -0.02) });
   for (let i = 0; i < 4; i++) for (let k = 0; k < 3; k++) segs.push({ bone: 1 + i * 3 + k, chain: i, a: J.f[i][k], b: J.f[i][k + 1] });
   for (let k = 0; k < 3; k++) segs.push({ bone: 13 + k, chain: 4, a: J.t[k], b: J.t[k + 1] });
   const segDist = (p, s) => { const ab = s.b.clone().sub(s.a), t = Math.max(0, Math.min(1, p.clone().sub(s.a).dot(ab) / ab.lengthSq())); return p.distanceTo(s.a.clone().addScaledVector(ab, t)); };
@@ -275,28 +331,37 @@ function buildRightHandData() {
     const top = [...wb.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
     const sum = top.reduce((a, b) => a + b[1], 0);
     top.forEach(([b, w], k) => { skinIndex[v * 4 + k] = b; skinWeight[v * 4 + k] = w / sum; });
-    // 색: 손등 천 1.0, 손바닥 합성 가죽 0.62, 손등 보호대와 마디 덧댐 0.45, 소맷부리 0.86(조임 띠 0.6), 손가락 옆 솔기 0.78, 거리장으로 구한 틈 그늘
+    // 소맷부리와 조임 띠: 손목 축 앞뒤 1.2 cm에서 손목 뼈(0)와 소맷부리 뼈(16)를 섞는다. 손가락과 엄지는 z < 0이라 닿지 않는다
+    if (p.z > CUFF_PIVOT - 0.012 && top[0][0] === 0) {
+      const t = Math.min(1, (p.z - (CUFF_PIVOT - 0.012)) / 0.024), w16 = t * t * (3 - 2 * t);
+      skinIndex.set([0, 16, 0, 0], v * 4); skinWeight.set([1 - w16, w16, 0, 0], v * 4);
+    }
+    // 색(반사율 배수): 손등 천 1.0, 손바닥과 손끝 합성 가죽 0.62·0.66, 고무 보호대·패드·당김 고리 0.5, 손가락 옆 솔기 0.78,
+    // 소맷부리 네오프렌 0.86, 조임 띠(벨크로 고리 천) 1.25, 손목 솔기 0.7배, 거리장으로 구한 틈 그늘. gl: 매끈한 면(합성 가죽, 고무)
     const q = parts(p.x, p.y, p.z);
-    let c = 1;
+    let c = 1, gl = 0;
     const ownBone = top[0][0];
-    if (ownBone === 0 || ownBone >= 13) { if (n.y < -0.35 && q.cuff > 0.004) c = 0.62; }
+    if (ownBone === 0 || ownBone >= 13) { if (n.y < -0.35 && q.cuff > 0.004) { c = 0.62; gl = 1; } }
     else {
       const b = segs.find(s => s.bone === ownBone), d = b.b.clone().sub(b.a).normalize();
       const up = V(0, 1, 0).sub(d.clone().multiplyScalar(d.y)).normalize();   // 그 마디의 손등 방향(바인드 포즈 근사)
       const nu = n.dot(up);
-      if (nu < -0.3) c = 0.62; else if (Math.abs(nu) < 0.1) c = 0.78;
+      if (nu < -0.3) { c = 0.62; gl = 1; } else if (Math.abs(nu) < 0.1) c = 0.78;
       // 손끝 바닥은 덧댄 가죽이 손톱 쪽으로 감아 올라간다
-      if (ownBone % 3 === 0 && nu < 0.35) c = Math.min(c, 0.66);
+      if (ownBone % 3 === 0 && nu < 0.35) { c = Math.min(c, 0.66); gl = 1; }
     }
-    if (q.rg < 0.0012 || Math.min(...q.pipd) < 0.0009) c = 0.45;
-    if (q.cuff < 0.0015 && p.z > 0.012) c = (p.z > 0.03 && p.z < 0.052 && n.y > -0.2) ? 0.6 : 0.86;
+    if (q.guard < 0.0012 || q.padD < 0.001) { c = 0.5; gl = 1; }
+    if (q.cuff < 0.0015 && p.z > 0.012) { c = 0.86; gl = 0; }
+    if (q.strap < 0.0012) { c = 1.25; gl = 0; }
+    if (q.tab < 0.0012) { c = 0.5; gl = 1; }
+    if (Math.abs(p.z - 0.012) < 0.0015 && q.cuff < 0.004 && q.strap > 0.002) c *= 0.7;
     // 틈 그늘: 노멀 방향으로 몇 걸음 나가며 거리장이 기대보다 작으면(옆에 다른 면이 있으면) 어둡게
     let occ = 0;
     for (let s = 1; s <= 5; s++) { const dd = 0.0035 * s; occ += Math.max(0, dd - field(p.x + n.x * dd, p.y + n.y * dd, p.z + n.z * dd)) / Math.pow(2, s); }
     const ao = Math.max(0.3, 1 - occ * 95);
     color[v * 3] = color[v * 3 + 1] = color[v * 3 + 2] = c * ao;
-    // 매끈한 면(materials.js aGloss): 합성 가죽 손바닥과 손끝(0.62, 0.66), 손등 보호대와 마디 덧댐(0.45)은 천이 아니라 정반사가 있다
-    gloss[v] = c === 0.62 || c === 0.66 || c === 0.45 ? 1 : 0;
+    // 매끈한 면(materials.js aGloss): 합성 가죽 손바닥과 손끝, 고무 보호대·패드·당김 고리는 천이 아니라 정반사가 있다
+    gloss[v] = gl;
     // 천 무늬 좌표: 바인드 포즈 위치를 가장 큰 노멀 축으로 투영
     const ax = Math.abs(n.x), ay = Math.abs(n.y);
     if (ay >= ax && ay >= Math.abs(n.z)) { uv[v * 2] = p.x * 22; uv[v * 2 + 1] = p.z * 22; }

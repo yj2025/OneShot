@@ -8,7 +8,7 @@ import { buildIronSights } from './ironsight.js';
 import { bakeSelfOcclusion } from './selfocc.js';
 import { Carry } from './carry.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { createHand, makeSkeleton, fitGrasp, rbox as gripBox, setPose, lerpPose } from './hands.js';
+import { createHand, makeSkeleton, fitGrasp, rbox as gripBox, setPose, lerpPose, CUFF_PIVOT } from './hands.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -155,7 +155,7 @@ function wearTexture(base, seed) {
 //  인산염 처리 강철(총열·소염기·슬라이드)             4.5%   0.7    F0 0.04 (피막은 금속이 아니다)
 //  흑착색 강철(볼트·노브 캡·조정간)                  금속    0.45   F0 0.10
 //  어두운 탄색 폴리머(핸드가드·개머리판·탄창)          7.0%   0.7    F0 0.04
-//  검은 합성섬유 장갑 천(손등)                       3%     섬유    결 반사. 합성 가죽 손바닥과 마디 보호대는 0.52, F0 0.04(hands.js aGloss)
+//  검은 합성섬유 장갑 천(손등)                       3%     섬유    결 반사. 합성 가죽 손바닥과 고무 보호대는 0.52, F0 0.04(hands.js aGloss)
 //  면·폴리 립스탑 소매(짙은 올리브)                   4.5%   섬유    결 반사
 // 무광 마감은 광택도가 낮아 거칠기가 0.6~0.7이다. 0.5 안팎으로 두면 렌즈 앞의 총 윗면 전체가 앞쪽 형광등을 비스듬히 비춰 옅은 회색으로 떴다.
 // 면 혼방 소매는 미세면 정반사 없이 섬유의 결 반사(sheen)만 둔다(Filament의 천 모델). 결 반사 색은 반사율과 같은 색상에 세기 2배다:
@@ -163,6 +163,9 @@ function wearTexture(base, seed) {
 // 세기가 확산의 4~5배라, 소매가 비스듬한 면마다 빛의 색(푸른 하늘, 형광등)을 띠어 '올리브색을 잃은 푸르스름한 흰색'으로 읽혔다(A/B 43, 실내 세션)
 // 천에 거친 정반사(거칠기 0.65~0.8)를 함께 두면 장갑이 옅은 회색 스웨이드처럼, 소매가 옅은 세이지색으로 떴다
 const PHYS = { envMapIntensity: 1, specularIntensity: 1 };
+// 장갑 손등 천: 반사율 3%. 장갑 묶음(2026-11-25)에서 4.8%로 올려 봤더니 소매(4.5%)와 밝기가 같아져, 밝은 방에서 드러난 장갑이
+// 올리브색 소매 옆의 '연회색 원통, 회색 손가락'으로 떴다(A/B 105). 검은 장갑은 소매보다 어두워야 한다. 판의 배수는 hands.js 정점 색
+const GLOVE_HEX = '#302f2c';
 // 닳는 모서리(materials.js markEdges): 피막이 벗겨져 드러나는 금속의 반사율(강철 0.55, 알루미늄 0.9)과 손에 닳은 자리의 거칠기
 const STEEL = [0.55, 0.55, 0.55], ALU = [0.88, 0.89, 0.9];
 const fiber = (hex) => ({ envMapIntensity: 1, specularIntensity: 0, sheen: 1, sheenColor: new THREE.Color(hex).multiplyScalar(2), sheenRoughness: 0.6 });
@@ -170,7 +173,7 @@ export function buildMaterials() {
   // 금속 부품은 어두운 회색, 핸드가드와 개머리판과 탄창은 탄색이다. 부품마다 색이 달라야 판정 시트 크기에서 총으로 읽힌다(검은 단색으로 바꿨을 때 "형태가 읽히지 않는 덩어리"로 보였다)
   const blk = wearTexture('#353533', 3), tan = wearTexture('#4c4942', 7), stl = wearTexture('#3c3d3b', 11);
   // 천 표면(fabric.js): 장갑 UV는 바인드 포즈 위치 × 22(hands.js)라 한 칸이 1/22 m, 소매 UV는 둘레(약 0.36 m) × 팔뚝 길이(약 0.26 m)
-  const gloveF = fabricMaps('#302f2c', { kind: 'knit', seed: 5 }), sleeveF = fabricMaps('#3b3d36', { kind: 'ripstop', seed: 9 });
+  const gloveF = fabricMaps(GLOVE_HEX, { kind: 'knit', seed: 5 }), sleeveF = fabricMaps('#3b3d36', { kind: 'ripstop', seed: 9 });
   gloveF.repeatFor(1 / 22, 1 / 22); sleeveF.repeatFor(0.36, 0.26);
   const M = {
     // 거칠기: 검은 폴리머와 인산염 강철은 실측 0.4~0.55다. 0.7로 올려 두었던 것은 형광등 반사를 원판으로 넓혀 윗면에 회색 막이 깔렸기 때문인데,
@@ -183,7 +186,7 @@ export function buildMaterials() {
     scopeBody: bcMaterial({ map: wearTexture('#2f3031', 17), roughness: 0.6, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { bare: ALU, polish: 0.42 }, body: true }),
     worn: bcMaterial({ color: 0x59595b, roughness: 0.45, metalness: 1.0, envMapIntensity: 1 }, { grime: 0, finish: { bare: STEEL, polish: 0.42 }, body: true }),
     tan: bcMaterial({ map: tan, roughness: 0.5, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.52 }, body: true }),
-    glove: bcMaterial({ map: gloveF.map, normalMap: gloveF.normalMap, roughness: 0.8, ...fiber('#302f2c'), vertexColors: true }, { grime: 0, physical: true, gloss: true, body: true }),
+    glove: bcMaterial({ map: gloveF.map, normalMap: gloveF.normalMap, roughness: 0.8, ...fiber(GLOVE_HEX), vertexColors: true }, { grime: 0, physical: true, gloss: true, body: true }),
     sleeve: bcMaterial({ map: sleeveF.map, normalMap: sleeveF.normalMap, roughness: 1.0, ...fiber('#3b3d36'), side: THREE.DoubleSide, vertexColors: true }, { grime: 0, physical: true, body: true }),
   };
   for (const k in M) M[k].name = k;   // 살펴보기(__bc.vmMat)와 검사에서 재질을 이름으로 고른다
@@ -391,6 +394,23 @@ const smooth01 = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * 
 // 가슴 카메라는 어깨 관절보다 8 cm 아래, 10 cm 앞이다(materials.js 몸 모형의 어깨 구와 같은 자리). 위팔 0.31 m, 팔뚝 0.27 m(재킷 포함)
 export const SHOULDER_J = { R: V(0.19, 0.08, 0.10), L: V(-0.19, 0.08, 0.10) };
 const UPPER = 0.31, FORE = 0.27, REACH = (UPPER + FORE) * 0.985;
+// 소매가 말려 올라감(장갑 묶음, 2026-11-25): 팔을 앞으로 뻗을수록 소매 끝이 팔꿈치 쪽으로 물러나 장갑 소맷부리가 드러난다.
+// 소매 천은 어깨와 몸통에 걸려 있어, 손이 어깨에서 멀어지면 남는 길이가 줄어든다. 실제 어깨 관절(가상 어깨가 아니다)에서 손목까지가
+// 팔 길이의 0.8배 아래면 그대로(손목 뒤 4.2 cm), 1배를 넘으면 RIDE_MAX만큼 더 물러난다(권총 쏘기와 짚기. 소총 받침팔은 update에서 뺀다).
+// 그 전에는 소매 끝이 자세와 상관없이 손목 뒤 4.2 cm였다. 가슴 카메라는 뻗은 팔뚝을 거의 길이 방향(시선과 약 18°)으로 보므로
+// 반지름 5.6 cm의 소매 끝이 손을 덮었고, 화면의 '손'은 소매 끝이었다(_vmcover: 권총 장면 소매 19.5%, 장갑 0.07%).
+// 장갑 소맷부리(hands.js)는 손목 뒤 12 cm까지라 다 물러나도 틈이 없다. 물러나 드러나는 자리(손목 축 뒤 0.2~3.4 cm)에 조임 띠가 있다.
+// 5.5 cm 물렸을 때는 무늬 없는 소맷부리 5 cm가 드러나 '손 옆의 원통'으로 읽혔다(A/B 105)
+const RIDE_MAX = 0.035;
+const sleeveRide = (shoulder, wrist) => RIDE_MAX * smooth01((shoulder.distanceTo(wrist) / (UPPER + FORE) - 0.8) / 0.2);
+// 장갑 소맷부리 뼈(hands.js 16번)를 팔뚝 방향으로 돌린다(장갑 묶음 2차, 2026-11-25). 손에 붙은 단단한 소맷부리는 손목이 꺾이면(검사 (소2)는 90°까지)
+// 소매 밖으로 비스듬히 튀어나왔고, 그 평평한 끝면이 '장갑 끝과 조준경 사이의 무늬 없는 원판'으로 보였다(A/B 105, 판정 넷 모두)
+const _cuffE = new THREE.Vector3(), _cuffZ = new THREE.Vector3(0, 0, 1);
+function aimCuff(hand, sk, elbowW) {
+  const d = hand.worldToLocal(_cuffE.copy(elbowW)); d.z -= CUFF_PIVOT;
+  if (d.lengthSq() < 1e-8) return;
+  sk.bones[16].quaternion.setFromUnitVectors(_cuffZ, d.normalize());
+}
 // 손이 팔 길이보다 멀면 어깨를 손 쪽으로 내민다(어깨를 앞으로 빼고 몸을 튼다, 최대 12 cm). 그래도 멀면 팔을 곧게 편다.
 // pole: 팔꿈치가 굽는 쪽(자세마다, 화면 아래 바깥의 몸 쪽)
 // 닿지 않는 자세: 소총 받침손(핸드가드)은 왼쪽 어깨에서 0.72~0.76 m라 사람 팔(0.58 m + 어깨 12 cm)로 닿지 않는다. 그대로 펴면 위팔이
@@ -871,8 +891,18 @@ export class Viewmodel {
     const fL = limitWrist(solveBlended(aL, wcL, ancL, poleL, BD.L), wcL, handAxis(this.handL, this.cuffL ?? 0.042), 1 - this.plantW);
     this.wristBend = [fR.bend, fL.bend];
     const elbowR = toW(fR.elbow.clone()), elbowL = toW(fL.elbow.clone());
+    aimCuff(this.handR, this.hR.sk, elbowR); aimCuff(this.handL, this.hL.sk, elbowL);
     const shR = toW(fR.shoulder.clone()), shL = toW(fL.shoulder.clone());
-    placeLimb(this.foreR, elbowR, wristR); placeLimb(this.foreL, elbowL, wristL);
+    // 소매가 말려 올라감(sleeveRide): 그린 소매 끝만 팔꿈치 쪽으로 물린다. 팔 풀이(팔꿈치 자리)는 그대로다. vmTune.sleeveBack(m)은 살펴보기용 덧물림
+    // 물러남은 권총(두 팔을 앞으로 뻗어 쥔다)과 짚기에만 둔다. 소총 받침팔은 가슴 카메라가 팔뚝을 거의 길이 방향으로 보아,
+    // 소매가 물러나 드러난 손목이 소매 끝 옆의 둥근 원판으로 읽혔다(A/B 105, 살펴보기 S3b). 무기를 바꿀 때는 0.2초쯤에 걸쳐 바뀐다
+    const rideTgt = this.current === 'pistol' ? 1 : 0;
+    this.rideK = this.rideK === undefined ? rideTgt : this.rideK + (rideTgt - this.rideK) * Math.min(1, dt * 6);
+    const sbk = T.sleeveBack ?? 0, rideR = sleeveRide(SHOULDER_J.R, wcR) * this.rideK + sbk, rideL = sleeveRide(SHOULDER_J.L, wcL) * Math.max(this.rideK, this.plantW) + sbk;
+    const endR = rideR > 0 ? wristR.clone().addScaledVector(wristR.clone().sub(elbowR).normalize(), -rideR) : wristR;
+    const endL = rideL > 0 ? wristL.clone().addScaledVector(wristL.clone().sub(elbowL).normalize(), -rideL) : wristL;
+    this.sleeveRideNow = [rideR, rideL];
+    placeLimb(this.foreR, elbowR, endR); placeLimb(this.foreL, elbowL, endL);
     // 위팔은 풀이한 어깨에서 끝난다. 가상 어깨가 렌즈 앞에 와서(짚을 때) 보이는 어깨 쪽 끝은 끝 막이(sleeveCap)가 막는다.
     //  그 끝을 감추려고 위팔을 렌즈 뒤까지 늘였더니(try2~try6) 짚는 순간 화면 왼쪽 3분의 1을 덮는 검은 기둥이 됐다(A/B 101, 판정 둘 다 기준선)
     placeLimb(this.upR, shR, elbowR); placeLimb(this.upL, shL, elbowL);

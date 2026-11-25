@@ -1,0 +1,1136 @@
+{
+ "round": 107,
+ "baseline": "glove-base",
+ "crossover": true,
+ "zoom": null,
+ "only": null,
+ "judgments": [
+  {
+   "set": "c905",
+   "text": "- 판정: 1=구분 안 됨, 2=구분 안 됨, 3=구분 안 됨, 4=구분 안 됨, 5=구분 안 됨, 6=구분 안 됨, 7=구분 안 됨, 8=구분 안 됨, 9=구분 안 됨, 10=구분 안 됨, 11=구분 안 됨, 12=구분 안 됨, 13=구분 안 됨, 14=구분 안 됨, 15=구분 안 됨, 16=구분 안 됨, 17=구분 안 됨, 18=구분 안 됨, 19=구분 안 됨, 20=구분 안 됨, 21=구분 안 됨, 22=구분 안 됨, 23=구분 안 됨, 24=구분 안 됨, 25=구분 안 됨, 26=구분 안 됨, 27=구분 안 됨, 28=구분 안 됨, 29=B, 30=구분 안 됨, 31=B, 32=구분 안 됨, 33=구분 안 됨, 34=구분 안 됨, 35=B, 36=A, 37=B, 38=B, 39=구분 안 됨, 40=B, 41=구분 안 됨, 42=B, 43=A, 44=구분 안 됨, 45=구분 안 됨, 46=구분 안 됨, 47=구분 안 됨, 48=B, 49=구분 안 됨, 50=구분 안 됨, 51=구분 안 됨, 52=구분 안 됨, 53=구분 안 됨, 54=구분 안 됨, 55=B, 56=구분 안 됨, 57=구분 안 됨\n- 근거(갈린 쌍): 야외 연속 프레임 쌍(29, 31, 35~38, 40, 42, 43, 48, 55)에서 하늘이 회색 단계 없이 고르게 날아가 옅은 청록 기가 남은 쪽을 골랐다(계조가 좁은 센서에서 채널이 먼저 포화된 실제 카메라). 다른 쪽은 하늘 위쪽에 회색 계조가 남아 렌더 톤에 가깝다. 움직임, 손과 총 위치는 양쪽이 같다고 적었다. 56은 양쪽 하늘이 모두 청록으로 날아가 같다.\n- 공통 격차: 양쪽 모두 화면 아래를 크게 차지하는 장갑 손과 소매가 손가락 마디, 실밥, 닳은 자국 없이 매끈하게 부푼 점토 덩어리처럼 보여서, 렌즈 테두리, 번짐, 노출 같은 카메라 효과는 그럴듯한데도 손 자체가 게임의 1인칭 손 모델로 읽힌다."
+  },
+  {
+   "set": "c905",
+   "text": "- 판정: 1=구분 안 됨, 2=구분 안 됨, 3=구분 안 됨, 4=구분 안 됨, 5=구분 안 됨, 6=구분 안 됨, 7=구분 안 됨, 8=구분 안 됨, 9=구분 안 됨, 10=구분 안 됨, 11=구분 안 됨, 12=구분 안 됨, 13=구분 안 됨, 14=구분 안 됨, 15=구분 안 됨, 16=구분 안 됨, 17=구분 안 됨, 18=구분 안 됨, 19=구분 안 됨, 20=구분 안 됨, 21=구분 안 됨, 22=구분 안 됨, 23=구분 안 됨, 24=구분 안 됨, 25=구분 안 됨, 26=구분 안 됨, 27=구분 안 됨, 28=구분 안 됨, 29=구분 안 됨, 30=구분 안 됨, 31=구분 안 됨, 32=구분 안 됨, 33=구분 안 됨, 34=구분 안 됨, 35=구분 안 됨, 36=구분 안 됨, 37=구분 안 됨, 38=구분 안 됨, 39=구분 안 됨, 40=구분 안 됨, 41=구분 안 됨, 42=구분 안 됨, 43=구분 안 됨, 44=구분 안 됨, 45=구분 안 됨, 46=구분 안 됨, 47=구분 안 됨, 48=구분 안 됨, 49=구분 안 됨, 50=구분 안 됨, 51=구분 안 됨, 52=구분 안 됨, 53=구분 안 됨, 54=구분 안 됨, 55=구분 안 됨, 56=구분 안 됨, 57=구분 안 됨\n- 근거(요약): 43장을 두 번 이상 봤고 어느 쌍에서도 차이를 확실히 볼 수 없었다. 6·8·20·41·43에서 처음에 차이가 보였다가 다시 볼 때 같아 보였다. 29 등 야외 연속 쌍에서 아래쪽 B의 하늘이 차가워 보인 것은 자리 착시로 보고 근거로 쓰지 않았다.\n- 공통 격차: 양쪽 모두 소총을 쥔 장갑 팔이 손가락, 손마디, 손목 경계 없이 부풀린 고무관처럼 매끈한 덩어리로 보인다(1, 11, 20, 22, 27번 등). 레퍼런스에서는 손가락으로 총을 감아쥔 장갑 손이 보이는 것과 달리, 이 팔은 한눈에 CG로 읽힌다."
+  },
+  {
+   "set": "f0ea",
+   "text": "- 판정: 1=A, 2=구분 안 됨, 3=구분 안 됨, 4=구분 안 됨, 5=구분 안 됨, 6=구분 안 됨, 7=구분 안 됨, 8=구분 안 됨, 9=구분 안 됨, 10=구분 안 됨, 11=구분 안 됨, 12=구분 안 됨, 13=구분 안 됨, 14=구분 안 됨, 15=구분 안 됨, 16=구분 안 됨, 17=구분 안 됨, 18=구분 안 됨, 19=구분 안 됨, 20=구분 안 됨, 21=구분 안 됨, 22=구분 안 됨, 23=구분 안 됨, 24=구분 안 됨, 25=구분 안 됨, 26=구분 안 됨, 27=구분 안 됨, 28=구분 안 됨, 29=구분 안 됨, 30=구분 안 됨, 31=구분 안 됨, 32=구분 안 됨, 33=구분 안 됨, 34=구분 안 됨, 35=구분 안 됨, 36=구분 안 됨, 37=구분 안 됨, 38=구분 안 됨, 39=구분 안 됨, 40=구분 안 됨, 41=구분 안 됨, 42=구분 안 됨, 43=구분 안 됨, 44=구분 안 됨, 45=구분 안 됨, 46=구분 안 됨, 47=구분 안 됨, 48=구분 안 됨, 49=구분 안 됨, 50=구분 안 됨, 51=구분 안 됨, 52=구분 안 됨, 53=구분 안 됨, 54=구분 안 됨, 55=구분 안 됨, 56=구분 안 됨, 57=구분 안 됨\n- 근거(갈린 쌍): 1=A. A는 총구 화염이 크게 번지면서 장갑과 바닥까지 주황빛이 퍼지고 반동 때문에 손과 총 윗부분이 흐려진다(과노출 센서와 모션 블러). B는 화염이 작고 가장자리가 또렷하며 총 윗부분 윤곽도 선명해 사격 순간인데도 정지 화면처럼 보인다. 2~57은 시트 크기에서 차이가 없다.\n- 공통 격차: 총을 쥔 손과 팔이 손가락 마디나 소매 경계 없이 매끈한 초록 덩어리로 보여서, 레퍼런스의 장갑 낀 손과 달리 사람 손으로 읽히지 않는다. 이 손은 거의 모든 프레임에서 화면의 큰 부분을 차지한다(예: 9, 12, 17, 27, 47)."
+  },
+  {
+   "set": "f0ea",
+   "text": "- 판정: 1=A, 2=구분 안 됨, 3=구분 안 됨, 4=구분 안 됨, 5=구분 안 됨, 6=구분 안 됨, 7=구분 안 됨, 8=구분 안 됨, 9=구분 안 됨, 10=구분 안 됨, 11=구분 안 됨, 12=구분 안 됨, 13=구분 안 됨, 14=구분 안 됨, 15=구분 안 됨, 16=구분 안 됨, 17=구분 안 됨, 18=구분 안 됨, 19=구분 안 됨, 20=구분 안 됨, 21=A, 22=구분 안 됨, 23=구분 안 됨, 24=구분 안 됨, 25=구분 안 됨, 26=구분 안 됨, 27=구분 안 됨, 28=구분 안 됨, 29=구분 안 됨, 30=구분 안 됨, 31=구분 안 됨, 32=구분 안 됨, 33=구분 안 됨, 34=구분 안 됨, 35=구분 안 됨, 36=구분 안 됨, 37=구분 안 됨, 38=구분 안 됨, 39=구분 안 됨, 40=구분 안 됨, 41=구분 안 됨, 42=구분 안 됨, 43=구분 안 됨, 44=구분 안 됨, 45=구분 안 됨, 46=구분 안 됨, 47=구분 안 됨, 48=구분 안 됨, 49=구분 안 됨, 50=구분 안 됨, 51=구분 안 됨, 52=구분 안 됨, 53=구분 안 됨, 54=구분 안 됨, 55=구분 안 됨, 56=구분 안 됨, 57=구분 안 됨\n- 근거(갈린 쌍): 1=A: 총구 화염이 넓게 번지면서 장갑 윗면과 앞쪽 바닥까지 주황빛이 묻어 순간 섬광에 센서가 포화된 모습에 가깝다. 다른 쪽은 화염이 작고 손이 어둡게 남는다. 21=A: 섬광 순간 소매와 장갑에 따뜻한 빛이 실려 천 질감이 드러난다. 다른 쪽은 팔이 어둡게 남는다. 나머지 55쌍은 차이를 찾지 못했다.\n- 공통 격차: 양쪽 모두 화면 아래를 크게 차지하는 장갑 낀 손이 손가락 마디 없이 부풀어 오른 덩어리처럼 보이고 총도 각진 모형처럼 보여서, 거의 모든 장면에서 사람 손과 실제 총이 아닌 게임 모델로 읽힌다."
+  }
+ ],
+ "summary": {
+  "W": 0,
+  "L": 0,
+  "T": 57,
+  "p": 1,
+  "verdict": "판정 불가",
+  "letters": {
+   "A": 5,
+   "B": 9,
+   "p": 0.42395
+  },
+  "position": {
+   "A": {
+    "N": 3,
+    "O": 4,
+    "T": 107
+   },
+   "B": {
+    "N": 5,
+    "O": 2,
+    "T": 107
+   }
+  },
+  "conflicts": 0,
+  "oldRatio": 0.5
+ },
+ "pairs": [
+  {
+   "scene": "24-close-bot-yard.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 1,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 26,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "02-entrance.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 2,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 15,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "03-corridor.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 3,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 2,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "28-close-bot-down.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 4,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 23,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "15-close-pistol.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 5,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 16,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "14-close-wall.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 6,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 8,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "11-stepped-outside.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 7,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 20,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "20-fire-pistol.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 2,
+   "ties": 2,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 8,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 1,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "21-reload.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 9,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 19,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "05-office-fluorescent.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 10,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 6,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "08-bot-in-room.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 11,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 10,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "12-close-doorway.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 12,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 4,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "04-hall-windows.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 13,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 18,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "06-loading-dock-stairs.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 14,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 22,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "09-firing.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 15,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 27,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "10-hit-taken.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 16,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 7,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "13-close-floor.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 17,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 5,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "27-close-bot-hall.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 18,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 3,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "26-close-bot-doorway.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 19,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 17,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "19-fire-yard.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 20,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 14,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "25-close-bot-corridor.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 21,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 25,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "22-close-bot-room.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 22,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 12,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "18-fire-corridor.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 23,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 21,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "17-aim-yard.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 24,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 28,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "01-yard.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 25,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 11,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "16-aim-hall.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 26,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 13,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "23-close-bot-aiming.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 27,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 9,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "07-doorway-to-yard.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 28,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 24,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-run-near.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 1,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 29,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 50,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-walking.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 30,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 29,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-walk-near-novm.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 1,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 31,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 53,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-shot-room-novm.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 32,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 44,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-running-turn.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 33,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 35,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-sprint-stop.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 34,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 32,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-walk-yard.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 35,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 42,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-vault-barrier.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 36,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 45,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-walk-near.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 1,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 37,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 52,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-backpedal.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 38,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 36,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-reload.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 39,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 54,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-fall-novm.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 40,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 37,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-indoor-to-outdoor.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 41,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 51,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-strafe-yard.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 42,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 30,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-shot-yard-novm.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 43,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 41,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-pistol-fire.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 44,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 49,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-stairs.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 45,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 56,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-firing-burst.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 46,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 31,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-walk-room.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 47,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 48,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-run-yard.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 48,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 40,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-shot-room.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 49,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 47,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-aim-track.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 50,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 38,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-pistol-aim-walk.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 51,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 43,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-crouch-walk.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 52,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 33,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-vault-barrel.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 53,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 34,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-walk-stop.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 54,
+     "newSide": "B"
+    },
+    {
+     "tag": "f0ea",
+     "n": 39,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-run-near-novm.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 1,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 55,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 46,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-shot-yard.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 56,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 57,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-turn-sway.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "c905",
+     "n": 57,
+     "newSide": "A"
+    },
+    {
+     "tag": "f0ea",
+     "n": 55,
+     "newSide": "B"
+    }
+   ]
+  }
+ ]
+}
