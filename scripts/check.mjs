@@ -9,8 +9,9 @@ function rec(name, ok, detail = '') { results.push({ name, ok, detail }); consol
 
 let browser;
 async function main() {
-  // 1. 빌드
-  try {
+  // 1. 빌드. 얼려 둔 다른 빌드(BC_DIST)로 검사 하나만 돌릴 때(CHECK_ONLY)는 빌드하지 않는다. 촬영이 도는 동안 dist를 지우지 않게 한다(2026-11-25)
+  if (process.env.BC_DIST && process.env.CHECK_ONLY) console.log(`빌드 건너뜀: ${process.env.BC_DIST}`);
+  else try {
     fs.rmSync(path.join(ROOT, 'dist'), { recursive: true, force: true });
     build();
     const files = fs.readdirSync(path.join(ROOT, 'dist'), { recursive: true }).filter(f => fs.statSync(path.join(ROOT, 'dist', f)).isFile());
@@ -205,6 +206,84 @@ async function main() {
       : `${name}: 조준기 정보 없음(__bc.optic)`)).join(' / '));
     const ok3 = res.every(({ o }) => o && o.muzzleDeg <= 0.3);
     rec('(조3) 가늠자로 조준하면 총구 방향이 화면 가운데에서 0.3° 안이다', ok3, res.map(({ name, o }) => `${name} ${o ? o.muzzleDeg.toFixed(3) + '°' : '정보 없음'}`).join(', '));
+  }
+  // (소1)(소2) 소매 속(소매 속 묶음, 2026-11-25). A/B 90의 한 판정이 재장전 연속 프레임에서 '장갑 가운데가 검은 구멍처럼 비어 보인다', 맞는 장면에서
+  //  '장갑 위의 검은 원반 형체'를 적었다. 소매는 양끝이 열린 원통이고 손목 끝 반지름(5.6 cm)이 장갑 소맷부리(3.2 × 2.4 cm)보다 커서, 팔뚝 축이 렌즈 쪽을
+  //  향하면 소매 안쪽 뒷면이 보인다. 팔 풀이는 손의 방향을 보지 않아 손목이 사람 손목보다 크게 꺾인다(가만히 든 받침손 114°).
+  //  다섯 장면(소총 재장전, 권총 재장전, 소총 낮춤 가만히, 파쿠르 짚기, 피격)의 프레임마다 뷰모델을 색칠해 렌즈·센서 효과 없이 그리고
+  //   (소1) 소매와 장갑의 안쪽 뒷면이 화면의 0.05% 이하다
+  //   (소2) 그린 팔뚝 축과 장갑 축(손바닥 → 소맷부리)이 벌어진 각이 두 손 모두 90° 이하다(사람 손목은 굽힘 80°, 젖힘 70°, 옆으로 20~40°까지 꺾인다)
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=sleeve 이면 이 검사만 돈다
+  async function sleeveChecks() {
+    const sharp = (await import('sharp')).default;
+    const paint = (Q) => Q.evaluate(() => {
+      const g = window.__bc.game(), vm = g.vm;
+      const under = (o, anc) => { for (let x = o; x; x = x.parent) if (x === anc) return true; return false; };
+      const mk = (src, rgb, side) => { const m = src.clone(); m.vertexColors = false; m.map = null; m.normalMap = null; m.color.setRGB(0, 0, 0); m.emissive.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255); m.emissiveIntensity = 1; m.envMapIntensity = 0; if (m.sheenColor) m.sheenColor.setRGB(0, 0, 0); m.specularIntensity = 0; m.roughness = 1; m.metalness = 0; m.side = side; m.needsUpdate = true; return m; };
+      const meshes = [];
+      for (const p of [vm.root, ...vm.arms].filter(Boolean)) p.traverse((o) => { if (o.isMesh && o.material && !Array.isArray(o.material) && o.name !== 'sleevecheck-back') meshes.push(o); });
+      for (const o of meshes) {
+        const n = o.material.name, src = o.material;
+        if (o.userData.sleeveCheck || (n !== 'sleeve' && n !== 'glove') || !src.emissive) continue;
+        o.userData.sleeveCheck = true;
+        o.material = mk(src, n === 'sleeve' ? [0, 255, 0] : under(o, vm.handL) ? [255, 0, 0] : [255, 255, 0], 0);   // 앞면
+        const twin = new o.constructor(o.geometry, mk(src, n === 'sleeve' ? [255, 0, 255] : [255, 140, 0], 1));   // 뒷면(안쪽)
+        if (o.isSkinnedMesh) twin.bind(o.skeleton, o.bindMatrix);
+        twin.name = 'sleevecheck-back'; twin.frustumCulled = false; o.add(twin);
+      }
+      window.__bc.vmView({ fp: true, raw: true });
+    });
+    const sample = async (Q) => {
+      await Q.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const png = await Q.screenshot({ type: 'png' }), raw = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+      const dt = raw.data, ch = raw.info.channels, px = raw.info.width * raw.info.height;
+      let inside = 0;
+      for (let i = 0; i < dt.length; i += ch) { const R = dt[i], G = dt[i + 1], B = dt[i + 2]; if ((R > 200 && B > 200 && G < 60) || (R > 200 && G > 100 && G < 180 && B < 60)) inside++; }
+      const geo = await Q.evaluate(() => {
+        const vm = window.__bc.game().vm;
+        const deg = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * 180 / Math.PI;
+        const one = (hand, cuff, elbow) => {
+          const w = hand.localToWorld(hand.position.clone().set(0, 0, cuff));
+          const back = hand.localToWorld(hand.position.clone().set(0, 0, cuff + 0.1)).sub(w).normalize();
+          return deg(back, elbow.clone().sub(w).normalize());
+        };
+        return { L: one(vm.handL, vm.cuffL ?? 0.042, vm.elbowW[1]), R: one(vm.handR, 0.042, vm.elbowW[0]) };
+      });
+      return { inside: inside / px * 100, ...geo, png };
+    };
+    const CASES = [
+      { name: '소총 재장전', q: 'view=4', settle: 60, frames: 150, every: 3, at: { 0: ['down', 'KeyR'], 2: ['up', 'KeyR'] } },
+      { name: '권총 재장전', q: 'view=4', settle: 60, pistol: true, frames: 120, every: 3, at: { 0: ['down', 'KeyR'], 2: ['up', 'KeyR'] } },
+      { name: '소총 낮춤 가만히', q: 'view=0', settle: 150, frames: 60, every: 10, at: {} },
+      { name: '파쿠르 짚기', q: 'vp=1.92,-15.4,-1.5708,-0.12', settle: 156, frames: 70, every: 2, at: { 4: ['down', 'Space'], 7: ['up', 'Space'], 13: ['down', 'Space'], 16: ['up', 'Space'] } },
+      { name: '피격', q: 'view=8', settle: 0, hit: true, frames: 40, every: 2, at: {} },
+    ];
+    const res = [];
+    for (const c of CASES) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=11&${c.q}`), Q = g.page; await clickStart(Q);
+      const stepQ = (k) => Q.evaluate((m) => window.__bc.step(m), k);
+      if (c.settle) await stepQ(c.settle);
+      if (c.pistol) { await Q.keyboard.down('Digit2'); await stepQ(2); await Q.keyboard.up('Digit2'); await stepQ(60); }
+      let hit = !c.hit;
+      for (let i = 0; i < 1500 && !hit; i++) hit = (await stepQ(1)).playerHits > 0;
+      await paint(Q);
+      let worst = { inside: 0, f: -1 }, bendL = 0, bendR = 0;
+      for (let f = 0; f <= c.frames; f++) {
+        const a = c.at[f]; if (a) await (a[0] === 'down' ? Q.keyboard.down(a[1]) : Q.keyboard.up(a[1]));
+        await stepQ(1);
+        if (f % c.every) continue;
+        const s = await sample(Q);
+        if (s.inside > worst.inside) { worst = { inside: s.inside, f }; if (process.env.SLEEVE_PNG) { fs.mkdirSync(process.env.SLEEVE_PNG, { recursive: true }); fs.writeFileSync(path.join(process.env.SLEEVE_PNG, `${c.name}.png`), s.png); } }   // 살펴보기용: 가장 많이 보인 프레임
+        bendL = Math.max(bendL, s.L); bendR = Math.max(bendR, s.R);
+      }
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
+      res.push({ name: c.name, hit, worst, bendL, bendR });
+    }
+    const ok1 = res.every((r) => r.hit && r.worst.inside <= 0.05), ok2 = res.every((r) => r.hit && r.bendL <= 90 && r.bendR <= 90);
+    rec('(소1) 소매와 장갑의 안쪽이 화면에 보이지 않는다(0.05% 이하)', ok1,
+      res.map((r) => `${r.name} ${r.hit ? `최대 ${r.worst.inside.toFixed(3)}%${r.worst.f >= 0 ? `(f${r.worst.f})` : ''}` : '피격이 일어나지 않음'}`).join(', '));
+    rec('(소2) 손목이 사람 손목보다 크게 꺾이지 않는다(팔뚝 축과 장갑 축 90° 이하)', ok2,
+      res.map((r) => `${r.name} 왼손 ${r.bendL.toFixed(1)}° 오른손 ${r.bendR.toFixed(1)}°`).join(', '));
   }
   // (받1)(받2) 소총 받침손(왼손)이 실제 쥐는 법으로, 사람 팔이 닿는 자리를 쥔다(왼손 파지법 묶음, 2026-11-24. 사용자 플레이 기록 '총기 파지법이 이상함, 왼손 위치').
   //  이전 빌드는 핸드가드 윗면을 위에서 덮어 쥐었고(손등이 위, 손가락이 윗면을 넘어 오른쪽 옆으로), 손목이 왼쪽 어깨 관절에서 0.72~0.76 m였다(docs/grip-research.md).
@@ -909,6 +988,7 @@ async function main() {
   if (process.env.CHECK_ONLY === 'arms') { await armChecks(); return; }
   if (process.env.CHECK_ONLY === 'grip') { await gripChecks(); return; }
   if (process.env.CHECK_ONLY === 'optic') { await opticChecks(); return; }
+  if (process.env.CHECK_ONLY === 'sleeve') { await sleeveChecks(); return; }
   if (process.env.CHECK_ONLY === 'bot') { await botMotionChecks(); return; }
   if (process.env.CHECK_ONLY === 'motion') { await motionChecks(); return; }
 
@@ -1198,7 +1278,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await opticChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

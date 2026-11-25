@@ -93,6 +93,35 @@ function limb(mat, r0, r1, wrinkle = 0) {
   }
   return new THREE.Mesh(g, mat);
 }
+// 소매 끝 막이(소매 속 묶음, 2026-11-25). 소매는 양끝이 열린 원통이라 끝이 렌즈 쪽으로 열리면 안쪽 뒷면(빛을 못 받아 검다)이 원반처럼 보였다
+// (A/B 90 '장갑 가운데가 검은 구멍', 재장전에서 화면의 3%, 파쿠르 짚기에서 위팔 어깨 끝이 10%). 실제 소매 속에는 팔이 있고 끝단은 안으로 접힌다.
+// sleeveGeo가 만든 원통의 한 행(row: 0이 y 1 손목 끝, 110이 y 0)의 꼭짓점을 그대로 테두리로 삼아(틈이 없다) 가운데로 오목하게(depth, 길이 비) 들어가는 판을 만든다.
+// 가운데로 갈수록 그늘(정점 색)이다. face +1이면 +y(손목 쪽)를, −1이면 −y(어깨 쪽)를 향한다
+function sleeveCap(sg, row, face, depth) {
+  const p = sg.attributes.position, seg = 120, base = row * (seg + 1), y0 = p.getY(base);
+  const RINGS = [[1, 0, 0.82], [0.66, 0.45, 0.6], [0.34, 0.8, 0.46], [0, 1, 0.38]];   // [반지름 비, 깊이 비, 밝기]
+  const pos = [], col = [], uv = [], idx = [];
+  for (const [rf, df, c] of RINGS) {
+    for (let i = 0; i < (rf ? seg : 1); i++) {
+      const x = p.getX(base + i), z = p.getZ(base + i);
+      pos.push(x * rf, y0 - face * depth * df, z * rf); col.push(c, c, c); uv.push(i / seg, df);
+    }
+  }
+  for (let q = 0; q < RINGS.length - 1; q++) {
+    const a = q * seg, b = (q + 1) * seg, last = q === RINGS.length - 2;
+    for (let i = 0; i < seg; i++) {
+      const i1 = (i + 1) % seg, tri = (u, v, w) => (face > 0 ? idx.push(u, v, w) : idx.push(u, w, v));
+      if (last) tri(a + i, a + i1, b);
+      else { tri(a + i, a + i1, b + i1); tri(a + i, b + i1, b + i); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
 const _up = V(0, 1, 0), _d = V(0, 0, 0), _q = new THREE.Quaternion();
 function placeLimb(m, a, b) {
   _d.subVectors(b, a); const L = _d.length();
@@ -402,7 +431,43 @@ function solveBlended(a, wrist, anchor, pole, bend) {
   const s = vs.clone().lerp(a.shoulder, a.ik), pl = vs.clone().add(bend).lerp(pole, a.ik);
   return solveArm(s, wrist, pl);
 }
-
+// 손목 한계(소매 속 묶음, 2026-11-25): 위 풀이는 손의 방향을 보지 않아 그린 팔뚝이 장갑 축(손바닥 → 소맷부리)에서 왼손 112~166°, 오른손 60~107° 벌어졌다.
+// 사람 손목은 굽힘 80°, 젖힘 70°, 옆으로 20~40°까지다. 소매 끝이 장갑과 다른 쪽으로 열려, 손이 가슴 가까이 오면 그 끝이 렌즈를 향했다(재장전의 검은 구멍).
+// 풀이한 팔꿈치를 손목을 중심으로 장갑 축 쪽으로 돌려 그 각을 WRIST_MAX 안에 넣는다. 다만 장갑 축은 낮춤 자세에서 렌즈 쪽(8~50°)을 향하므로,
+//  ① 팔뚝 축이 렌즈에 LENS_CLEAR(처음부터 더 가까우면 그 거리)보다 다가가지 않고 ② 손목보다 낮던 팔꿈치는 손목보다 2 cm 넘게 낮은 채로 남는 만큼만 돌린다.
+// 위팔은 새 팔꿈치에서 원래 어깨 쪽으로 같은 길이로 잇는다. 모든 손 동작(쥐기, 재장전, 짚기, 권총)에 같은 규칙이다. 반환값 bend: 돌린 뒤의 각(°)
+const WRIST_MAX = 85 * Math.PI / 180, LENS_CLEAR = 0.2;
+function segToLens(a, b) {
+  const d = b.clone().sub(a), t = Math.min(1, Math.max(0, -a.dot(d) / Math.max(d.lengthSq(), 1e-9)));
+  return a.clone().addScaledVector(d, t).length();
+}
+// 돌릴 곳: 장갑 축에서 WRIST_MAX 안의 방향 가운데 원래 팔뚝 방향(크게 넘으면 거기에 아래를 더한 방향)에 가장 가까운 것.
+//  넘는 각이 30° 안이면(쥐고 든 자세) 원래 방향에서 가장 가깝게만 돌려, 받침팔이 화면 왼쪽 아래 가장자리에서 사선으로 들어오는 구도를 지킨다.
+//  한계를 70°로 두고 늘 아래로 처지게 돌리면 받침팔이 몸 쪽(렌즈 아래)으로 접혀 가슴 카메라에서 아래 가운데에 선 수직 기둥으로 보였다(A/B 100, 판정 넷 모두).
+//  재장전처럼 크게 넘으면(30~60°에서 차츰) 아래로 기울인다. 원래 방향에서 곧장 돌리면 장갑 축이 렌즈 쪽이라 팔뚝이 렌즈 앞에서 수평으로 들렸다(첫 시도 try1).
+//  짚을 때(sag 0)는 팔이 어깨로 곧게 뻗으므로 기울이지 않는다
+function coneToward(p, axis, max) {
+  const c = p.dot(axis); if (Math.acos(Math.max(-1, Math.min(1, c))) <= max) return p.clone();
+  const perp = p.clone().addScaledVector(axis, -c); if (perp.lengthSq() < 1e-10) perp.set(0, -1, 0).addScaledVector(axis, axis.y);
+  return axis.clone().multiplyScalar(Math.cos(max)).addScaledVector(perp.normalize(), Math.sin(max));
+}
+function limitWrist(f, wrist, axis, sag = 1) {
+  const f0 = f.elbow.clone().sub(wrist).normalize(), beta = Math.acos(Math.max(-1, Math.min(1, f0.dot(axis))));
+  const out = { ...f, bend: beta * 180 / Math.PI };
+  if (beta <= WRIST_MAX) return out;
+  const k = sag * Math.min(1, Math.max(0, (beta - WRIST_MAX - 30 * Math.PI / 180) / (30 * Math.PI / 180)));
+  const target = coneToward(f0.clone().add(V(0, -k, 0)).normalize(), axis, WRIST_MAX);
+  const q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion().setFromUnitVectors(f0, target), qt = new THREE.Quaternion();
+  const dirAt = (t) => f0.clone().applyQuaternion(qt.slerpQuaternions(q0, q1, t));
+  const at = (t) => wrist.clone().addScaledVector(dirAt(t), FORE);
+  const clear0 = Math.min(LENS_CLEAR, segToLens(wrist, f.elbow)), low0 = f.elbow.y < wrist.y - 0.02;
+  const ok = (t) => { const e = at(t); return segToLens(wrist, e) >= clear0 - 1e-4 && (!low0 || e.y <= wrist.y - 0.02); };
+  let t = 1;
+  if (!ok(1)) { let lo = 0, hi = 1; for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; } t = lo; }
+  if (t <= 0) return out;
+  const d = dirAt(t), e = wrist.clone().addScaledVector(d, FORE);
+  return { ...f, elbow: e, shoulder: e.clone().add(f.shoulder.clone().sub(e).normalize().multiplyScalar(UPPER)), bend: Math.acos(Math.max(-1, Math.min(1, d.dot(axis)))) * 180 / Math.PI };
+}
 class Spring {
   constructor(k = 120, d = 14) { this.k = k; this.d = d; this.x = V(0, 0, 0); this.v = V(0, 0, 0); }
   step(dt, target = V(0, 0, 0)) {
@@ -459,8 +524,20 @@ export class Viewmodel {
     const eg = new THREE.SphereGeometry(0.072, 48, 32); eg.scale(1.06, 1, 0.94);
     eg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(eg.attributes.position.count * 3).fill(0.9), 3));
     this.elR = new THREE.Mesh(eg, sleeveMat); this.elL = new THREE.Mesh(eg, sleeveMat);
+    // 끝 막이(sleeveCap): 소매 원통의 네 끝(팔뚝의 손목·팔꿈치, 위팔의 팔꿈치·어깨)을 모두 끝 행(0, 110)의 꼭짓점에 붙여 막는다. 가운데가 2 cm 오목하다.
+    //  끝단보다 안쪽에 두면(행 4, 행 1) 열린 끝을 비스듬히 들여다볼 때 끝단과 판 사이의 안쪽 띠가 보였다(재장전 0.17%).
+    //  위팔의 팔꿈치 쪽 끝은 주름과 벌어짐으로 반지름이 8~9 cm라 팔꿈치 공(7.2 cm)이 다 덮지 못해, 팔꿈치가 손목 높이로 오면 공 둘레로 안이 보였다(try5 0.17%)
+    for (const [m, len] of [[this.foreR, FORE], [this.foreL, FORE], [this.upR, UPPER], [this.upL, UPPER]]) {
+      for (const [row, face] of [[0, 1], [110, -1]]) {
+        const cap = new THREE.Mesh(sleeveCap(m.geometry, row, face, 0.02 / len), sleeveMat); cap.name = 'sleeve-cap'; cap.frustumCulled = false; m.add(cap);
+      }
+    }
     this.arms = [this.foreR, this.foreL, this.upR, this.upL, this.elR, this.elL];
     scene.add(...this.arms);
+    // 뷰모델을 이루는 최상위 노드 전부(총과 손이 달린 root, 팔 여섯). 반사 프로브와 조준경 화면에서 빼고, 검사의 빛 재기와 ?novm=1이 쓰는 목록은 이것 하나다.
+    //  예전에는 쓰는 곳마다 [root, foreR, foreL]을 따로 적어서, 위팔과 팔꿈치를 더한 뒤(2단계 ④)에도 그 둘이 프로브 큐브맵에 그려지고(총의 반사가 소매로 어두워졌다)
+    //  ?novm=1 장면에 검은 공과 기둥으로 남았다(A/B 101, 봇 연속 프레임 다섯 쌍). hidden이면 팔을 다시 켜지 않는다
+    this.nodes = [this.root, ...this.arms]; this.hidden = false;
     for (const m of this.arms) m.frustumCulled = false;
     this.plantW = 0; this.planted = false; this.handLWorld = null;
     this.heldMag = null;
@@ -787,14 +864,21 @@ export class Viewmodel {
     aR.ik *= noAds; aL.ik *= noAds;
     if (T.ikL !== undefined) aL.ik = T.ikL * noAds;   // 살펴보기용(vmTune): 받침팔을 실제 어깨에서 푸는 무게를 정한다
     const BD = POSES[this.current].bend || BEND;
-    const fR = solveBlended(aR, wcR, EB.R, EB.R, BD.R), fL = solveBlended(aL, wcL, ancL, poleL, BD.L);
+    // 손목 한계(limitWrist): 장갑 축(손바닥 → 소맷부리, 카메라 기준)을 보고 팔꿈치를 돌린다
+    const rootQi = rootQ.clone().invert();
+    const handAxis = (h, c) => h.localToWorld(V(0, 0, c + 0.1)).sub(h.localToWorld(V(0, 0, c))).applyQuaternion(rootQi).normalize();
+    const fR = limitWrist(solveBlended(aR, wcR, EB.R, EB.R, BD.R), wcR, handAxis(this.handR, 0.042));
+    const fL = limitWrist(solveBlended(aL, wcL, ancL, poleL, BD.L), wcL, handAxis(this.handL, this.cuffL ?? 0.042), 1 - this.plantW);
+    this.wristBend = [fR.bend, fL.bend];
     const elbowR = toW(fR.elbow.clone()), elbowL = toW(fL.elbow.clone());
     const shR = toW(fR.shoulder.clone()), shL = toW(fL.shoulder.clone());
     placeLimb(this.foreR, elbowR, wristR); placeLimb(this.foreL, elbowL, wristL);
+    // 위팔은 풀이한 어깨에서 끝난다. 가상 어깨가 렌즈 앞에 와서(짚을 때) 보이는 어깨 쪽 끝은 끝 막이(sleeveCap)가 막는다.
+    //  그 끝을 감추려고 위팔을 렌즈 뒤까지 늘였더니(try2~try6) 짚는 순간 화면 왼쪽 3분의 1을 덮는 검은 기둥이 됐다(A/B 101, 판정 둘 다 기준선)
     placeLimb(this.upR, shR, elbowR); placeLimb(this.upL, shL, elbowL);
     this.elR.position.copy(elbowR); this.elL.position.copy(elbowL);
     this.elR.quaternion.copy(this.foreR.quaternion); this.elL.quaternion.copy(this.foreL.quaternion);
-    this.upR.visible = this.elR.visible = true; this.upL.visible = this.elL.visible = true;
+    this.upR.visible = this.elR.visible = !this.hidden; this.upL.visible = this.elL.visible = !this.hidden;
     this.armsCam = { R: aR, L: aL, wR: wcR, wL: wcL };
     // 검사용: 실제로 그린 어깨, 팔꿈치, 손목(카메라 기준)과 위팔이 보이는지
     const cl = (v) => this.root.worldToLocal(v.clone());

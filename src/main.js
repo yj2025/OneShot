@@ -219,7 +219,7 @@ class Game {
     // 반사 프로브를 한 바퀴 그리고 다시 컴파일해 PMREM 셰이더까지 만들어 둔다. 안 하면 첫 갱신 프레임이 40~70 ms 걸렸다
     if (this.probe.on) {
       this.scene.updateMatrixWorld();
-      this.probe.update(this.scene, this.envScene, this.vm, [this.vm.root, this.vm.foreR, this.vm.foreL], (c, fn) => this.withBotsCulled(c, fn), false);
+      this.probe.update(this.scene, this.envScene, this.vm, this.vm.nodes, (c, fn) => this.withBotsCulled(c, fn), false);
       this.renderer.compile(this.scene, this.camera);
     }
     // 장면은 화면이 아니라 선형 렌더 타깃에 그린다. 그 상태(톤 매핑 없음, 선형 출력)의 셰이더와 모든 텍스처를 여기서 만들어 둔다.
@@ -259,7 +259,7 @@ class Game {
     this.level?.setQuality(this.settings.quality);
     this.scope?.setQuality(this.settings.quality);
     this.fx?.setQuality(this.settings.quality);
-    if (this.probe && this.vm) this.probe.attach([this.vm.root, this.vm.foreR, this.vm.foreL], this.settings.quality !== 'low');
+    if (this.probe && this.vm) this.probe.attach(this.vm.nodes, this.settings.quality !== 'low');
     this.resize();
   }
 
@@ -387,7 +387,7 @@ class Game {
       if (v.bot) { const b = this.bots[v.bot.i]; b.pos.set(v.bot.pos[0], b.pos.y, v.bot.pos[1]); b.pos.y = this.level.insideBuilding(b.pos.x, b.pos.z) ? FL : 0; b.yaw = b.aimYaw = b.lookYaw = v.bot.yaw; b.dormant = v.bot.active ? null : 'idle'; if (v.bot.active) { b.alerted = true; } }
       if (v.weapon) this.vm.setWeapon(v.weapon);
       // 살펴보기용(테스트 진입 경로 전용): ?novm=1이면 총과 팔을 그리지 않는다
-      if (TEST && Q.get('novm')) for (const o of [this.vm.root, this.vm.foreR, this.vm.foreL]) if (o) o.visible = false;
+      if (TEST && Q.get('novm')) { this.vm.hidden = true; for (const o of this.vm.nodes) o.visible = false; }
       // 살펴보기와 촬영용 봇 배치(테스트 진입 경로 전용): ?bots=i,x,z,yaw,mode;... mode는 idle, live(경계한 채 순찰), flankout(엄폐에서 이미 플레이어를 본 채 우회하러 나섬, 3단계 ② 교착 재현), lost(플레이어를 놓치고 수색 중. 6, 7번째 값이 마지막으로 안 자리), aim(플레이어를 겨눔, 쏘지 않음), march(1.3 m/s로 곧게 걷기), run(3.3 m/s), dead(첫 프레임에 쓰러짐)
       if (TEST && Q.get('bots')) for (const s of Q.get('bots').split(';')) {
         const [i, x, z, yaw, mode = 'idle', lx, lz] = s.split(','); const b = this.bots[+i]; if (!b) continue;
@@ -702,14 +702,14 @@ class Game {
     // 입은 사람의 위팔(뷰모델 빛 가림)을 이번 프레임의 팔꿈치로 옮긴다
     if (vm.elbowW) setBodyArms(this.camera, vm.elbowW, vm.shoulderW);
     const gt = this.gt; gt.beginFrame(this.perf ? this.perf.cpu.length : 0); gt.mark('조준경');
-    this.scope.update(this.scene, this.camera, vm, [vm.root, vm.foreR, vm.foreL], cull);
+    this.scope.update(this.scene, this.camera, vm, vm.nodes, cull);
     // 조준경 패스가 이번 프레임의 장면 행렬을 이미 갱신했으면 본 화면 패스는 다시 갱신하지 않는다(장면 전체를 한 번 더 훑는 비용)
     const auto = this.scene.matrixWorldAutoUpdate;
     if (this.probe.on && !this.scope.rendered) this.scene.updateMatrixWorld();
     if (this.scope.rendered || this.probe.on) this.scene.matrixWorldAutoUpdate = false;
     // 뷰모델의 반사 프로브: 면 하나(처음과 다시 시작 때는 여섯 면). 화염이 켜진 동안은 멈춘다
     gt.mark('반사');
-    this.probe.update(this.scene, this.envScene, vm, [vm.root, vm.foreR, vm.foreL], cull, this.fx.flashes.length > 0);
+    this.probe.update(this.scene, this.envScene, vm, vm.nodes, cull, this.fx.flashes.length > 0);
     if (this.vmView && this.vmView.raw) { this.renderer.setRenderTarget(null); this.renderer.render(this.scene, this.camera); }   // 살펴보기용: 렌즈와 센서 효과 없이
     else cull(this.camera, () => this.post.render(this.scene, this.camera, dt));
     this.scene.matrixWorldAutoUpdate = auto;
@@ -964,7 +964,7 @@ class Game {
       postTune(o) { const U = g.post.mCam.uniforms; if (o) for (const k in o) if (U[k]) U[k].value = o[k]; return { uDofK: U.uDofK.value, uFocus: U.uFocus.value, uAOAmt: U.uAOAmt.value }; },
       // 불러오기 비용: 총의 자기 가림 굽기(ms)
       // 뷰모델 반사 프로브를 켜고 끈다(살펴보기와 비교용). 품질 설정을 다시 적용하면 원래대로 돌아간다
-      probe(on) { g.probe.attach([g.vm.root, g.vm.foreR, g.vm.foreL], !!on); return { on: g.probe.on, mats: g.probe.mats.length }; },
+      probe(on) { g.probe.attach(g.vm.nodes, !!on); return { on: g.probe.on, mats: g.probe.mats.length }; },
       loadStats() { return { selfOccMs: g.vm.selfOccMs, probe: g.probe.stats }; },
       // 검사용: 절두체 컬링을 끄고 장면 전체를 한 번 그려, 그 전후의 GPU 지오메트리 수를 돌려준다. 로딩 예열이 정점 버퍼를 다 올렸으면 같다
       geoCheck() {
@@ -994,7 +994,7 @@ class Game {
       },
       place(x, z, yaw, pitch = 0) { g.player.spawn(x, z, yaw, pitch); g.player.crouchToggle = false; return { x: g.player.pos.x, y: g.player.pos.y, z: g.player.pos.z }; },
       scopeDiag() {
-        const names = new Map([[g.level.group, 'level'], [g.vm.root, 'viewmodel'], [g.sky, 'sky']]);
+        const names = new Map([[g.level.group, 'level'], ...g.vm.nodes.map((o) => [o, 'viewmodel']), [g.sky, 'sky']]);
         g.bots.forEach((b, i) => { for (const k of ['grp', 'group', 'root', 'mesh']) if (b[k] && b[k].isObject3D) names.set(b[k], 'bot' + i); });
         if (g.fx) for (const [k, v] of Object.entries(g.fx)) if (v && v.isObject3D) names.set(v, 'fx.' + k);
         return { scope: g.scope.diag(g.scene, names), main: { calls: g.post.sceneCalls, tris: g.post.sceneTris } }; },
@@ -1023,7 +1023,7 @@ class Game {
 }
 
 // 총·손·소매(뷰모델)를 이루는 객체와 재질
-function vmParts(g) { return [g.vm.root, g.vm.foreR, g.vm.foreL]; }
+function vmParts(g) { return g.vm.nodes; }
 function vmMaterials(g) {
   const s = new Set();
   for (const o of vmParts(g)) o.traverse((c) => { if (c.isMesh && c.material) (Array.isArray(c.material) ? c.material : [c.material]).forEach((m) => s.add(m)); });
