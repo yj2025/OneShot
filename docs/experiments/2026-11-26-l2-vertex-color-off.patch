@@ -1,0 +1,25 @@
+diff --git a/scripts/check.mjs b/scripts/check.mjs
+index a1e6ada..4d85a7d 100644
+--- a/scripts/check.mjs
++++ b/scripts/check.mjs
+@@ -1300,7 +1300,10 @@ async function main() {
+   //  옛 (l)은 '뷰모델 밝기 ÷ 둘레 밝기'를 봐서 형광등까지의 거리가 다르면 재질이 맞아도 실패했다(가까운 바닥). 이제 빛을 지운 값만 본다.
+   //  ① 레벨 실내 재질의 반사율(__bc.levelAlbedo(): 텍스처 평균 × 색, 선형 휘도)이 아래 실제 재료의 범위 안. level.js의 반사율 표와 따로 적어 둔다
+   //  ② 시점 여섯 곳에서 뷰모델 재질의 확산 실효 반사율(정반사·결 반사·환경 반사·닳은 모서리를 끄고 흰 종이로 나눈 중앙값)이 재질 표(weapons.js)의 ±25% 안.
+-  //     장갑은 표의 값이 손등 천의 값이고 메시에 가죽 손바닥(×0.62)·고무 보호대(×0.5)·소맷부리(×0.86)·조임 띠(×1.25)·틈 그늘이 정점 색으로 들어가 표보다 조금 낮게 나온다
++  //     정점 색은 끄고 잰다(2026-11-26 장갑 묶음). 장갑은 표의 값이 손등 천의 값이고 가죽 손바닥(×0.62)·고무 보호대(×0.5)·소맷부리(×0.86)·조임 띠(×1.25)·틈 그늘이
++  //     정점 색으로 들어간다. 소매가 손을 덮던 때는 장갑이 여섯 시점 가운데 한 곳(방 안의 봇)에서만 보여 손등 천이 중앙값을 정했다.
++  //     천 소매가 손을 드러내자 다섯 시점에서 장갑이 새로 보였고, 보호대와 손바닥이 많이 보이는 시점(사무실, 마당)이 0.67~0.69가 됐다.
++  //     판마다 반사율을 일부러 다르게 둔 것이라 재질의 잘못이 아니다. 이 검사가 보려는 것(빛을 지운 재질의 응답이 표와 맞는가)만 남긴다
+   //  ③ 천(장갑, 소매)의 전체 실효 반사율이 표의 1.3배 이하(천에는 정반사가 없고 결 반사만 있다. 총은 정반사에 맺히는 등과 창 때문에 표와 비교하지 않고, 위쪽은 (k)가 본다)
+   //  ④ 소매 채도가 확산만 그린 같은 소매의 0.8배 이상. 고치기 전 빌드(51268bb = ca642c4의 게임 + 측정 API)에서 ①과 ③이 실패하는 것을 먼저 확인했다
+   {
+@@ -1325,7 +1328,7 @@ async function main() {
+         const seen = (r) => r.refl.all.n >= 100;
+         const full = {}, diff = {};
+         for (const m of mats) { const r = b.vmLight({ only: m }); full[m] = seen(r) ? { p50: r.refl.all.p50, rgb: r.rgb } : null; }
+-        b.vmMat({ spec: 0, env: 0, sheen: 0, finish: 0 });
++        b.vmMat({ spec: 0, env: 0, sheen: 0, finish: 0, vcol: 0 });
+         try { for (const m of mats) { const r = b.vmLight({ only: m }); diff[m] = seen(r) ? { p50: r.refl.all.p50, rgb: r.rgb } : null; } }
+         finally { b.vmMat(null); }
+         return { full, diff, albedo: b.levelAlbedo ? b.levelAlbedo() : null };

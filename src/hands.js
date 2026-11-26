@@ -141,6 +141,18 @@ const rInter = (a, b, r) => { const x = a + r, y = b + r; return Math.hypot(Math
 const SHAFT = 0.88;
 export const CUFF_END = 0.12, CUFF_PIVOT = 0.042;
 const STRAP = { z: 0.060, half: 0.016, t: 0.0026 };
+// 소맷부리 단면(타원)의 가로·세로 반지름과 팔꿈치 쪽으로 벌어지는 비(손 좌표 z)
+const CUFF_RX = 0.0315, CUFF_RY = 0.0235;
+const cuffFlare = (pz) => 1 + 0.12 * Math.max(0, Math.min(1, (pz - 0.02) / 0.05)) + 0.06 * Math.max(0, Math.min(1, (pz - 0.07) / 0.035));
+// 소맷부리 조립(소맷부리, 조임 띠, 당김 고리)이 손목 축에서 가장 멀리 나오는 거리(손 좌표 z, 팔꿈치 쪽 +). 0이면 그 자리에 소맷부리가 없다.
+//  천 소매(weapons.js clothSleeveGeo)가 속에 든 소맷부리를 덮게 천 속의 몸으로 쓴다(장갑 묶음, 2026-11-26)
+export function cuffOuter(pz) {
+  if (pz < -0.004 || pz > CUFF_END) return 0;
+  let r = CUFF_RX * cuffFlare(pz) + 0.002;   // 단면 가운데가 손목 축에서 1~2 mm 비켜 있다
+  if (Math.abs(pz - STRAP.z) <= STRAP.half) r += STRAP.t;
+  if (Math.abs(pz - (STRAP.z - 0.004)) <= 0.0155) r += 0.0026;   // 당김 고리(띠 위로 2.5 mm)
+  return r;
+}
 function handField(J) {
   const P = (v) => V(v.x, v.y, v.z);
   // 손바닥: 손목 가까운 곳에서 MCP로 가는 손허리뼈 넷(손등이 살짝 둥글게)
@@ -164,8 +176,8 @@ function handField(J) {
   const cuffA = V(0, -0.002, -0.004), cuffB = V(0, -0.001, CUFF_END);
   const cuffEll = (pz) => {
     const t = Math.max(0, Math.min(1, (pz - cuffA.z) / (cuffB.z - cuffA.z)));
-    const flare = 1 + 0.12 * Math.max(0, Math.min(1, (pz - 0.02) / 0.05)) + 0.06 * Math.max(0, Math.min(1, (pz - 0.07) / 0.035));
-    return { rx: 0.0315 * flare, ry: 0.0235 * flare, cy: cuffA.y + (cuffB.y - cuffA.y) * t };
+    const flare = cuffFlare(pz);
+    return { rx: CUFF_RX * flare, ry: CUFF_RY * flare, cy: cuffA.y + (cuffB.y - cuffA.y) * t };
   };
   const ellSide = (px, py, pz, grow) => { const E = cuffEll(pz), rx = E.rx + grow, ry = E.ry + grow; return (Math.sqrt((px / rx) ** 2 + ((py - E.cy) / ry) ** 2) - 1) * Math.min(rx, ry); };
   // 팔꿈치 쪽 끝은 반지름 1.2 cm로 둥글게 닫는다. 평평한 끝면은 소매 밖으로 나오면 '무늬 없는 원판'으로 보였다(A/B 105)

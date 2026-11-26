@@ -3,12 +3,13 @@ import * as THREE from 'three';
 import { bcMaterial, markEdges } from './materials.js';
 import { noise1 } from './rng.js';
 import { fabricMaps } from './fabric.js';
+import { simTube, tubeToPositions } from './cloth.js';
 import { buildScope, SCOPE } from './scope.js';
 import { buildIronSights } from './ironsight.js';
 import { bakeSelfOcclusion } from './selfocc.js';
 import { Carry } from './carry.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { createHand, makeSkeleton, fitGrasp, rbox as gripBox, setPose, lerpPose, CUFF_PIVOT } from './hands.js';
+import { createHand, makeSkeleton, fitGrasp, rbox as gripBox, setPose, lerpPose, CUFF_PIVOT, cuffOuter } from './hands.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -78,6 +79,63 @@ function sleeveGeo(rElbow, rWrist, seed) {
   g.computeVertexNormals();
   return g;
 }
+// 천 소매(장갑 묶음, 2026-11-26): sleeveGeo의 사인 주름 대신 천 관을 늘어뜨리고 밀어 쌓는다(cloth.js).
+//  판정자와 critic이 '손가락 없이 부푼 장갑'이라 부른 것은 소매 끝이다(화면의 소매 약 10%, 장갑 0.4~1.4%). 그 덩어리는 둘레를 같은 간격으로 도는 둥근 고리였다.
+//  'fore': 팔꿈치 쪽 끝(y 0, 팔꿈치 공에 닿는다)과 손목 쪽 끝(y 1, 장갑 소맷부리를 조인 소맷부리)을 붙든다. 'up': 어깨 쪽 끝과 팔꿈치 쪽 끝.
+//  천의 쉰 반지름은 이전 소매의 바탕 반지름과 같은 식이고, 천 속 팔의 반지름은 팔꿈치 4.2 cm → 손목 3.1 cm, 위팔 5.0 → 4.4 cm다.
+//  팔뚝 소매 속에는 장갑 소맷부리도 들어 있다(hands.js: 손목 뒤 12 cm까지, 반지름 3.3~3.7 cm, 조임 띠와 당김 고리가 5 mm 더 나온다).
+//  처음에는 팔만 두어 천 윗면이 팔에 얹히며 소맷부리 아래로 내려앉았고, 소맷부리가 윗면을 2~3 mm 뚫고 나와 '소매에 난 구멍 같은 검은 점'이 됐다
+//  (A/B 111, 06-loading-dock-stairs 판정 넷 모두. 살펴보기 pokeprobe: 모든 시점에서 소맷부리 꼭짓점 120~296개).
+//  소맷부리를 천 속의 몸에 넣었더니(A/B 112) 손목 쪽 8 cm에서 천과 몸 사이가 1.2~1.5 cm에서 0.6~1.0 cm로 좁아졌다. 남는 천이 몰리는 그 좁은 틈에서
+//  천이 한 방향으로 고르게 좌굴해 팔뚝을 감는 같은 간격의 나선이 됐다(판정 넷 모두 '꼬인 밧줄, 꽈배기, 같은 간격의 나선 띠', 새 빌드 1–34).
+//  그래서 천은 팔만 몸으로 삼아 늘어뜨리고(주름은 A/B 111에서 이긴 것), 다 늘어뜨린 뒤 소맷부리 안쪽에 있는 천만 소맷부리 위로 올려 얹는다.
+//  올라가는 것은 팔에 얹혀 팽팽한 윗면뿐이라 주름은 그대로다. 소매 끝은 손목 뒤 CUFF_PIVOT에서 RIDE_MAX까지 물러나므로, 소매 끝에서 s 안쪽 자리에
+//  올 수 있는 소맷부리 가운데 가장 굵은 것(gloveIn)을 덮는다.
+//  중력은 관 좌표의 −z다: placeLimb가 +y를 팔 방향으로 가장 짧게 돌리므로, 앞을 향한 팔에서 관의 +z가 위를 향한다.
+//  꼭짓점 순서는 sleeveGeo와 같아(120 × 110) sleeveCap이 그대로 끝을 막는다.
+//  지금은 꺼 두었다(window.__clothOpt = { on: true }로 켠다. 나머지 값은 천 값 덮어쓰기). 끝 A/B에서 기준선을 넘지 못했다:
+//  111(팔만 몸, 소맷부리가 뚫고 나옴) 24–8 → 112(소맷부리를 몸에) 1–34 → 113(팔만 몸 + 소맷부리 위로 얹기) 5–15. 111이 이긴 근거는 손목 쪽으로
+//  가늘어지는 소매였는데, 장갑 소맷부리(반지름 3.6~4.05 cm)가 손목의 팔(3.1 cm)보다 굵어 그 가늘어짐과 함께 둘 수 없다(PROGRESS 2026-11-26).
+export const clothOn = () => !!(typeof window !== 'undefined' && window.__clothOpt && window.__clothOpt.on);
+function* clothSleeveGeo(kind, rElbow, rWrist, seed) {
+  const over = (typeof window !== 'undefined' && window.__clothOpt) || {};
+  if (!clothOn()) return sleeveGeo(rElbow, rWrist, seed);
+  // cuff: 손목 쪽 끝을 바탕 반지름보다 조인 만큼(팔뚝은 장갑 소맷부리를 감싼 소맷부리 4.6 cm. 조이지 않으면 처진 천 끝에서 나팔처럼 벌어졌다, 살펴보기 g1)
+  const S = kind === 'fore' ? { L: FORE, bE: 0.042, bW: 0.031, cuff: -0.010 } : { L: UPPER, bE: 0.050, bW: 0.044, cuff: 0 };
+  const rE = rElbow + 0.004 + (over[kind + 'Grow'] ?? 0), rW = rWrist + 0.006 + (over[kind + 'Grow'] ?? 0) + (over[kind + 'Cuff'] ?? S.cuff);
+  const rRest = (t) => (rE + (rW - rE) * Math.pow(t, 0.8)) * (1 + 0.07 * Math.exp(-Math.pow((t - 0.22) / 0.18, 2)));
+  const gloveIn = (s) => { let r = 0; for (let k = 0; k <= 8; k++) r = Math.max(r, cuffOuter(CUFF_PIVOT + (RIDE_MAX * k) / 8 + s)); return r; };
+  const rBody = (t) => S.bE + (S.bW - S.bE) * t;
+  const sim = yield* simTube({ L: S.L, rRest, rBody, seed, ...over });
+  const g = new THREE.CylinderGeometry(1, 1, 1, 120, 110, true); g.translate(0, 0.5, 0);
+  const { pos, shade } = tubeToPositions(sim, 120, 110);
+  if (kind === 'fore' && !over.noDrapeCuff) {
+    // 소맷부리 위에 얹기: 천 두께(2.5 mm)만큼 띄운 소맷부리와 부드러운 최대값(폭 3 mm)을 잡는다. 올린 만큼 골 그늘을 걷는다(팽팽하게 얹힌 천)
+    const TH = 0.0025, K = 0.003;
+    for (let i = 0; i < shade.length; i++) {
+      const x = pos[i * 3], z = pos[i * 3 + 2], r = Math.hypot(x, z), rg = gloveIn((1 - pos[i * 3 + 1]) * S.L);
+      if (rg <= 0 || r < 1e-6) continue;
+      const rc = rg + TH, rn = 0.5 * (r + rc + Math.sqrt((r - rc) * (r - rc) + K * K));
+      if (rn - r < 1e-5) continue;
+      pos[i * 3] = (x / r) * rn; pos[i * 3 + 2] = (z / r) * rn;
+      shade[i] += (1 - shade[i]) * Math.min(1, (rn - r) / 0.003);
+    }
+  }
+  const p = g.attributes.position, col = new Float32Array(p.count * 3);
+  // 솔기: 팔 바깥쪽을 따라 박음질한 두 겹 솔기(폭 6 mm, 2 mm 솟음)와 양옆 박음질 골. 천이 접힌 자리를 그대로 따라간다
+  const aSeam = (seed * 1.7) % (Math.PI * 2) - Math.PI;
+  for (let i = 0; i < p.count; i++) {
+    let x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    const a = Math.atan2(z, x); let ds = a - aSeam; while (ds > Math.PI) ds -= Math.PI * 2; while (ds < -Math.PI) ds += Math.PI * 2;
+    const seam = Math.exp(-Math.pow(ds / 0.05, 2)), stitch = Math.exp(-Math.pow((Math.abs(ds) - 0.085) / 0.022, 2)), rr = Math.hypot(x, z) || 1;
+    const k = 1 + (seam * 0.002 - stitch * 0.0009) / rr; x *= k; z *= k;
+    p.setXYZ(i, x, y, z);
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = shade[i] * (1 - stitch * 0.25) * (1 + seam * 0.06);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
 // 두 점 사이를 잇는 원기둥(팔)
 function limb(mat, r0, r1, wrinkle = 0) {
   const g = new THREE.CylinderGeometry(r1, r0, 1, 16, wrinkle ? 14 : 1); g.translate(0, 0.5, 0);
@@ -97,9 +155,17 @@ function limb(mat, r0, r1, wrinkle = 0) {
 // (A/B 90 '장갑 가운데가 검은 구멍', 재장전에서 화면의 3%, 파쿠르 짚기에서 위팔 어깨 끝이 10%). 실제 소매 속에는 팔이 있고 끝단은 안으로 접힌다.
 // sleeveGeo가 만든 원통의 한 행(row: 0이 y 1 손목 끝, 110이 y 0)의 꼭짓점을 그대로 테두리로 삼아(틈이 없다) 가운데로 오목하게(depth, 길이 비) 들어가는 판을 만든다.
 // 가운데로 갈수록 그늘(정점 색)이다. face +1이면 +y(손목 쪽)를, −1이면 −y(어깨 쪽)를 향한다
+// 판은 소매 몸통 안에만 있어야 한다(장갑 묶음, 2026-11-26): 가장자리에서 rf1까지는 끝 평면(y0)에 평평하게 들어가고 그 안쪽만 오목하다.
+//  rf1은 끝에서 depth 안에 있는 소매가 축에 가장 가까이 오는 거리(rMin)의 0.95배 안이다. 천 소매는 윗면이 팔에 얹혀 끝단(조인 소맷부리)보다 가늘어져서,
+//  가장자리부터 비스듬히 들어가던 판(0.66배 자리에서 깊이 0.45)이 그 윗면 밖으로 나와 판의 뒷면이 보였다(check (소1) 권총 재장전 0.12%)
 function sleeveCap(sg, row, face, depth) {
   const p = sg.attributes.position, seg = 120, base = row * (seg + 1), y0 = p.getY(base);
-  const RINGS = [[1, 0, 0.82], [0.66, 0.45, 0.6], [0.34, 0.8, 0.46], [0, 1, 0.38]];   // [반지름 비, 깊이 비, 밝기]
+  let rimMax = 0, rMin = Infinity;
+  for (let i = 0; i < seg; i++) rimMax = Math.max(rimMax, Math.hypot(p.getX(base + i), p.getZ(base + i)));
+  for (let v = 0; v < p.count; v++) if (Math.abs(p.getY(v) - y0) <= depth * 1.05) rMin = Math.min(rMin, Math.hypot(p.getX(v), p.getZ(v)));
+  const rf1 = Math.min(0.66, (0.95 * rMin) / rimMax);
+  // [반지름 비, 깊이 비, 밝기]. 함수로 그린 소매(지금 쓰는 것)는 2026-11-25의 판 그대로다
+  const RINGS = clothOn() ? [[1, 0, 0.82], [rf1, 0, 0.6], [rf1 * 0.52, 0.6, 0.46], [0, 1, 0.38]] : [[1, 0, 0.82], [0.66, 0.45, 0.6], [0.34, 0.8, 0.46], [0, 1, 0.38]];
   const pos = [], col = [], uv = [], idx = [];
   for (const [rf, df, c] of RINGS) {
     for (let i = 0; i < (rf ? seg : 1); i++) {
@@ -559,9 +625,9 @@ export class Viewmodel {
     yield;
     this.gripOrig = null;
     const sleeveMat = this.M.sleeve;
-    this.foreR = new THREE.Mesh(sleeveGeo(0.066, 0.05, 1.3), sleeveMat); this.foreL = new THREE.Mesh(sleeveGeo(0.066, 0.05, 4.1), sleeveMat);
+    this.foreR = new THREE.Mesh(yield* clothSleeveGeo('fore', 0.066, 0.05, 1.3), sleeveMat); this.foreL = new THREE.Mesh(yield* clothSleeveGeo('fore', 0.066, 0.05, 4.1), sleeveMat);
     // 위팔(어깨 → 팔꿈치)과 팔꿈치. 위팔 소매의 손목 쪽 겹친 주름은 팔꿈치 안쪽에 몰리는 접힘이 된다
-    this.upR = new THREE.Mesh(sleeveGeo(0.074, 0.066, 2.7), sleeveMat); this.upL = new THREE.Mesh(sleeveGeo(0.074, 0.066, 5.9), sleeveMat);
+    this.upR = new THREE.Mesh(yield* clothSleeveGeo('up', 0.074, 0.066, 2.7), sleeveMat); this.upL = new THREE.Mesh(yield* clothSleeveGeo('up', 0.074, 0.066, 5.9), sleeveMat);
     const eg = new THREE.SphereGeometry(0.072, 48, 32); eg.scale(1.06, 1, 0.94);
     eg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(eg.attributes.position.count * 3).fill(0.9), 3));
     this.elR = new THREE.Mesh(eg, sleeveMat); this.elL = new THREE.Mesh(eg, sleeveMat);

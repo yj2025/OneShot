@@ -1208,7 +1208,13 @@ function vmMatOverride(g, o) {
     m.roughness = on && o.rough != null ? o.rough : u.orig.rough;
     const map = on && o.map === 0 ? null : u.orig.map;   // map: 0이면 반사율 텍스처를 떼고 색(albedo 값)만 쓴다
     if (m.map !== map) { m.map = map; m.needsUpdate = true; }
+    // vcol: 0이면 정점 색(장갑의 가죽 손바닥·고무 보호대 같은 판의 반사율 차이, 소매의 접힌 골 그늘)을 끄고 재질 표의 값만 본다(check (l) ②)
+    if (u.orig.vcol === undefined) u.orig.vcol = m.vertexColors;
+    const vcol = on && o.vcol === 0 ? false : u.orig.vcol;
+    if (m.vertexColors !== vcol) { m.vertexColors = vcol; m.needsUpdate = true; }
     if (u.bc && u.bc.uFinish) { if (u.orig.finish === undefined) u.orig.finish = u.bc.uFinish.value; u.bc.uFinish.value = on && o.finish != null ? o.finish : u.orig.finish; }
+    // gloss: 0이면 장갑의 매끈한 판(합성 가죽 손바닥과 손끝, 고무 보호대: hands.js aGloss)도 천으로 그린다(check (l) ③이 천의 응답만 보게)
+    if (u.bc && u.bc.uGlossOn) { if (u.orig.gloss === undefined) u.orig.gloss = u.bc.uGlossOn.value; u.bc.uGlossOn.value = on && o.gloss === 0 ? 0 : u.orig.gloss; }
     if (u.orig.sheen) { if (on && o.sheen != null) m.sheenColor.setScalar(o.sheen); else m.sheenColor.copy(u.orig.sheen); m.sheenRoughness = on && o.sheenRough != null ? o.sheenRough : u.orig.sheenRough; }
   }
   return mats.map((m) => ({ name: m.name, type: m.type, env: m.envMapIntensity, spec: m.specularIntensity, rough: m.roughness, color: m.color.getHexString(), map: !!m.map }));
