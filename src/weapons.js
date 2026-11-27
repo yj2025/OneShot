@@ -9,7 +9,7 @@ import { buildIronSights } from './ironsight.js';
 import { bakeSelfOcclusion } from './selfocc.js';
 import { Carry } from './carry.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { createHand, makeSkeleton, fitGrasp, rbox as gripBox, setPose, lerpPose, CUFF_PIVOT, cuffOuter } from './hands.js';
+import { createHand, makeSkeleton, fitGrasp, rbox as gripBox, setPose, lerpPose, CUFF_PIVOT, ARM_R, FORE_LEN, RIDE_MAX } from './hands.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -82,45 +82,28 @@ function sleeveGeo(rElbow, rWrist, seed) {
 // 천 소매(장갑 묶음, 2026-11-26): sleeveGeo의 사인 주름 대신 천 관을 늘어뜨리고 밀어 쌓는다(cloth.js).
 //  판정자와 critic이 '손가락 없이 부푼 장갑'이라 부른 것은 소매 끝이다(화면의 소매 약 10%, 장갑 0.4~1.4%). 그 덩어리는 둘레를 같은 간격으로 도는 둥근 고리였다.
 //  'fore': 팔꿈치 쪽 끝(y 0, 팔꿈치 공에 닿는다)과 손목 쪽 끝(y 1, 장갑 소맷부리를 조인 소맷부리)을 붙든다. 'up': 어깨 쪽 끝과 팔꿈치 쪽 끝.
-//  천의 쉰 반지름은 이전 소매의 바탕 반지름과 같은 식이고, 천 속 팔의 반지름은 팔꿈치 4.2 cm → 손목 3.1 cm, 위팔 5.0 → 4.4 cm다.
-//  팔뚝 소매 속에는 장갑 소맷부리도 들어 있다(hands.js: 손목 뒤 12 cm까지, 반지름 3.3~3.7 cm, 조임 띠와 당김 고리가 5 mm 더 나온다).
-//  처음에는 팔만 두어 천 윗면이 팔에 얹히며 소맷부리 아래로 내려앉았고, 소맷부리가 윗면을 2~3 mm 뚫고 나와 '소매에 난 구멍 같은 검은 점'이 됐다
-//  (A/B 111, 06-loading-dock-stairs 판정 넷 모두. 살펴보기 pokeprobe: 모든 시점에서 소맷부리 꼭짓점 120~296개).
-//  소맷부리를 천 속의 몸에 넣었더니(A/B 112) 손목 쪽 8 cm에서 천과 몸 사이가 1.2~1.5 cm에서 0.6~1.0 cm로 좁아졌다. 남는 천이 몰리는 그 좁은 틈에서
-//  천이 한 방향으로 고르게 좌굴해 팔뚝을 감는 같은 간격의 나선이 됐다(판정 넷 모두 '꼬인 밧줄, 꽈배기, 같은 간격의 나선 띠', 새 빌드 1–34).
-//  그래서 천은 팔만 몸으로 삼아 늘어뜨리고(주름은 A/B 111에서 이긴 것), 다 늘어뜨린 뒤 소맷부리 안쪽에 있는 천만 소맷부리 위로 올려 얹는다.
-//  올라가는 것은 팔에 얹혀 팽팽한 윗면뿐이라 주름은 그대로다. 소매 끝은 손목 뒤 CUFF_PIVOT에서 RIDE_MAX까지 물러나므로, 소매 끝에서 s 안쪽 자리에
-//  올 수 있는 소맷부리 가운데 가장 굵은 것(gloveIn)을 덮는다.
+//  천의 쉰 반지름은 이전 소매의 바탕 반지름과 같은 식이고, 천 속의 몸은 팔뿐이다. 팔뚝은 hands.js ARM_R(소매 끝 3.1 cm → 팔꿈치 4.2 cm), 위팔 5.0 → 4.4 cm.
+//  팔뚝 소매 속에는 장갑 소맷부리도 들어 있다(손목 뒤 12 cm까지). 소맷부리는 같은 ARM_R로 팔 안에 지어져(hands.js armRoom) 천이 팔에 얹혀도 뚫고 나오지 않는다.
+//  지난 경과(2026-11-26): 소맷부리가 팔보다 굵었을 때 111(팔만 몸)은 손목 쪽으로 가늘어지는 소매로 이겼지만(24–8) 소맷부리가 천을 2~3 mm 뚫고 나와
+//  '소매 위의 검은 점'이 됐고, 소맷부리를 몸에 넣은 112는 좁은 틈에서 천이 같은 간격의 나선으로 좌굴했고(1–34), 천을 소맷부리 위로 올린 113은
+//  손목이 굵어져 혹과 턱이 생겼다(5–15). 그래서 천이 아니라 소맷부리를 팔에 맞췄다(2026-11-28).
 //  중력은 관 좌표의 −z다: placeLimb가 +y를 팔 방향으로 가장 짧게 돌리므로, 앞을 향한 팔에서 관의 +z가 위를 향한다.
 //  꼭짓점 순서는 sleeveGeo와 같아(120 × 110) sleeveCap이 그대로 끝을 막는다.
-//  지금은 꺼 두었다(window.__clothOpt = { on: true }로 켠다. 나머지 값은 천 값 덮어쓰기). 끝 A/B에서 기준선을 넘지 못했다:
-//  111(팔만 몸, 소맷부리가 뚫고 나옴) 24–8 → 112(소맷부리를 몸에) 1–34 → 113(팔만 몸 + 소맷부리 위로 얹기) 5–15. 111이 이긴 근거는 손목 쪽으로
-//  가늘어지는 소매였는데, 장갑 소맷부리(반지름 3.6~4.05 cm)가 손목의 팔(3.1 cm)보다 굵어 그 가늘어짐과 함께 둘 수 없다(PROGRESS 2026-11-26).
+//  지금은 꺼 두었다(window.__clothOpt = { on: true }로 켠다. 나머지 값은 천 값 덮어쓰기, 살펴보기용). 소맷부리를 팔에 맞춘 뒤에도 끝 A/B에서 기준선을 넘지 못했다:
+//  114 3–12(큰 S자 꼬임, '꼬인 밧줄'), 115 9–30(풀이 순서를 뒤집어 큰 꼬임은 없앴지만 '끝이 고깔·양말처럼 솟아 손이 없다'). 기준선의 함수 소매는
+//  끝이 두툼하게 뭉쳐 판정자가 그 끝을 '레일을 쥔 주먹'으로 읽는다. 천 소매는 끝이 가늘어지며 솟아 손으로 읽히지 않는다(PROGRESS 2026-11-28)
 export const clothOn = () => !!(typeof window !== 'undefined' && window.__clothOpt && window.__clothOpt.on);
 function* clothSleeveGeo(kind, rElbow, rWrist, seed) {
   const over = (typeof window !== 'undefined' && window.__clothOpt) || {};
   if (!clothOn()) return sleeveGeo(rElbow, rWrist, seed);
   // cuff: 손목 쪽 끝을 바탕 반지름보다 조인 만큼(팔뚝은 장갑 소맷부리를 감싼 소맷부리 4.6 cm. 조이지 않으면 처진 천 끝에서 나팔처럼 벌어졌다, 살펴보기 g1)
-  const S = kind === 'fore' ? { L: FORE, bE: 0.042, bW: 0.031, cuff: -0.010 } : { L: UPPER, bE: 0.050, bW: 0.044, cuff: 0 };
+  const S = kind === 'fore' ? { L: FORE, bE: ARM_R.elbow, bW: ARM_R.wrist, cuff: -0.010 } : { L: UPPER, bE: 0.050, bW: 0.044, cuff: 0 };
   const rE = rElbow + 0.004 + (over[kind + 'Grow'] ?? 0), rW = rWrist + 0.006 + (over[kind + 'Grow'] ?? 0) + (over[kind + 'Cuff'] ?? S.cuff);
   const rRest = (t) => (rE + (rW - rE) * Math.pow(t, 0.8)) * (1 + 0.07 * Math.exp(-Math.pow((t - 0.22) / 0.18, 2)));
-  const gloveIn = (s) => { let r = 0; for (let k = 0; k <= 8; k++) r = Math.max(r, cuffOuter(CUFF_PIVOT + (RIDE_MAX * k) / 8 + s)); return r; };
   const rBody = (t) => S.bE + (S.bW - S.bE) * t;
   const sim = yield* simTube({ L: S.L, rRest, rBody, seed, ...over });
   const g = new THREE.CylinderGeometry(1, 1, 1, 120, 110, true); g.translate(0, 0.5, 0);
   const { pos, shade } = tubeToPositions(sim, 120, 110);
-  if (kind === 'fore' && !over.noDrapeCuff) {
-    // 소맷부리 위에 얹기: 천 두께(2.5 mm)만큼 띄운 소맷부리와 부드러운 최대값(폭 3 mm)을 잡는다. 올린 만큼 골 그늘을 걷는다(팽팽하게 얹힌 천)
-    const TH = 0.0025, K = 0.003;
-    for (let i = 0; i < shade.length; i++) {
-      const x = pos[i * 3], z = pos[i * 3 + 2], r = Math.hypot(x, z), rg = gloveIn((1 - pos[i * 3 + 1]) * S.L);
-      if (rg <= 0 || r < 1e-6) continue;
-      const rc = rg + TH, rn = 0.5 * (r + rc + Math.sqrt((r - rc) * (r - rc) + K * K));
-      if (rn - r < 1e-5) continue;
-      pos[i * 3] = (x / r) * rn; pos[i * 3 + 2] = (z / r) * rn;
-      shade[i] += (1 - shade[i]) * Math.min(1, (rn - r) / 0.003);
-    }
-  }
   const p = g.attributes.position, col = new Float32Array(p.count * 3);
   // 솔기: 팔 바깥쪽을 따라 박음질한 두 겹 솔기(폭 6 mm, 2 mm 솟음)와 양옆 박음질 골. 천이 접힌 자리를 그대로 따라간다
   const aSeam = (seed * 1.7) % (Math.PI * 2) - Math.PI;
@@ -463,15 +446,14 @@ const smooth01 = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * 
 // 화면 아래 절반을 덮는 형체 없는 덩어리', '어깨로 이어지지 않는 원통 끝의 작은 덩어리 손'). 이제 팔꿈치는 두 마디 길이가 정한다.
 // 가슴 카메라는 어깨 관절보다 8 cm 아래, 10 cm 앞이다(materials.js 몸 모형의 어깨 구와 같은 자리). 위팔 0.31 m, 팔뚝 0.27 m(재킷 포함)
 export const SHOULDER_J = { R: V(0.19, 0.08, 0.10), L: V(-0.19, 0.08, 0.10) };
-const UPPER = 0.31, FORE = 0.27, REACH = (UPPER + FORE) * 0.985;
+const UPPER = 0.31, FORE = FORE_LEN, REACH = (UPPER + FORE) * 0.985;
 // 소매가 말려 올라감(장갑 묶음, 2026-11-25): 팔을 앞으로 뻗을수록 소매 끝이 팔꿈치 쪽으로 물러나 장갑 소맷부리가 드러난다.
 // 소매 천은 어깨와 몸통에 걸려 있어, 손이 어깨에서 멀어지면 남는 길이가 줄어든다. 실제 어깨 관절(가상 어깨가 아니다)에서 손목까지가
 // 팔 길이의 0.8배 아래면 그대로(손목 뒤 4.2 cm), 1배를 넘으면 RIDE_MAX만큼 더 물러난다(권총 쏘기와 짚기. 소총 받침팔은 update에서 뺀다).
 // 그 전에는 소매 끝이 자세와 상관없이 손목 뒤 4.2 cm였다. 가슴 카메라는 뻗은 팔뚝을 거의 길이 방향(시선과 약 18°)으로 보므로
 // 반지름 5.6 cm의 소매 끝이 손을 덮었고, 화면의 '손'은 소매 끝이었다(_vmcover: 권총 장면 소매 19.5%, 장갑 0.07%).
 // 장갑 소맷부리(hands.js)는 손목 뒤 12 cm까지라 다 물러나도 틈이 없다. 물러나 드러나는 자리(손목 축 뒤 0.2~3.4 cm)에 조임 띠가 있다.
-// 5.5 cm 물렸을 때는 무늬 없는 소맷부리 5 cm가 드러나 '손 옆의 원통'으로 읽혔다(A/B 105)
-const RIDE_MAX = 0.035;
+// 5.5 cm 물렸을 때는 무늬 없는 소맷부리 5 cm가 드러나 '손 옆의 원통'으로 읽혔다(A/B 105). RIDE_MAX(3.5 cm)는 hands.js에 있다(소맷부리가 그 범위의 팔 안에 지어진다)
 const sleeveRide = (shoulder, wrist) => RIDE_MAX * smooth01((shoulder.distanceTo(wrist) / (UPPER + FORE) - 0.8) / 0.2);
 // 장갑 소맷부리 뼈(hands.js 16번)를 팔뚝 방향으로 돌린다(장갑 묶음 2차, 2026-11-25). 손에 붙은 단단한 소맷부리는 손목이 꺾이면(검사 (소2)는 90°까지)
 // 소매 밖으로 비스듬히 튀어나왔고, 그 평평한 끝면이 '장갑 끝과 조준경 사이의 무늬 없는 원판'으로 보였다(A/B 105, 판정 넷 모두)

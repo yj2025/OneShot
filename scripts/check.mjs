@@ -213,6 +213,9 @@ async function main() {
   //  다섯 장면(소총 재장전, 권총 재장전, 소총 낮춤 가만히, 파쿠르 짚기, 피격)의 프레임마다 뷰모델을 색칠해 렌즈·센서 효과 없이 그리고
   //   (소1) 소매와 장갑의 안쪽 뒷면이 화면의 0.05% 이하다
   //   (소2) 그린 팔뚝 축과 장갑 축(손바닥 → 소맷부리)이 벌어진 각이 두 손 모두 90° 이하다(사람 손목은 굽힘 80°, 젖힘 70°, 옆으로 20~40°까지 꺾인다)
+  //   (소3) 장갑 소맷부리가 팔뚝 소매를 뚫고 나오지 않는다(소맷부리 묶음, 2026-11-28). 천 소매는 윗면이 팔에 얹혀 손목 쪽으로 가늘어지는데,
+  //        그보다 굵은 소맷부리가 천을 2~3 mm 뚫고 나와 A/B 111에서 '소매 위의 검은 점'으로 읽혔다. 소맷부리 쪽 장갑 꼭짓점(묶음 자세 z ≥ 0.030)을
+  //        소매 좌표(길이, 각)로 옮겨 그 자리의 소매 겉면보다 0.3 mm 안쪽까지 오는 것을 센다. 두 손 모두 0개여야 한다
   //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=sleeve 이면 이 검사만 돈다
   async function sleeveChecks() {
     const sharp = (await import('sharp')).default;
@@ -247,7 +250,31 @@ async function main() {
           const back = hand.localToWorld(hand.position.clone().set(0, 0, cuff + 0.1)).sub(w).normalize();
           return deg(back, elbow.clone().sub(w).normalize());
         };
-        return { L: one(vm.handL, vm.cuffL ?? 0.042, vm.elbowW[1]), R: one(vm.handR, 0.042, vm.elbowW[0]) };
+        // (소3): 소맷부리 쪽 장갑 꼭짓점이 팔뚝 소매(120 × 110 관) 겉면 밖으로 나온 수
+        const M = vm.foreL.matrixWorld.constructor, p = vm.foreL.position.clone();
+        let poke = 0, out = 0;
+        for (const [hand, fore] of [[vm.handL, vm.foreL], [vm.handR, vm.foreR]]) {
+          if (!hand || !fore || !fore.visible) continue;
+          const sp = fore.geometry.attributes.position, COLS = 120, ROWS = 110;
+          if (sp.count !== (COLS + 1) * (ROWS + 1)) continue;
+          fore.updateMatrixWorld(true); const inv = new M().copy(fore.matrixWorld).invert();
+          const rs = (x, y) => Math.hypot(sp.getX(y * (COLS + 1) + x), sp.getZ(y * (COLS + 1) + x));
+          const gl = []; hand.traverse((o) => { if (o.isMesh && o.material && o.material.name === 'glove' && o.visible && o.name !== 'sleevecheck-back') gl.push(o); });
+          for (const m of gl) {
+            m.updateMatrixWorld(true);
+            const pos = m.geometry.attributes.position;
+            for (let i = 0; i < pos.count; i++) {
+              if (pos.getZ(i) < 0.030) continue;
+              m.getVertexPosition(i, p); p.applyMatrix4(m.matrixWorld).applyMatrix4(inv);
+              if (p.y < 0.01 || p.y > 0.99) continue;
+              const r = Math.hypot(p.x, p.z), u = ((Math.atan2(p.x, p.z) / (Math.PI * 2)) % 1 + 1) % 1;
+              const fx = u * COLS, x0 = Math.floor(fx) % COLS, tx = fx - Math.floor(fx), fy = (1 - p.y) * ROWS, y0 = Math.min(ROWS - 1, Math.floor(fy)), ty = fy - y0;
+              const R = (rs(x0, y0) * (1 - tx) + rs(x0 + 1, y0) * tx) * (1 - ty) + (rs(x0, y0 + 1) * (1 - tx) + rs(x0 + 1, y0 + 1) * tx) * ty;
+              if (r > R - 0.0003) { poke++; out = Math.max(out, r - R); }
+            }
+          }
+        }
+        return { L: one(vm.handL, vm.cuffL ?? 0.042, vm.elbowW[1]), R: one(vm.handR, 0.042, vm.elbowW[0]), poke, out };
       });
       return { inside: inside / px * 100, ...geo, png };
     };
@@ -258,16 +285,18 @@ async function main() {
       { name: '파쿠르 짚기', q: 'vp=1.92,-15.4,-1.5708,-0.12', settle: 156, frames: 70, every: 2, at: { 4: ['down', 'Space'], 7: ['up', 'Space'], 13: ['down', 'Space'], 16: ['up', 'Space'] } },
       { name: '피격', q: 'view=8', settle: 0, hit: true, frames: 40, every: 2, at: {} },
     ];
-    const res = [];
+    // (소3)은 꺼 둔 천 소매를 켠 페이지(window.__clothOpt = { on: true })에서도 잰다. 기본 소매(함수 소매, 반지름 5 cm 넘음)만 재면
+    // 얇은 소맷부리가 늘 그 안에 들어 검사가 아무것도 지키지 못한다(2026-11-28 천 소매를 다시 끔)
+    const runCases = async (cloth) => { const res = [];
     for (const c of CASES) {
-      const g = await openGame(L.context, `test=1&clock=manual&seed=11&${c.q}`), Q = g.page; await clickStart(Q);
+      const g = await openGame(L.context, `test=1&clock=manual&seed=11&${c.q}`, cloth ? { init: [(o) => { window.__clothOpt = o; }, cloth] } : {}), Q = g.page; await clickStart(Q);
       const stepQ = (k) => Q.evaluate((m) => window.__bc.step(m), k);
       if (c.settle) await stepQ(c.settle);
       if (c.pistol) { await Q.keyboard.down('Digit2'); await stepQ(2); await Q.keyboard.up('Digit2'); await stepQ(60); }
       let hit = !c.hit;
       for (let i = 0; i < 1500 && !hit; i++) hit = (await stepQ(1)).playerHits > 0;
       await paint(Q);
-      let worst = { inside: 0, f: -1 }, bendL = 0, bendR = 0;
+      let worst = { inside: 0, f: -1 }, bendL = 0, bendR = 0, poke = { n: 0, out: 0, f: -1 };
       for (let f = 0; f <= c.frames; f++) {
         const a = c.at[f]; if (a) await (a[0] === 'down' ? Q.keyboard.down(a[1]) : Q.keyboard.up(a[1]));
         await stepQ(1);
@@ -275,15 +304,21 @@ async function main() {
         const s = await sample(Q);
         if (s.inside > worst.inside) { worst = { inside: s.inside, f }; if (process.env.SLEEVE_PNG) { fs.mkdirSync(process.env.SLEEVE_PNG, { recursive: true }); fs.writeFileSync(path.join(process.env.SLEEVE_PNG, `${c.name}.png`), s.png); } }   // 살펴보기용: 가장 많이 보인 프레임
         bendL = Math.max(bendL, s.L); bendR = Math.max(bendR, s.R);
+        if (s.poke > poke.n) poke = { n: s.poke, out: s.out, f };
       }
       extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
-      res.push({ name: c.name, hit, worst, bendL, bendR });
+      res.push({ name: c.name, hit, worst, bendL, bendR, poke });
     }
+    return res; };
+    const res = await runCases(null), resC = await runCases({ on: true });
     const ok1 = res.every((r) => r.hit && r.worst.inside <= 0.05), ok2 = res.every((r) => r.hit && r.bendL <= 90 && r.bendR <= 90);
+    const ok3 = [...res, ...resC].every((r) => r.hit && r.poke.n === 0);
+    const pokeTxt = (rs) => rs.map((r) => `${r.name} ${r.poke.n}개${r.poke.n ? `(f${r.poke.f}, 최대 ${(r.poke.out * 1000).toFixed(1)} mm 밖)` : ''}`).join(', ');
     rec('(소1) 소매와 장갑의 안쪽이 화면에 보이지 않는다(0.05% 이하)', ok1,
       res.map((r) => `${r.name} ${r.hit ? `최대 ${r.worst.inside.toFixed(3)}%${r.worst.f >= 0 ? `(f${r.worst.f})` : ''}` : '피격이 일어나지 않음'}`).join(', '));
     rec('(소2) 손목이 사람 손목보다 크게 꺾이지 않는다(팔뚝 축과 장갑 축 90° 이하)', ok2,
       res.map((r) => `${r.name} 왼손 ${r.bendL.toFixed(1)}° 오른손 ${r.bendR.toFixed(1)}°`).join(', '));
+    rec('(소3) 장갑 소맷부리가 팔뚝 소매를 뚫고 나오지 않는다(꼭짓점 0개)', ok3, `기본 소매: ${pokeTxt(res)} / 천 소매(켬): ${pokeTxt(resC)}`);
   }
   // (받1)(받2) 소총 받침손(왼손)이 실제 쥐는 법으로, 사람 팔이 닿는 자리를 쥔다(왼손 파지법 묶음, 2026-11-24. 사용자 플레이 기록 '총기 파지법이 이상함, 왼손 위치').
   //  이전 빌드는 핸드가드 윗면을 위에서 덮어 쥐었고(손등이 위, 손가락이 윗면을 넘어 오른쪽 옆으로), 손목이 왼쪽 어깨 관절에서 0.72~0.76 m였다(docs/grip-research.md).
@@ -1316,7 +1351,7 @@ async function main() {
       block: [0.20, 0.40], ceiling: [0.45, 0.85],                                        // 콘크리트 블록, 때 탄 천장 타일
     };
     const TABLE = { polymer: 0.035, steel: 0.045, scopeBody: 0.030, tan: 0.070, sleeve: 0.045 };   // weapons.js 재질 표
-    const GLOVE = { knit: 0.030, leather: 0.0186, rubber: 0.015, neoprene: 0.0258, strap: 0.0375 };   // 장갑의 판(hands.js GLOVE_PANELS의 사본)
+    const GLOVE = { knit: 0.030, leather: 0.0186, rubber: 0.026, neoprene: 0.0258, strap: 0.0375 };   // 장갑의 판(hands.js GLOVE_PANELS의 사본)
     const MATS = Object.keys(TABLE), PANELS = Object.keys(GLOVE);
     for (const p of PANELS) TABLE['glove.' + p] = GLOVE[p];
     const GLOVE_FABRIC = ['knit', 'neoprene', 'strap'];   // 천 판(정반사 없음). 합성 가죽과 고무는 매끈한 판이라 ③에서 빠진다

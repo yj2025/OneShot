@@ -59,7 +59,13 @@ export function* simTube(o) {
       Q[k] = P[k] + V[k] * dt; Q[k + 1] = P[k + 1] + V[k + 1] * dt; Q[k + 2] = P[k + 2] + V[k + 2] * dt;
     }
     for (let it = 0; it < iters; it++) {
-      for (let c = 0; c < nC; c++) {
+      // 풀이 순서를 반복마다 뒤집는다(2026-11-28). 제약은 고리마다 둘레의 한 방향(j가 커지는 쪽)으로 쌓여 있어, 늘 그 순서로 하나씩 풀 때(가우스-자이델) 팔꿈치 쪽 절반의 천이 한 덩어리로 감기는 큰 S자 꼬임이 됐다
+      // (A/B 114 판정의 '꼬인 밧줄, 꽈배기, 비튼 수건'). 다른 값은 그대로 두고 순서만 번갈아 푸니 꼬임이 사라지고 접힘이 불규칙해졌다(살펴보기 out/dev/cuff/look2 F).
+      // 고정된 순서에서는 고친 값이 늘 둘레의 같은 쪽으로 먼저 번져 좌굴이 한 방향으로 감기는 것으로 본다(추정). 팔꿈치 쪽 남는 천과 부풂을 줄인 시도(look1 B~D, look2 G·I)는 고른 사선 띠를 만들었다.
+      // 그래도 끝 A/B 115(9–30)에서 판정자는 연속 프레임 몇 묶음에서 '같은 간격의 나선'을 적었다. 정지 화면에서 진 근거는 꼬임보다 소매 끝(고깔처럼 솟아 손이 없다)이었다
+      const rev = it & 1;
+      for (let cc = 0; cc < nC; cc++) {
+        const c = rev ? nC - 1 - cc : cc;
         const na = cA[c * 2], nb = cA[c * 2 + 1], a = na * 3, b = nb * 3, wa = W[na], wb = W[nb];
         const dx = Q[b] - Q[a], dy = Q[b + 1] - Q[a + 1], dz = Q[b + 2] - Q[a + 2];
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-9, e = ((d - cR[c]) / d) * cK[c] / (wa + wb);

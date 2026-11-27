@@ -75,8 +75,10 @@ export async function launch({ width = 1280, height = 720, vsync = false, channe
   return { ...last, context };
 }
 
-export async function openGame(context, query, { onConsoleError, onExternal } = {}) {
+// init: [함수, 값] — 페이지 스크립트보다 먼저 돌린다(예: 천 소매를 켠 페이지, window.__clothOpt)
+export async function openGame(context, query, { onConsoleError, onExternal, init } = {}) {
   const page = await context.newPage();
+  if (init) await page.addInitScript(init[0], init[1]);
   const errors = [];
   const external = [];
   page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); onConsoleError?.(m.text()); } });

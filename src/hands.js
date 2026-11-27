@@ -136,33 +136,35 @@ const rInter = (a, b, r) => { const x = a + r, y = b + r; return Math.hypot(Math
 //  고무 보호대: 손허리손가락 관절(MCP) 위 마디마다 솟은 혹(3~4 mm)과 그 사이 다리, 첫 마디 손등의 덧댄 패드, 엄지 첫 마디 패드
 //  손목: 소맷부리(네오프렌)는 손목 뒤 12 cm까지 가고(소매가 말려 올라가도 틈이 없다, weapons.js sleeveRide), 손목 축(CUFF_PIVOT) 뒤는
 //        손이 아니라 팔뚝을 따라 굽는다(소맷부리 뼈 16, weapons.js aimCuff). 끝은 둥글게 닫는다.
-//        손목 축 바로 뒤를 두르는 조임 띠(벨크로, 폭 3.2 cm, 두께 2.6 mm)와 손등 바깥쪽의 당김 고리(고무)가 손목 경계를 만든다.
+//        손목 축 바로 뒤를 두르는 조임 띠(벨크로, 폭 3.2 cm, 두께 2 mm)와 손등 바깥쪽의 당김 고리(고무, 띠 위로 1.4 mm)가 손목 경계를 만든다.
 //        소매가 말려 올라가 드러나는 자리가 이 띠다(무늬 없는 소맷부리가 드러나면 '원통'으로 읽혔다, A/B 105)
 const SHAFT = 0.88;
 export const CUFF_END = 0.12, CUFF_PIVOT = 0.042;
-const STRAP = { z: 0.060, half: 0.016, t: 0.0026 };
-// 소맷부리 단면(타원)의 가로·세로 반지름과 팔꿈치 쪽으로 벌어지는 비(손 좌표 z)
-const CUFF_RX = 0.0315, CUFF_RY = 0.0235;
-const cuffFlare = (pz) => 1 + 0.12 * Math.max(0, Math.min(1, (pz - 0.02) / 0.05)) + 0.06 * Math.max(0, Math.min(1, (pz - 0.07) / 0.035));
-// 소맷부리 조립(소맷부리, 조임 띠, 당김 고리)이 손목 축에서 가장 멀리 나오는 거리(손 좌표 z, 팔꿈치 쪽 +). 0이면 그 자리에 소맷부리가 없다.
-//  천 소매(weapons.js clothSleeveGeo)가 속에 든 소맷부리를 덮게 천 속의 몸으로 쓴다(장갑 묶음, 2026-11-26)
-export function cuffOuter(pz) {
-  if (pz < -0.004 || pz > CUFF_END) return 0;
-  let r = CUFF_RX * cuffFlare(pz) + 0.002;   // 단면 가운데가 손목 축에서 1~2 mm 비켜 있다
-  if (Math.abs(pz - STRAP.z) <= STRAP.half) r += STRAP.t;
-  if (Math.abs(pz - (STRAP.z - 0.004)) <= 0.0155) r += 0.0026;   // 당김 고리(띠 위로 2.5 mm)
-  return r;
-}
+// 팔뚝(2026-11-28): 천 소매(weapons.js clothSleeveGeo)가 얹히는 몸이자 장갑 소맷부리가 들어가는 팔이다. 반지름은 소매 끝(손목 쪽)에서 ARM_R.wrist,
+//  팔꿈치에서 ARM_R.elbow로 곧게 굵어지고, 천은 그 위 2.5 mm에 얹힌다(cloth.js h). 소매 끝은 손목 축(CUFF_PIVOT)에서 팔꿈치 쪽으로 0~RIDE_MAX 물러난다
+//  (weapons.js sleeveRide). 팔과 소맷부리의 굵기가 두 파일에 따로 있을 때는 소맷부리(가로 3.3~3.7 cm에 띠 2.6 mm)가 팔(3.1 cm)보다 굵어,
+//  팔에 얹혀 가늘어지는 천을 소맷부리가 뚫고 나왔다(A/B 111의 '소매 위 검은 점'). 천을 소맷부리에 맞추면 가늘어짐을 잃었다(112 나선, 113 혹)
+export const ARM_R = { wrist: 0.031, elbow: 0.042 }, FORE_LEN = 0.27, RIDE_MAX = 0.035;
+// 손 좌표 z(손목 축 뒤) 자리에서 소맷부리가 쓸 수 있는 팔의 반지름: 소매 끝이 0~RIDE_MAX 어디에 있어도 그 자리의 팔이다(가장 많이 물러났을 때가 가장 가늘다)
+export const armRoom = (pz) => ARM_R.wrist + ((ARM_R.elbow - ARM_R.wrist) * Math.max(0, pz - CUFF_PIVOT - RIDE_MAX)) / (FORE_LEN - RIDE_MAX);
+const STRAP = { z: 0.060, half: 0.016, t: 0.0020 };
+// 소맷부리 단면(타원)의 가로 반지름(손 좌표 z)과 세로 ÷ 가로. 손목 축 뒤에서는 띠를 두른 바깥(가로 + 띠 + 가운데 비킴 0.2 mm)이
+//  팔(armRoom) 위 CUFF_FIT 안에 든다. 천은 팔 위 2.5 mm에 얹히므로 그만큼이 틈이다. 손목 축 앞(손바닥 쪽)은 소매 밖이라 조금 넓다
+const CUFF_FIT = 0.0005, CUFF_RY_K = 0.76;
+const cuffRx = (pz) => {
+  const back = armRoom(Math.max(pz, CUFF_PIVOT)) + CUFF_FIT - STRAP.t - 0.0002;
+  return back + 0.0012 * Math.max(0, Math.min(1, (0.03 - pz) / 0.03));
+};
 // 장갑의 판 재질 표(2026-11-27): weapons.js 재질 표의 장갑 줄을 판으로 나눈 것이다. 검사 (l) ②③이 판마다 이 값과 견준다(check.mjs에 사본이 있다).
 //  반사율은 선형 값이다. 재질 glove의 색(weapons.js GLOVE_HEX)이 손등 천이고, 정점 색은 그 판의 반사율 ÷ 손등 천이다.
 //  gloss는 매끈한 유전체(materials.js aGloss: 거칠기 0.52, F0 0.04)이고, 0이면 섬유의 결 반사만 있는 천이다. 순서가 정점의 판 번호(aPanel)다.
 //  값은 2026-11-25 장갑 묶음이 손등 천의 배수로 정한 것(가죽 0.62, 고무 0.5, 네오프렌 0.86, 벨크로 띠 1.25)을 그대로 옮겼다.
 //  실측(Unity 'Dark Dielectric Materials'의 sRGB 값을 선형으로): 검은 가죽 1.7~1.9%, 거친 검은 고무 2.2~3.2%(Filament 문서의 고무 3.6%).
-//  고무는 실측 범위 밑이다. 화면이 바뀌므로 화면 평가가 있는 묶음에서 옮긴다(BACKLOG '총과 손')
+//  고무는 1.5%로 실측 범위 밑이었고, 2026-11-28 소맷부리 묶음에서 범위 안(2.6%)으로 옮겼다
 export const GLOVE_PANELS = [
   { key: 'knit', albedo: 0.030, gloss: 0 },       // 손등 천(검은 합성섬유 니트)
   { key: 'leather', albedo: 0.0186, gloss: 1 },   // 합성 가죽(손바닥, 손가락 안쪽, 손끝)
-  { key: 'rubber', albedo: 0.015, gloss: 1 },     // 고무(마디 보호대, 손등·엄지 패드, 당김 고리)
+  { key: 'rubber', albedo: 0.026, gloss: 1 },     // 고무(마디 보호대, 손등·엄지 패드, 당김 고리)
   { key: 'neoprene', albedo: 0.0258, gloss: 0 },  // 네오프렌(소맷부리. 겉은 저지 천)
   { key: 'strap', albedo: 0.0375, gloss: 0 },     // 벨크로 고리 천(조임 띠)
 ];
@@ -191,23 +193,25 @@ function handField(J) {
   const cuffA = V(0, -0.002, -0.004), cuffB = V(0, -0.001, CUFF_END);
   const cuffEll = (pz) => {
     const t = Math.max(0, Math.min(1, (pz - cuffA.z) / (cuffB.z - cuffA.z)));
-    const flare = cuffFlare(pz);
-    return { rx: CUFF_RX * flare, ry: CUFF_RY * flare, cy: cuffA.y + (cuffB.y - cuffA.y) * t };
+    const rx = cuffRx(pz);
+    return { rx, ry: rx * CUFF_RY_K, cy: cuffA.y + (cuffB.y - cuffA.y) * t };
   };
   const ellSide = (px, py, pz, grow) => { const E = cuffEll(pz), rx = E.rx + grow, ry = E.ry + grow; return (Math.sqrt((px / rx) ** 2 + ((py - E.cy) / ry) ** 2) - 1) * Math.min(rx, ry); };
   // 팔꿈치 쪽 끝은 반지름 1.2 cm로 둥글게 닫는다. 평평한 끝면은 소매 밖으로 나오면 '무늬 없는 원판'으로 보였다(A/B 105)
   const sdCuff = (px, py, pz) => rInter(ellSide(px, py, pz, 0), Math.max(cuffA.z - pz, pz - cuffB.z), pz > 0.06 ? 0.012 : 0.0005);
   const sdStrap = (px, py, pz) => rInter(ellSide(px, py, pz, STRAP.t), Math.abs(pz - STRAP.z) - STRAP.half, 0.0011);
-  // 당김 고리: 손등 바깥쪽(새끼 쪽 +X, 왼손은 거울) 띠 위의 납작한 고무판. 띠의 손 쪽 가장자리보다 몇 mm 더 나온다
+  // 당김 고리: 손등 바깥쪽(새끼 쪽 +X, 왼손은 거울) 띠 위의 고무판(두께 TAB_T). 띠의 손 쪽 가장자리보다 몇 mm 더 나온다.
+  //  띠 겉면을 따라 휜다(띠 바깥 TAB_T 껍질을 고리 자리로 자름). 평평한 판은 폭 2.1 cm의 모서리가 휜 띠에서 약 2 mm 떠서(계산), 얇게 하면 띠 위에 뜬 판이 된다
+  const TAB_T = 0.0014;
   const tab = (() => {
     const E = cuffEll(STRAP.z), th = 1.0, rx = E.rx + STRAP.t, ry = E.ry + STRAP.t;
     const n = V(Math.cos(th) / rx, Math.sin(th) / ry, 0).normalize(), t = V(-n.y, n.x, 0);
-    return { c: V(Math.cos(th) * rx, E.cy + Math.sin(th) * ry, STRAP.z - 0.004).addScaledVector(n, 0.0012), n, t, h: V(0.0105, 0.0013, 0.0155) };
+    return { c: V(Math.cos(th) * rx, E.cy + Math.sin(th) * ry, STRAP.z - 0.004), n, t, h: V(0.0105, 0, 0.0155) };
   })();
   const sdTab = (px, py, pz) => {
-    const dx = px - tab.c.x, dy = py - tab.c.y, dz = pz - tab.c.z;
-    const a = Math.abs(dx * tab.t.x + dy * tab.t.y) - tab.h.x + 0.001, b = Math.abs(dx * tab.n.x + dy * tab.n.y) - tab.h.y + 0.001, c = Math.abs(dz) - tab.h.z + 0.001;
-    return Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(c, 0)) + Math.min(Math.max(a, b, c), 0) - 0.001;
+    const dx = px - tab.c.x, dy = py - tab.c.y;
+    const a = Math.abs(dx * tab.t.x + dy * tab.t.y) - tab.h.x, b = -(dx * tab.n.x + dy * tab.n.y) - 0.004, c = Math.abs(pz - tab.c.z) - tab.h.z;
+    return rInter(rInter(Math.max(ellSide(px, py, pz, STRAP.t + TAB_T), b), a, 0.0006), c, 0.0006);
   };
   const pads = [
     { c: V(0.0005, -0.0085, -0.058), r: V(0.034, 0.0115, 0.032) },   // 손바닥 가운데
