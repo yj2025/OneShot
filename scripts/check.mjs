@@ -1299,9 +1299,13 @@ async function main() {
   //  A/B 43과 critic 31의 '형광등 아래 흰 석고 모형', '올리브색을 잃은 소매'. 원인은 둘레의 벽과 바닥이 실제의 절반쯤으로 어두웠던 것과 천의 거친 정반사였다)
   //  옛 (l)은 '뷰모델 밝기 ÷ 둘레 밝기'를 봐서 형광등까지의 거리가 다르면 재질이 맞아도 실패했다(가까운 바닥). 이제 빛을 지운 값만 본다.
   //  ① 레벨 실내 재질의 반사율(__bc.levelAlbedo(): 텍스처 평균 × 색, 선형 휘도)이 아래 실제 재료의 범위 안. level.js의 반사율 표와 따로 적어 둔다
-  //  ② 시점 여섯 곳에서 뷰모델 재질의 확산 실효 반사율(정반사·결 반사·환경 반사·닳은 모서리를 끄고 흰 종이로 나눈 중앙값)이 재질 표(weapons.js)의 ±25% 안.
-  //     장갑은 표의 값이 손등 천의 값이고 메시에 가죽 손바닥(×0.62)·고무 보호대(×0.5)·소맷부리(×0.86)·조임 띠(×1.25)·틈 그늘이 정점 색으로 들어가 표보다 조금 낮게 나온다
-  //  ③ 천(장갑, 소매)의 전체 실효 반사율이 표의 1.3배 이하(천에는 정반사가 없고 결 반사만 있다. 총은 정반사에 맺히는 등과 창 때문에 표와 비교하지 않고, 위쪽은 (k)가 본다)
+  //  ② 시점 여섯 곳에서 뷰모델 재질의 확산 실효 반사율(정반사·결 반사·환경 반사·닳은 모서리와 장갑의 매끈한 판의 정반사를 끄고 흰 종이로 나눈 중앙값)이 재질 표(weapons.js)의 ±25% 안.
+  //     장갑은 판마다(hands.js GLOVE_PANELS: 손등 천, 합성 가죽, 고무, 네오프렌, 벨크로 띠) 제 반사율과 견준다(2026-11-27, 사용자 결정 '(가) 판별 표 값').
+  //     판은 정점의 판 번호(aPanel)로 고르고, 소매에 덮인 판도 재도록 장갑만 그린다(solo. 실효 반사율은 같은 빛의 흰 종이로 나눈 값이라 다른 부품을 숨겨도 재질의 응답은 같다).
+  //     그 전에는 장갑 값이 손등 천 하나뿐이라 보이는 판의 섞임을 쟀다. 소매가 손을 덮으면 0.78, 천 소매로 손이 드러나면 0.59였다.
+  //     매끈한 판의 정반사(materials.js BC_GLOSSON)는 specularIntensity를 보지 않아 spec: 0으로 꺼지지 않으므로 gloss: 0으로 끈다
+  //  ③ 천(소매, 장갑의 손등 천·네오프렌·벨크로 띠)의 전체 실효 반사율이 표의 1.3배 이하(천에는 정반사가 없고 결 반사만 있다. 총과 장갑의 매끈한 판(합성 가죽, 고무)은
+  //     정반사에 맺히는 등과 창 때문에 표와 비교하지 않고, 위쪽은 (k)가 본다)
   //  ④ 소매 채도가 확산만 그린 같은 소매의 0.8배 이상. 고치기 전 빌드(51268bb = ca642c4의 게임 + 측정 API)에서 ①과 ③이 실패하는 것을 먼저 확인했다
   {
     const RANGE = { // 실제 재료의 확산 반사율(선형)
@@ -1311,8 +1315,12 @@ async function main() {
       cardboard: [0.15, 0.40], cardboardB: [0.15, 0.40], cardboardC: [0.15, 0.40],      // 골판지(젖거나 때 묻은 것 0.15~0.25)
       block: [0.20, 0.40], ceiling: [0.45, 0.85],                                        // 콘크리트 블록, 때 탄 천장 타일
     };
-    const TABLE = { polymer: 0.035, steel: 0.045, scopeBody: 0.030, tan: 0.070, glove: 0.030, sleeve: 0.045 };   // weapons.js 재질 표
-    const MATS = Object.keys(TABLE), FABRIC = ['glove', 'sleeve'];
+    const TABLE = { polymer: 0.035, steel: 0.045, scopeBody: 0.030, tan: 0.070, sleeve: 0.045 };   // weapons.js 재질 표
+    const GLOVE = { knit: 0.030, leather: 0.0186, rubber: 0.015, neoprene: 0.0258, strap: 0.0375 };   // 장갑의 판(hands.js GLOVE_PANELS의 사본)
+    const MATS = Object.keys(TABLE), PANELS = Object.keys(GLOVE);
+    for (const p of PANELS) TABLE['glove.' + p] = GLOVE[p];
+    const GLOVE_FABRIC = ['knit', 'neoprene', 'strap'];   // 천 판(정반사 없음). 합성 가죽과 고무는 매끈한 판이라 ③에서 빠진다
+    const ALL = Object.keys(TABLE), FABRIC = ['sleeve', ...GLOVE_FABRIC.map((p) => 'glove.' + p)];
     const sat = (c) => (c && c.every((x) => x > 0) ? 1 - Math.min(...c) / Math.max(...c) : 0);
     let albedo = null;
     const rows = [];
@@ -1320,16 +1328,25 @@ async function main() {
       const q = await openGame(L.context, `test=1&clock=manual&seed=11&view=${v}`);
       const Q = q.page; await clickStart(Q);
       await Q.evaluate(() => window.__bc.step(90));
-      const o = await Q.evaluate((mats) => {
+      const o = await Q.evaluate(([mats, panels, fabric]) => {
         const b = window.__bc; if (!b.vmLight || !b.vmMat) return null;
         const seen = (r) => r.refl.all.n >= 100;
+        const meas = (t) => {
+          for (const m of mats) { const r = b.vmLight({ only: m }); t[m] = seen(r) ? { p50: r.refl.all.p50, rgb: r.rgb } : null; }
+        };
+        // 장갑의 판. 판 고르기를 모르는 빌드는 장갑 전체를 돌려주므로 결과의 panel이 고른 판일 때만 받는다.
+        //  ②(확산): 장갑만 그려(solo) 소매에 덮인 판까지 모두 잰다. 확산은 보는 각에 따라 바뀌지 않는다. 화면 해상도 그대로 잰다(scale 1):
+        //     반으로 줄이면 고무 판(마디 보호대, 패드, 당김 고리)이 어느 시점에서도 100화소가 안 된다(최대 93, 2026-11-27)
+        //  ③(전체): 게임에서 보이는 화소만 잰다(다른 재질과 같은 해상도와 문턱). 장갑만 그리면 소매와 총에 가려 있던 면이 스치는 각으로 드러나
+        //     결 반사가 커진다(문간 시점에서 손등 천 1.38, 2026-11-27). 어느 시점에서도 보이지 않는 판은 ③에서 건너뛴다(그 판이 잴 수 있는지는 ②가 본다)
+        const pan = (t, p, o) => { const r = b.vmLight({ only: 'glove', panel: p, ...o }); t['glove.' + p] = r.panel === p && seen(r) ? { p50: r.refl.all.p50, rgb: r.rgb } : null; };
         const full = {}, diff = {};
-        for (const m of mats) { const r = b.vmLight({ only: m }); full[m] = seen(r) ? { p50: r.refl.all.p50, rgb: r.rgb } : null; }
-        b.vmMat({ spec: 0, env: 0, sheen: 0, finish: 0 });
-        try { for (const m of mats) { const r = b.vmLight({ only: m }); diff[m] = seen(r) ? { p50: r.refl.all.p50, rgb: r.rgb } : null; } }
-        finally { b.vmMat(null); }
+        meas(full);
+        for (const p of fabric) pan(full, p, {});
+        b.vmMat({ spec: 0, env: 0, sheen: 0, finish: 0, gloss: 0 });
+        try { meas(diff); for (const p of panels) pan(diff, p, { solo: true, scale: 1 }); } finally { b.vmMat(null); }
         return { full, diff, albedo: b.levelAlbedo ? b.levelAlbedo() : null };
-      }, MATS);
+      }, [MATS, PANELS, GLOVE_FABRIC]);
       extraErrors.push(...q.errors); extraExternal.push(...q.external);
       await Q.close();
       if (o && !albedo) albedo = o.albedo;
@@ -1346,25 +1363,26 @@ async function main() {
     }
     // ②③④ 뷰모델: 재질마다 시점별 비(측정 ÷ 표)의 최소·최대
     const span = {}, fab = {}, satBad = [];
-    for (const m of MATS) { span[m] = []; fab[m] = []; }
+    for (const m of ALL) { span[m] = []; fab[m] = []; }
     for (const r of rows) {
       if (!r.o) continue;
-      for (const m of MATS) {
+      for (const m of ALL) {
         if (r.o.diff[m]) span[m].push(r.o.diff[m].p50 / TABLE[m]);
         if (FABRIC.includes(m) && r.o.full[m]) fab[m].push(r.o.full[m].p50 / TABLE[m]);
       }
       const s = r.o.full.sleeve, s0 = r.o.diff.sleeve;
       if (s && s0 && sat(s.rgb) < 0.8 * sat(s0.rgb)) satBad.push(`${r.name} ${f2(sat(s.rgb))}/${f2(sat(s0.rgb))}`);
     }
-    const diffBad = MATS.filter((m) => !span[m].length || Math.min(...span[m]) < 0.75 || Math.max(...span[m]) > 1.25);
-    const fabBad = FABRIC.filter((m) => !fab[m].length || Math.max(...fab[m]) > 1.3);
+    const diffBad = ALL.filter((m) => !span[m].length || Math.min(...span[m]) < 0.75 || Math.max(...span[m]) > 1.25);
+    // 장갑의 판은 게임에서 보이는 시점이 없으면 건너뛴다(잴 수 있는지는 ②가 본다). 소매는 보여야 한다
+    const fabBad = FABRIC.filter((m) => (fab[m].length ? Math.max(...fab[m]) > 1.3 : !m.startsWith('glove.')));
     const unseen = rows.filter((r) => !r.o).map((r) => r.name);
     const rng = (a) => (a.length ? `${f2(Math.min(...a))}~${f2(Math.max(...a))}` : '잴 수 없음');
     rec('(l) 실내 면과 뷰모델이 실제 재료의 반사율을 지킨다',
       !lvBad.length && !diffBad.length && !fabBad.length && !satBad.length && !unseen.length,
       `① 레벨 반사율 ${lvBad.length ? '범위 밖 ' + lvBad.join(', ') : '모두 범위 안'} [${lvAll.join(', ')}]` +
-      ` / ② 뷰모델 확산 ÷ 재질 표 ${MATS.map((m) => `${m} ${rng(span[m])}`).join(', ')} (0.75~1.25)` +
-      ` / ③ 천 전체 ÷ 재질 표 ${FABRIC.map((m) => `${m} 최대 ${fab[m].length ? f2(Math.max(...fab[m])) : '잴 수 없음'}`).join(', ')} (1.3 이하)` +
+      ` / ② 뷰모델 확산 ÷ 재질 표 ${ALL.map((m) => `${m} ${rng(span[m])}`).join(', ')} (0.75~1.25)` +
+      ` / ③ 천 전체 ÷ 재질 표 ${FABRIC.map((m) => `${m} ${fab[m].length ? '최대 ' + f2(Math.max(...fab[m])) : m.startsWith('glove.') ? '보이지 않음' : '잴 수 없음'}`).join(', ')} (1.3 이하, 장갑은 보이는 판만)` +
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }

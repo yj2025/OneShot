@@ -153,6 +153,21 @@ export function cuffOuter(pz) {
   if (Math.abs(pz - (STRAP.z - 0.004)) <= 0.0155) r += 0.0026;   // 당김 고리(띠 위로 2.5 mm)
   return r;
 }
+// 장갑의 판 재질 표(2026-11-27): weapons.js 재질 표의 장갑 줄을 판으로 나눈 것이다. 검사 (l) ②③이 판마다 이 값과 견준다(check.mjs에 사본이 있다).
+//  반사율은 선형 값이다. 재질 glove의 색(weapons.js GLOVE_HEX)이 손등 천이고, 정점 색은 그 판의 반사율 ÷ 손등 천이다.
+//  gloss는 매끈한 유전체(materials.js aGloss: 거칠기 0.52, F0 0.04)이고, 0이면 섬유의 결 반사만 있는 천이다. 순서가 정점의 판 번호(aPanel)다.
+//  값은 2026-11-25 장갑 묶음이 손등 천의 배수로 정한 것(가죽 0.62, 고무 0.5, 네오프렌 0.86, 벨크로 띠 1.25)을 그대로 옮겼다.
+//  실측(Unity 'Dark Dielectric Materials'의 sRGB 값을 선형으로): 검은 가죽 1.7~1.9%, 거친 검은 고무 2.2~3.2%(Filament 문서의 고무 3.6%).
+//  고무는 실측 범위 밑이다. 화면이 바뀌므로 화면 평가가 있는 묶음에서 옮긴다(BACKLOG '총과 손')
+export const GLOVE_PANELS = [
+  { key: 'knit', albedo: 0.030, gloss: 0 },       // 손등 천(검은 합성섬유 니트)
+  { key: 'leather', albedo: 0.0186, gloss: 1 },   // 합성 가죽(손바닥, 손가락 안쪽, 손끝)
+  { key: 'rubber', albedo: 0.015, gloss: 1 },     // 고무(마디 보호대, 손등·엄지 패드, 당김 고리)
+  { key: 'neoprene', albedo: 0.0258, gloss: 0 },  // 네오프렌(소맷부리. 겉은 저지 천)
+  { key: 'strap', albedo: 0.0375, gloss: 0 },     // 벨크로 고리 천(조임 띠)
+];
+const PANEL = Object.fromEntries(GLOVE_PANELS.map((p, i) => [p.key, i]));
+const PANEL_REL = GLOVE_PANELS.map((p) => p.albedo / GLOVE_PANELS[0].albedo);
 function handField(J) {
   const P = (v) => V(v.x, v.y, v.z);
   // 손바닥: 손목 가까운 곳에서 MCP로 가는 손허리뼈 넷(손등이 살짝 둥글게)
@@ -340,7 +355,7 @@ function buildRightHandData() {
   for (let i = 0; i < 4; i++) for (let k = 0; k < 3; k++) segs.push({ bone: 1 + i * 3 + k, chain: i, a: J.f[i][k], b: J.f[i][k + 1] });
   for (let k = 0; k < 3; k++) segs.push({ bone: 13 + k, chain: 4, a: J.t[k], b: J.t[k + 1] });
   const segDist = (p, s) => { const ab = s.b.clone().sub(s.a), t = Math.max(0, Math.min(1, p.clone().sub(s.a).dot(ab) / ab.lengthSq())); return p.distanceTo(s.a.clone().addScaledVector(ab, t)); };
-  const skinIndex = new Uint16Array(nv * 4), skinWeight = new Float32Array(nv * 4), color = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), gloss = new Float32Array(nv);
+  const skinIndex = new Uint16Array(nv * 4), skinWeight = new Float32Array(nv * 4), color = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), gloss = new Float32Array(nv), panel = new Float32Array(nv);
   const p = V(0, 0, 0), n = V(0, 0, 0);
   for (let v = 0; v < nv; v++) {
     p.set(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]); n.set(nrm[v * 3], nrm[v * 3 + 1], nrm[v * 3 + 2]);
@@ -361,25 +376,26 @@ function buildRightHandData() {
       const t = Math.min(1, (p.z - (CUFF_PIVOT - 0.012)) / 0.024), w16 = t * t * (3 - 2 * t);
       skinIndex.set([0, 16, 0, 0], v * 4); skinWeight.set([1 - w16, w16, 0, 0], v * 4);
     }
-    // 색(반사율 배수): 손등 천 1.0, 손바닥과 손끝 합성 가죽 0.62·0.66, 고무 보호대·패드·당김 고리 0.5, 손가락 옆 솔기 0.78,
-    // 소맷부리 네오프렌 0.86, 조임 띠(벨크로 고리 천) 1.25, 손목 솔기 0.7배, 거리장으로 구한 틈 그늘. gl: 매끈한 면(합성 가죽, 고무)
+    // 판(GLOVE_PANELS): 손등 천, 손바닥과 손끝 합성 가죽, 고무 보호대·패드·당김 고리, 소맷부리 네오프렌, 조임 띠(벨크로 고리 천).
+    // 색은 그 판의 반사율 ÷ 손등 천에 판 안의 변화(손가락 옆 솔기 0.78, 손끝을 감아 올라간 가죽 0.66 ÷ 0.62, 손목 솔기 0.7배)와 거리장으로 구한 틈 그늘을 곱한다
     const q = parts(p.x, p.y, p.z);
-    let c = 1, gl = 0;
+    let pn = PANEL.knit, sub = 1;
     const ownBone = top[0][0];
-    if (ownBone === 0 || ownBone >= 13) { if (n.y < -0.35 && q.cuff > 0.004) { c = 0.62; gl = 1; } }
+    if (ownBone === 0 || ownBone >= 13) { if (n.y < -0.35 && q.cuff > 0.004) pn = PANEL.leather; }
     else {
       const b = segs.find(s => s.bone === ownBone), d = b.b.clone().sub(b.a).normalize();
       const up = V(0, 1, 0).sub(d.clone().multiplyScalar(d.y)).normalize();   // 그 마디의 손등 방향(바인드 포즈 근사)
       const nu = n.dot(up);
-      if (nu < -0.3) { c = 0.62; gl = 1; } else if (Math.abs(nu) < 0.1) c = 0.78;
-      // 손끝 바닥은 덧댄 가죽이 손톱 쪽으로 감아 올라간다
-      if (ownBone % 3 === 0 && nu < 0.35) { c = Math.min(c, 0.66); gl = 1; }
+      if (nu < -0.3) pn = PANEL.leather; else if (Math.abs(nu) < 0.1) sub = 0.78;
+      // 손끝 바닥은 덧댄 가죽이 손톱 쪽으로 감아 올라간다(감아 올라간 자리는 손바닥의 가죽보다 조금 밝다)
+      if (ownBone % 3 === 0 && nu < 0.35 && pn !== PANEL.leather) { pn = PANEL.leather; sub = 0.66 / 0.62; }
     }
-    if (q.guard < 0.0012 || q.padD < 0.001) { c = 0.5; gl = 1; }
-    if (q.cuff < 0.0015 && p.z > 0.012) { c = 0.86; gl = 0; }
-    if (q.strap < 0.0012) { c = 1.25; gl = 0; }
-    if (q.tab < 0.0012) { c = 0.5; gl = 1; }
-    if (Math.abs(p.z - 0.012) < 0.0015 && q.cuff < 0.004 && q.strap > 0.002) c *= 0.7;
+    if (q.guard < 0.0012 || q.padD < 0.001) { pn = PANEL.rubber; sub = 1; }
+    if (q.cuff < 0.0015 && p.z > 0.012) { pn = PANEL.neoprene; sub = 1; }
+    if (q.strap < 0.0012) { pn = PANEL.strap; sub = 1; }
+    if (q.tab < 0.0012) { pn = PANEL.rubber; sub = 1; }
+    if (Math.abs(p.z - 0.012) < 0.0015 && q.cuff < 0.004 && q.strap > 0.002) sub *= 0.7;
+    const c = PANEL_REL[pn] * sub, gl = GLOVE_PANELS[pn].gloss;
     // 틈 그늘: 노멀 방향으로 몇 걸음 나가며 거리장이 기대보다 작으면(옆에 다른 면이 있으면) 어둡게
     let occ = 0;
     for (let s = 1; s <= 5; s++) { const dd = 0.0035 * s; occ += Math.max(0, dd - field(p.x + n.x * dd, p.y + n.y * dd, p.z + n.z * dd)) / Math.pow(2, s); }
@@ -387,13 +403,14 @@ function buildRightHandData() {
     color[v * 3] = color[v * 3 + 1] = color[v * 3 + 2] = c * ao;
     // 매끈한 면(materials.js aGloss): 합성 가죽 손바닥과 손끝, 고무 보호대·패드·당김 고리는 천이 아니라 정반사가 있다
     gloss[v] = gl;
+    panel[v] = pn;   // 판 번호(GLOVE_PANELS 순서). 검사 (l)이 판마다 재는 데 쓴다(__bc.vmLight의 panel)
     // 천 무늬 좌표: 바인드 포즈 위치를 가장 큰 노멀 축으로 투영
     const ax = Math.abs(n.x), ay = Math.abs(n.y);
     if (ay >= ax && ay >= Math.abs(n.z)) { uv[v * 2] = p.x * 22; uv[v * 2 + 1] = p.z * 22; }
     else if (ax >= Math.abs(n.z)) { uv[v * 2] = p.z * 22; uv[v * 2 + 1] = p.y * 22; }
     else { uv[v * 2] = p.x * 22; uv[v * 2 + 1] = p.y * 22; }
   }
-  _cache = { pos, nrm, index, skinIndex, skinWeight, color, uv, gloss, nv, ms: performance.now() - t0 };
+  _cache = { pos, nrm, index, skinIndex, skinWeight, color, uv, gloss, panel, nv, ms: performance.now() - t0 };
   return _cache;
 }
 
@@ -413,6 +430,7 @@ export function createHand(material, mirror = false) {
   geo.setAttribute('color', new THREE.BufferAttribute(D.color, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(D.uv, 2));
   geo.setAttribute('aGloss', new THREE.BufferAttribute(D.gloss, 1));
+  geo.setAttribute('aPanel', new THREE.BufferAttribute(D.panel, 1));
   geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(D.skinIndex, 4));
   geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(D.skinWeight, 4));
   geo.setIndex(index);

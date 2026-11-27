@@ -22,6 +22,7 @@ import { LocalProbe } from './localprobe.js';
 import { OSD } from './osd.js';
 import { bakeLight, skyGain, volUniforms, probeLight } from './lightbake.js';
 import { bcMaterial, setBodyArms, markCoreMaterials } from './materials.js';
+import { GLOVE_PANELS } from './hands.js';
 
 // 공개용 빌드(npm run release, 4단계 ④)는 주소의 매개변수를 읽지 않는다: 시험용 진입 경로(test, clock, view, tour, vp …)와 window.__bc가 열리지 않는다
 const RELEASE = __RELEASE__;
@@ -1109,7 +1110,9 @@ function vmMaterials(g) {
 // rgb: 채널별 실효 반사율(색 ÷ 흰 종이)의 중앙값. 빛의 색이 지워지므로 재질이 제 색을 지키는지 본다
 // ringCard: 장면 전체를 몸 가림 없는 흰 종이로 한 번 더 그려 둘레가 받는 빛(ringCard)과 둘레의 실효 반사율(ringRefl)을 낸다
 // noLamps: 형광등(점광원)을 끄고 잰다. 뷰모델과 둘레가 받는 빛 가운데 형광등 몫을 가린다
-function vmLightStats(g, { scale = 0.5, only = null, ringFrac = 0.06, ringCard = false, noLamps = false } = {}) {
+// solo: only와 함께 주면 고르지 않은 뷰모델 부품을 모든 그림에서 숨긴다(소매에 덮인 장갑의 판도 재려고. 실효 반사율은 같은 빛의 흰 종이로 나눈 값이라 재질의 응답은 그대로다)
+// panel: 장갑 판의 이름(hands.js GLOVE_PANELS의 key)을 주면 그 판의 화소만 센다(정점의 판 번호 aPanel. 다른 판은 깊이를 쓰고 표시만 남긴다). 결과의 panel이 그 이름을 돌려준다
+function vmLightStats(g, { scale = 0.5, only = null, ringFrac = 0.06, ringCard = false, noLamps = false, solo = false, panel = null } = {}) {
   const R = g.renderer, cam = g.camera, scene = g.scene;
   const w = Math.max(16, Math.floor(innerWidth * scale)), h = Math.max(16, Math.floor(innerHeight * scale));
   const mk = () => new THREE.WebGLRenderTarget(w, h, { type: THREE.FloatType, depthBuffer: true });
@@ -1126,7 +1129,9 @@ function vmLightStats(g, { scale = 0.5, only = null, ringFrac = 0.06, ringCard =
   if (noLamps) scene.traverse((o) => { if (o.isPointLight && o.visible) { lampsOff.push(o); o.visible = false; } });
   const whiteNB = ringCard ? (g._whiteCardNB || (g._whiteCardNB = bcMaterial({ color: 0xffffff, roughness: 1, metalness: 0, specularIntensity: 0, envMapIntensity: 0 }, { grime: 0, physical: true }))) : null;
   const hideRest = () => scene.traverse((o) => { if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.visible && !inVm(o)) { hid.push(o); o.visible = false; } });
+  const pIdx = panel == null ? -1 : GLOVE_PANELS.findIndex((p) => p.key === panel);
   try {
+    if (solo && only) { const names = only.split(','); for (const p of parts) p.traverse((m) => { if (m.isMesh && m.visible && !names.includes(m.material.name)) { hid.push(m); m.visible = false; } }); }
     R.setClearColor(0x000000, 0);
     R.setRenderTarget(rtC); R.clear(); R.render(scene, cam);
     scene.overrideMaterial = nm;
@@ -1138,7 +1143,9 @@ function vmLightStats(g, { scale = 0.5, only = null, ringFrac = 0.06, ringCard =
       // 고르지 않은 부품은 알파 0.25로 표시만 남긴다(색은 세지 않고, 둘레 고리에서는 뷰모델로 뺀다)
       const names = only.split(','), hide = new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0.25, blending: THREE.NoBlending });   // NoBlending이면 불투명 대기열에 남고 알파가 그대로 써진다
       scene.overrideMaterial = null;
-      for (const p of parts) p.traverse((m) => { if (m.isMesh) { swap.push([m, m.material]); m.material = names.includes(m.material.name) ? nm : hide; } });
+      // panel을 주면 판 번호가 없는 형상(장갑이 아닌 부품, 판 번호를 넣기 전의 빌드)은 고른 판으로 세지 않는다
+      const sel = (m) => panel == null ? nm : m.geometry.attributes.aPanel && pIdx >= 0 ? panelMask(g, pIdx) : hide;
+      for (const p of parts) p.traverse((m) => { if (m.isMesh) { swap.push([m, m.material]); m.material = names.includes(m.material.name) ? sel(m) : hide; } });
     }
     R.setRenderTarget(rtM); R.clear(); R.render(scene, cam);
     for (const [m, mat] of swap) m.material = mat;
@@ -1190,7 +1197,25 @@ function vmLightStats(g, { scale = 0.5, only = null, ringFrac = 0.06, ringCard =
     }
   }
   const sum = (a) => { if (!a.n) return { n: 0 }; a.v.sort((x, y) => x - y); const pc = (p) => a.v[Math.min(a.v.length - 1, Math.floor(p * a.v.length))]; return { n: a.n, frac: +(a.n / (w * h)).toFixed(4), mean: a.sum / a.n, p10: pc(0.1), p50: pc(0.5), p90: pc(0.9), p99: pc(0.99) }; };
-  return { w, h, vm: sum(vmAll), up: sum(vmUp), side: sum(vmSide), down: sum(vmDown), ground: sum(gnd), scene: sum(rest), ring: sum(ring), vmCard: sum(vCard), ringCard: A ? sum(aCard) : null, ringRefl: A ? sum(aRefl) : null, refl: { all: sum(rAll), up: sum(rUp), side: sum(rSide), down: sum(rDown) }, rgb: [sum(rR).p50, sum(rG).p50, sum(rB).p50] };
+  return { w, h, vm: sum(vmAll), up: sum(vmUp), side: sum(vmSide), down: sum(vmDown), ground: sum(gnd), scene: sum(rest), ring: sum(ring), vmCard: sum(vCard), ringCard: A ? sum(aCard) : null, ringRefl: A ? sum(aRefl) : null, refl: { all: sum(rAll), up: sum(rUp), side: sum(rSide), down: sum(rDown) }, rgb: [sum(rR).p50, sum(rG).p50, sum(rB).p50], panel: pIdx >= 0 ? GLOVE_PANELS[pIdx].key : null };
+}
+
+// 판 고르기(vmLightStats의 panel): 법선 재질에 정점의 판 번호(aPanel)를 평평하게(삼각형마다 한 판) 넘겨, 고른 판이 아닌 화소는 알파 0.25로 표시만 남긴다.
+// 버리지(discard) 않고 깊이를 쓰므로 앞의 다른 판에 가린 뒤쪽 화소가 고른 판으로 세지지 않는다
+function panelMask(g, idx) {
+  const m = g._panelMask || (g._panelMask = (() => {
+    const nm = new THREE.MeshNormalMaterial(), uPanel = { value: 0 };
+    nm.onBeforeCompile = (sh) => {
+      sh.uniforms.uPanel = uPanel;
+      sh.vertexShader = 'attribute float aPanel;\nflat varying float vPanel;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPanel = aPanel;');
+      sh.fragmentShader = 'uniform float uPanel;\nflat varying float vPanel;\n' + sh.fragmentShader.replace(/}\s*$/, '  if (abs(vPanel - uPanel) > 0.5) gl_FragColor.a = 0.25;\n}\n');
+    };
+    nm.customProgramCacheKey = () => 'bc-panel-mask';
+    nm.userData.uPanel = uPanel;
+    return nm;
+  })());
+  m.userData.uPanel.value = idx;
+  return m;
 }
 
 // 살펴보기용: 뷰모델 재질의 반사와 반사율을 바꿔 본다. 원래 값은 처음 바꿀 때 저장하고 null이면 되돌린다.
