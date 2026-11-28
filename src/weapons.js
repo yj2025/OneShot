@@ -1,6 +1,6 @@
 // 1인칭 총과 팔: 절차 모델, 반동·흔들림·재장전 애니메이션 (매번 조금씩 다르게)
 import * as THREE from 'three';
-import { bcMaterial, markEdges } from './materials.js';
+import { bcMaterial, markEdges, HAND_CAPS } from './materials.js';
 import { noise1 } from './rng.js';
 import { fabricMaps, foldSurfaceMaps } from './fabric.js';
 import { simTube, tubeToPositions } from './cloth.js';
@@ -9,7 +9,7 @@ import { buildIronSights } from './ironsight.js';
 import { bakeSelfOcclusion } from './selfocc.js';
 import { Carry } from './carry.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { createHand, makeSkeleton, fitGrasp, rbox as gripBox, setPose, lerpPose, CUFF_PIVOT, ARM_R, FORE_LEN, RIDE_MAX } from './hands.js';
+import { createHand, makeSkeleton, fitGrasp, rbox as gripBox, setPose, lerpPose, CUFF_PIVOT, ARM_R, FORE_LEN, RIDE_MAX, capsulesWorld } from './hands.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -669,6 +669,8 @@ export class Viewmodel {
     yield;
     this.hL = createHand(this.gloveMat, true);
     this.handR = this.hR.mesh; this.handL = this.hL.mesh;
+    // 맞닿음 가림의 캡슐(월드 좌표, 손마다 HAND_CAPS개). 프레임마다 손을 놓은 뒤 채우고, main.js가 시점 좌표로 옮겨 재질에 넘긴다(materials.js setHandCaps)
+    this.handCapsW = new Float32Array(2 * HAND_CAPS * 8);
     this.gunHolder.add(this.handR, this.handL);
     for (const k in this.models) this.models[k].grips = fitGrips(this.models[k]);
     yield;
@@ -1008,6 +1010,7 @@ export class Viewmodel {
     this.handL.position.copy(lp); this.handL.quaternion.copy(lq);
     setPose(this.hL.sk, lpose);
     this.root.updateMatrixWorld(true);
+    capsulesWorld(this.hR.sk, this.handCapsW, 0); capsulesWorld(this.hL.sk, this.handCapsW, HAND_CAPS * 8);
     this.handLWorld = this.handL.localToWorld(PALM.clone());
     this.planted = !!(pk && pk.w > 0.9);
     const rootQ = this.root.quaternion;

@@ -95,6 +95,26 @@ export function joints(sk, frame = null) {
   return out;
 }
 
+// 맞닿음 가림용 캡슐(materials.js setHandCaps): 손가락마다 세 마디, 엄지 세 마디. 월드 좌표의 양 끝과 반지름을 out[o..]에 8개씩 쓴다.
+// 반지름은 마디 사이 굵기(SHAFT 0.88)보다 조금 가늘게(0.8) 두어, 형상의 면 위 점이 자기 캡슐 안으로 들어가지 않게 한다.
+// 뼈의 월드 행렬은 부른 쪽이 갱신해 둔다(weapons.js가 손을 놓은 뒤 root.updateMatrixWorld)
+const _ca = new THREE.Vector3(), CAP_R = 0.8;
+function capEnd(b, off, out, o, r) { _ca.set(0, 0, off).applyMatrix4(b.matrixWorld); out[o] = _ca.x; out[o + 1] = _ca.y; out[o + 2] = _ca.z; out[o + 3] = r * CAP_R; }
+export function capsulesWorld(sk, out, o) {
+  for (let i = 0; i < 4; i++) {
+    const F = FINGERS[i];
+    for (let s = 0; s < 3; s++, o += 8) {
+      capEnd(sk.bones[1 + i * 3 + s], 0, out, o, F.rad[s]);
+      if (s < 2) capEnd(sk.bones[2 + i * 3 + s], 0, out, o + 4, F.rad[s + 1]); else capEnd(sk.bones[3 + i * 3], -F.lens[2], out, o + 4, F.rad[3]);
+    }
+  }
+  for (let s = 0; s < 3; s++, o += 8) {
+    capEnd(sk.bones[13 + s], 0, out, o, THUMB.rad[s]);
+    if (s < 2) capEnd(sk.bones[14 + s], 0, out, o + 4, THUMB.rad[s + 1]); else capEnd(sk.bones[15], -THUMB.lens[2], out, o + 4, THUMB.rad[3]);
+  }
+  return o;
+}
+
 // ---------- 거리장 ----------
 function sdRoundCone(px, py, pz, a, b, r1, r2) {
   // Inigo Quilez, 두 구를 잇는 원뿔(정확한 거리)
@@ -445,7 +465,8 @@ function buildRightHandData() {
     // 손등의 손목 쪽 가로 주름(materials.js BC_SURF_GLOVE ⑤): 바인드 위치 x·z와 손등 쪽 정도(손목 뼈에 묶인 손등을 향한 천, 보호대·조임 띠·소맷부리 밖)
     {
       const dors = ownBone === 0 && q.cuff > 0.004 && q.strap > 0.003 ? Math.min(1, Math.max(0, (n.y - 0.2) / 0.35)) * Math.min(1, Math.max(0, (q.guard - 0.002) / 0.004)) : 0;
-      surf3.set([p.x, p.z, dors, 0], v * 4);
+      // w: 바인드 위치 y(먼지와 닳음 ⑥이 바인드 위치의 잡음을 읽는다. 손이 굽어도 무늬가 천에 붙어 있다)
+      surf3.set([p.x, p.z, dors, p.y], v * 4);
     }
     // 천 무늬 좌표: 바인드 포즈 위치를 가장 큰 노멀 축으로 투영
     const ax = Math.abs(n.x), ay = Math.abs(n.y);

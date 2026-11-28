@@ -21,7 +21,7 @@ import { ScopeView } from './scope.js';
 import { LocalProbe } from './localprobe.js';
 import { OSD } from './osd.js';
 import { bakeLight, skyGain, volUniforms, probeLight } from './lightbake.js';
-import { bcMaterial, setBodyArms, markCoreMaterials } from './materials.js';
+import { bcMaterial, setBodyArms, setHandCaps, handUniforms, gloveDust, gloveSpec, markCoreMaterials } from './materials.js';
 import { GLOVE_PANELS } from './hands.js';
 
 // 공개용 빌드(npm run release, 4단계 ④)는 주소의 매개변수를 읽지 않는다: 시험용 진입 경로(test, clock, view, tour, vp …)와 window.__bc가 열리지 않는다
@@ -323,6 +323,9 @@ class Game {
   }
   applyQuality() {
     this.level?.setQuality(this.settings.quality);
+    // 손가락 맞닿음 가림: 낮은 품질에서는 끈다(뷰모델 화소마다 캡슐 30개를 훑는다)
+    //  세기 1.5: 캡슐을 축 위의 가장 가까운 구 하나로 보면 긴 원기둥이 가리는 하늘을 덜 센다(옆에서 본 원기둥은 구보다 넓다)
+    handUniforms.uHandK.value = this.settings.quality === 'low' ? 0 : 1.5;
     this.scope?.setQuality(this.settings.quality);
     this.fx?.setQuality(this.settings.quality);
     if (this.probe && this.vm) this.probe.attach(this.vm.nodes, this.settings.quality !== 'low');
@@ -767,6 +770,8 @@ class Game {
     }
     // 입은 사람의 위팔(뷰모델 빛 가림)을 이번 프레임의 팔꿈치로 옮긴다
     if (vm.elbowW) setBodyArms(this.camera, vm.elbowW, vm.shoulderW);
+    // 손가락 캡슐(맞닿음 가림)도 이번 프레임의 손 자리로 옮긴다. 뷰모델을 숨기면 끈다
+    if (vm.handCapsW) setHandCaps(this.camera, vm.handCapsW, vm.hidden);
     const gt = this.gt; gt.beginFrame(this.perf ? this.perf.cpu.length : 0); gt.mark('조준경');
     this.scope.update(this.scene, this.camera, vm, vm.nodes, cull);
     // 조준경 패스가 이번 프레임의 장면 행렬을 이미 갱신했으면 본 화면 패스는 다시 갱신하지 않는다(장면 전체를 한 번 더 훑는 비용)
@@ -986,6 +991,18 @@ class Game {
       vmView(c) { g.vmView = c || null; },
       // 살펴보기용: 총 자세 값을 덮어쓴다({ low: { p: [x,y,z], r: [숙임,돌림,기울임] }, alert, carry, handle, handleW })
       vmTune(o) { g.vm.tune = o || null; },
+      // 살펴보기용: 손가락 맞닿음 가림의 세기(0이면 끈다, 1이 게임 값)
+      handOcc(k) { handUniforms.uHandK.value = k; },
+      // 살펴보기용: 장갑 먼지와 닳음(세기, 문턱, 평균 보정, 솔기 반폭)
+      gloveDust(v) { if (v) gloveDust.value.set(...v); return gloveDust.value.toArray(); },
+      // 살펴보기용: 장갑의 결 반사(원래 값의 배수, 거칠기)와 매끈한 판의 정반사(거칠기, F0)
+      gloveTune(o) {
+        const m = g.vm.gloveMat; if (!m.userData.sh0) m.userData.sh0 = m.sheenColor.clone();
+        if (o) { if (o.sheen != null) m.sheenColor.copy(m.userData.sh0).multiplyScalar(o.sheen); if (o.sheenR != null) m.sheenRoughness = o.sheenR; if (o.gR != null) gloveSpec.value.x = o.gR; if (o.gF0 != null) gloveSpec.value.y = o.gF0; }
+        return { sheen: m.sheenColor.toArray(), sheenR: m.sheenRoughness, gSpec: gloveSpec.value.toArray() };
+      },
+      // 살펴보기용: vmLight의 흰 종이가 몸 가림을 받을지(1) 말지(0). 몸 가림이 손에서 빼는 빛의 몫을 잰다
+      whiteBody(on) { const w = g._whiteCard; if (w) w.userData.bc.uBody.value = on ? 1 : 0; return !!w; },
       vmGrip(o) { g.vm.tuneGrip(o || null); },
       // 검사용(왼손 파지법 묶음, 2026-11-24): 지금 든 총 기준(총 좌표)으로 두 손의 손등 방향(back), 손가락 방향(dir), 손바닥 가운데(palm)
       vmHands() {

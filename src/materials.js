@@ -22,6 +22,40 @@ export function setBodyArms(camera, elbows, shoulders) {
     for (let j = 0; j < 2; j++) { const f = j ? 0.7 : 0.33; S[5 + k * 2 + j].set(_s.x + (_e.x - _s.x) * f, _s.y + (_e.y - _s.y) * f, _s.z + (_e.z - _s.z) * f, 0.065); }
   });
 }
+// 맞닿음 가림(장갑 형태 묶음, 2026-11-28): 두 손의 손가락·엄지 캡슐(손마다 HAND_CAPS개, 캡슐마다 vec4 두 개 = 양 끝의 시점 좌표와 반지름)과
+// 손마다 감싸는 구(uHandB, w = 0이면 건너뛴다). 뷰모델 재질(총, 장갑, 소매)이 그 캡슐이 가리는 하늘만큼 빛을 줄인다.
+// 화면 공간 차폐(SSAO)는 렌즈 0.7 m 안을 건너뛰고 몸 가림(uBodyS)은 손가락 크기를 몰라서, 손가락 사이, 엄지 밑, 두 손이 겹친 자리,
+// 손가락이 손잡이에 닿은 자리가 손등과 같은 밝기였다(1인칭에서 손이 벙어리장갑 덩어리로 읽힌 원인). uHandK: 세기(낮은 품질 0)
+export const HAND_CAPS = 15;
+// 장갑 표면 층 ⑥ 먼지와 닳음의 값(materials.js bcGloveSurf): x 세기(먼지 자리의 반사율 배수 − 1), y 잡음 문턱, z 평균 보정, w 손가락 옆 솔기 반폭
+//  z는 먼지가 더한 평균 밝기를 되돌린다(방·마당·권총 세 장면에서 z = 1일 때 장갑이 +7.5%, +6.8%, +10.1% 밝아졌다. 1/1.08)
+export const gloveDust = { value: new THREE.Vector4(3, 0.58, 1, 0.2) };
+// 장갑의 매끈한 판(합성 가죽, 고무)의 정반사: x 거칠기, y F0
+export const gloveSpec = { value: new THREE.Vector4(0.52, 0.04, 0, 0) };
+export const handUniforms = {
+  uHandC: { value: Array.from({ length: HAND_CAPS * 4 }, () => new THREE.Vector4(0, 0, 99, 0)) },
+  uHandB: { value: [new THREE.Vector4(0, 0, 99, 0), new THREE.Vector4(0, 0, 99, 0)] },
+  uHandK: { value: 1 },
+};
+const _hc = new THREE.Vector3();
+// caps: 월드 좌표 Float32Array(손마다 HAND_CAPS × 8 = ax, ay, az, ar, bx, by, bz, br). 시점 좌표로 옮겨 uniform에 넣는다. off이면 둘 다 끈다
+export function setHandCaps(camera, caps, off = false) {
+  camera.updateMatrixWorld();
+  const C = handUniforms.uHandC.value, B = handUniforms.uHandB.value;
+  for (let h = 0; h < 2; h++) {
+    let cx = 0, cy = 0, cz = 0;
+    for (let i = 0; i < HAND_CAPS; i++) for (let e = 0; e < 2; e++) {
+      const o = (h * HAND_CAPS + i) * 8 + e * 4;
+      _hc.set(caps[o], caps[o + 1], caps[o + 2]).applyMatrix4(camera.matrixWorldInverse);
+      C[(h * HAND_CAPS + i) * 2 + e].set(_hc.x, _hc.y, _hc.z, caps[o + 3]);
+      cx += _hc.x; cy += _hc.y; cz += _hc.z;
+    }
+    const k = 1 / (HAND_CAPS * 2); cx *= k; cy *= k; cz *= k;
+    let r = 0;
+    for (let i = 0; i < HAND_CAPS * 2; i++) { const v = C[h * HAND_CAPS * 2 + i]; r = Math.max(r, Math.hypot(v.x - cx, v.y - cy, v.z - cz) + v.w * 4); }
+    B[h].set(cx, cy, cz, off ? 0 : r);
+  }
+}
 export const envUniforms = {
   uBldg: { value: new THREE.Vector4(-12, -16, 12, 0) },
   uRoofY: { value: 5.7 },
@@ -92,6 +126,13 @@ uniform sampler2D tSurf; varying vec2 vBcSUv;
 #ifdef BC_SURF_GLOVE
 varying vec4 vBcSurf; varying vec4 vBcSurf2; varying vec4 vBcSurf3; float bcSurfH = 0.0;
 float bcHash1(float n) { return fract(sin(n) * 43758.5453); }
+float bcHash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float bcVn3(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(bcHash3(i), bcHash3(i + vec3(1, 0, 0)), f.x), mix(bcHash3(i + vec3(0, 1, 0)), bcHash3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(bcHash3(i + vec3(0, 0, 1)), bcHash3(i + vec3(1, 0, 1)), f.x), mix(bcHash3(i + vec3(0, 1, 1)), bcHash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+uniform vec4 uGDust;   // 먼지와 닳음 ⑥: x 세기, y 문턱, z 평균 보정(평균 배수의 역수), w 손가락 옆 솔기 반폭(손등 쪽 정도 단위)
 // 폭 w(좌표 단위)의 선. 화소 하나보다 가늘면 화소 폭으로 넓히고 그만큼 옅게 한다(같은 양의 그늘, 깜빡이지 않는다)
 float bcLine(float d, float w) { float ww = max(w, fwidth(d) * 0.8); return exp(-(d * d) / (ww * ww)) * (w / ww); }
 // 장갑 표면 층(장갑과 소매 표면 묶음, 2026-11-28). 꼭짓점의 손가락 좌표(hands.js aSurf: x 첫 관절(손가락은 가운데 마디, 엄지는 손허리 마디)까지,
@@ -132,7 +173,7 @@ float bcGloveSurf(vec4 s, vec4 s2, vec4 s3, out float alb, out float cav) {
       float lp = bcLine(d, 0.0011) * palm;
       h -= lp * 0.0006; cav *= 1.0 - 0.4 * lp;
     }
-    float seamL = bcLine(s.z, 0.11), row = bcLine(s.z - 0.24, 0.07);
+    float seamL = bcLine(s.z, uGDust.w), row = bcLine(s.z - 0.24 - uGDust.w, 0.07);
     float onT = step(fract(s.x / 0.0035 + s.w * 0.37), 0.6);
     h -= seamL * 0.0003 + row * (1.0 - onT) * 0.00012;
     cav *= 1.0 - 0.4 * seamL;
@@ -147,6 +188,22 @@ float bcGloveSurf(vec4 s, vec4 s2, vec4 s3, out float alb, out float cav) {
       float l = bcLine(t - o, 0.0016) * ext * s3.z * (0.6 + 0.4 * r3);
       h -= l * 0.0009; cav *= 1.0 - 0.45 * l;
     }
+  }
+  // ⑥ 먼지와 닳음(장갑 형태 묶음, 2026-11-28): 1인칭에서 보이는 손등, 보호대, 손가락 등, 엄지에 화면 3~12화소(3~12 mm)의 밝은 얼룩.
+  //  폐건물 훈련장의 회색 시멘트 먼지가 닿는 자리(손끝, 엄지 끝, 마디 보호대, 검지 옆)에 짙고, 나머지에는 옅게 낀다. 바인드 위치(aSurf3.x, w, y)의
+  //  잡음이라 손이 굽어도 천에 붙어 있다. 칸 7 mm · 3.4 mm · 1.7 mm. 평균 배수(uGDust.z로 나눈다)는 1이라 장갑의 평균 밝기와 검사 (l)의 실효 반사율은 그대로다.
+  //  이전 무늬(①~⑤)는 1~1.6 mm 선이라 판정 크기(정지 0.64배)에서 1화소가 안 되고 대부분 쥔 손바닥 쪽에 있었다
+  {
+    vec3 q = vec3(s3.x, s3.w, s3.y);
+    float n1 = bcVn3(q * 143.0) * 0.62 + bcVn3(q * 294.0 + 7.1) * 0.3 + bcVn3(q * 588.0 + 3.3) * 0.08;
+    float tip = s.w > 0.5 ? smoothstep(-0.006, 0.008, s.y) : 0.0;
+    float knk = exp(-pow((q.z + 0.088) / 0.014, 2.0)) * smoothstep(-0.004, 0.01, q.y);
+    float idx = (s.w > 0.5 && s.w < 1.5) ? exp(-pow((s.z + 0.15) / 0.35, 2.0)) : 0.0;
+    float thb = s.w > 4.5 ? smoothstep(-0.03, 0.0, s.y) : 0.0;
+    float top = smoothstep(0.004, 0.016, q.y) * (s.w > 0.5 ? 0.6 : 1.0);   // 손등 윗면(먼지가 내려앉는 쪽)
+    float R = clamp(max(max(max(tip, knk), max(idx, thb)), 0.6 * top), 0.0, 1.0);
+    float D = R * smoothstep(uGDust.y, uGDust.y + 0.28, n1 + 0.3 * (R - 0.5));
+    alb *= (1.0 + uGDust.x * D) * uGDust.z;
   }
   return h;
 }
@@ -164,6 +221,9 @@ varying float vBcWear;
 varying float vBcCore;
 varying vec4 vBcBox; varying vec3 vBcObj; varying float vBcGloss; varying float vBcSO;
 uniform float uFinish; uniform vec4 uBare; uniform float uPolish; uniform float uGlossOn;
+#ifdef BC_GLOSSON
+uniform vec4 uGSpec;
+#endif
 uniform float uBody; uniform float uLocEnv;
 // 입은 사람의 몸: 가슴에 단 카메라 바로 뒤의 가슴, 배, 두 어깨, 헬멧 쓴 머리, 두 위팔(구 두 개씩)
 // (카메라 좌표 = 셰이더의 시점 좌표, m. xyz 중심, w 반지름). 위팔은 그 프레임의 팔꿈치를 따라 JS가 채운다(setBodyArms). 뷰모델(총, 장갑, 소매)만 쓴다(uBody)
@@ -200,6 +260,27 @@ float bcBodyVis(vec3 p, vec3 lp) {
     v *= smoothstep(uBodyS[i].w * 0.6, uBodyS[i].w * 1.5, length(c - d * t));
   }
   return v;
+}
+// 손가락 캡슐의 맞닿음 가림(setHandCaps). 캡슐은 점 p에 가장 가까운 축 위의 구(그 자리의 반지름)로 본다. 자기 캡슐은 면의 법선이 바깥을 보아
+// 가리지 않고(nl < 0), 이웃 손가락, 엄지, 다른 손, 그리고 총의 면에서 가까운 손가락이 가린다. 4r 밖은 1/16 아래라 건너뛴다
+#define BC_NHC ${HAND_CAPS}
+uniform vec4 uHandC[BC_NHC * 4]; uniform vec4 uHandB[2]; uniform float uHandK;
+float bcCapOcc(vec3 p, vec3 n, vec4 a, vec4 b) {
+  vec3 ba = b.xyz - a.xyz, pa = p - a.xyz;
+  float t = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0), r = mix(a.w, b.w, t);
+  vec3 c = a.xyz + ba * t, di = c - p;
+  if (dot(di, di) > 16.0 * r * r) return 0.0;
+  return bcSphOcc(p, n, vec4(c, r));
+}
+float bcHandOcc(vec3 p, vec3 n) {
+  if (uHandK <= 0.0) return 0.0;
+  float v = 1.0;
+  for (int h = 0; h < 2; h++) {
+    vec3 d = p - uHandB[h].xyz;
+    if (dot(d, d) > uHandB[h].w * uHandB[h].w) continue;
+    for (int i = 0; i < BC_NHC; i++) { int k = (h * BC_NHC + i) * 2; v *= 1.0 - bcCapOcc(p, n, uHandC[k], uHandC[k + 1]); }
+  }
+  return min((1.0 - v) * uHandK, 0.92);
 }
 #endif
 float bcEdge; float bcBare; float bcDust;
@@ -554,8 +635,8 @@ const FRAG_PRE = `
 // 재질 쪽 스위치(uGlossOn)로도 막는다: 속성이 없는 형상은 WebGL의 일반 속성 값을 읽는데, 다른 프로그램이 그 자리에 남긴 값일 수 있다
 #ifdef BC_GLOSSON
 if (uGlossOn > 0.5 && vBcGloss > 0.01) {
-  material.roughness = mix(material.roughness, 0.52, vBcGloss);
-  material.specularColor = mix(material.specularColor, vec3(0.04), vBcGloss);
+  material.roughness = mix(material.roughness, uGSpec.x, vBcGloss);
+  material.specularColor = mix(material.specularColor, vec3(uGSpec.y), vBcGloss);
   material.specularF90 = mix(material.specularF90, 1.0, vBcGloss);
   #ifdef USE_SHEEN
     material.sheenColor *= 1.0 - vBcGloss;
@@ -575,14 +656,17 @@ bcR0 = material.roughness;
 }
 `;
 // 점광원마다 가시도(형광등 그림자)와 몸 가림을 곱하고, 직접광은 광원의 모양과 크기를 넣은 bcDirectPoint로 받는다(아래 TUBE_DIRECT)
-const LIGHTS_BEGIN = THREE.ShaderChunk.lights_fragment_begin.replace(
+const LIGHTS_BEGIN = THREE.ShaderChunk.lights_fragment_begin
+  // 손가락 캡슐의 맞닿음 가림은 화소마다 한 번 구해 직접광, 간접광, 반사에 함께 쓴다
+  .replace('IncidentLight directLight;', 'IncidentLight directLight;\n#ifdef BC_BODY\n float bcHO = uBody > 0.5 ? bcHandOcc( geometryPosition, geometryNormal ) : 0.0;\n#endif\n')
+  .replace(
   'getPointLightInfo( pointLight, geometryPosition, directLight );',
-  'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= bcPV( uLmA[ i ], uLmB[ i ], uLm1[ i ] ); if ( uBody < 0.5 ) directLight.color *= uLmS[ i ];\n#ifdef BC_BODY\n if ( uBody > 0.5 ) directLight.color *= bcBodyVis( geometryPosition, pointLight.position );\n#endif\n')
+  'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= bcPV( uLmA[ i ], uLmB[ i ], uLm1[ i ] ); if ( uBody < 0.5 ) directLight.color *= uLmS[ i ];\n#ifdef BC_BODY\n if ( uBody > 0.5 ) directLight.color *= bcBodyVis( geometryPosition, pointLight.position ) * ( 1.0 - 0.7 * bcHO );\n#endif\n')
   .replace('#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )', 'material.roughness = bcR0;\n#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )')
   // 점광원 구간(첫 RE_Direct)만 형광등 관과 광원 크기를 넣은 bcDirectPoint로 바꾼다. 표준 재질이 아니면 그대로 둔다
   .replace('RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );',
     '\n#ifdef STANDARD\n bcDirectPoint( directLight, pointLight.position, ( viewMatrix * vec4( uLmT[ i ], 0.0 ) ).xyz, uLmR[ i ], geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );\n#else\n RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );\n#endif\n');
-if (!LIGHTS_BEGIN.includes('bcDirectPoint') || !LIGHTS_BEGIN.includes('material.roughness = bcR0;')) console.warn('점광원 루프를 찾지 못해 형광등 그림자와 광원 크기를 넣지 못했다');
+if (!LIGHTS_BEGIN.includes('bcHandOcc') || !LIGHTS_BEGIN.includes('bcDirectPoint') || !LIGHTS_BEGIN.includes('material.roughness = bcR0;')) console.warn('점광원 루프를 찾지 못해 형광등 그림자와 광원 크기를 넣지 못했다');
 const TUBE_DIRECT = `// 점광원의 직접광(표준 재질). 확산과 결 반사는 광원 가운데 방향으로, 정반사는 광원의 크기를 넣어 받는다.
 // 형광등(T ≠ 0)은 관이라 정반사를 반사 광선에 가장 가까운 관 위의 점(대표점, Karis 2013)에서 받는다. 반사가 관 방향으로 늘어난 띠로 맺힌다.
 // 띠는 한 방향으로만 넓어지므로 세기를 α/α'로 맞추고, 관 폭(반지름 rad)은 모든 방향에 α + rad/2d로 넓힌다(GGX는 정규화되어 반사되는 빛의 총량은 그대로다)
@@ -637,6 +721,9 @@ const FRAG_LIGHT = `
 #endif
   // 총의 부품끼리 가린 만큼(selfocc.js, 다른 형상은 0)도 줄인다
   vec3 bcE = bcE0 * (1.0 - bcBO) * (1.0 - vBcSO);
+#ifdef BC_BODY
+  bcE *= 1.0 - bcHO;
+#endif
   irradiance += bcE;
   // 천의 결 반사(sheen): 섬유가 비스듬한 빛을 되돌려 접힌 마루와 가장자리가 회색으로 빛난다. 환경맵 조도(iblIrradiance)는
   // 볼륨이 대신하므로 0으로 두는데, three.js는 그 값으로 결 반사의 간접광을 셈해 천이 하늘빛과 반사광을 받지 못했다. 볼륨 조도로 셈한다
@@ -653,6 +740,9 @@ const FRAG_LIGHT = `
     radiance = mix(radiance, bcE0 * (0.06 * RECIPROCAL_PI) * envMapIntensity, bcBR);
     // 반사의 자기 가림: 가림 비율을 반사 방향의 가림으로 바꾼다(Lagarde 2014). 매끈할수록, 비스듬히 볼수록 덜 가린다
     float bcAOv = 1.0 - vBcSO, bcNV = saturate(dot(geometryNormal, geometryViewDir));
+#ifdef BC_BODY
+    bcAOv *= 1.0 - bcHO;
+#endif
     radiance *= saturate(pow(bcNV + bcAOv, exp2(-16.0 * material.roughness - 1.0)) - 1.0 + bcAOv);
   #endif
 }
@@ -685,6 +775,8 @@ export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical 
   // 표면 층(장갑과 소매 표면 묶음, 2026-11-28): surf가 텍스처면 소매의 세부 지도(반사율 배수, 128 = 1배), 'glove'면 장갑의 손가락 좌표(aSurf)로 그린다.
   //  userData.surf(uSurf)를 0으로 하면 표면 층의 반사율 배수와 장갑의 홈이 꺼진다(검사 (표1))
   if (surf) { local.uSurf = { value: 1 }; m.userData.surf = local.uSurf; if (surf.isTexture) local.tSurf = { value: surf }; }
+  if (surf === 'glove') local.uGDust = gloveDust;
+  if (gloss) local.uGSpec = gloveSpec;
   m.userData.bc = local;
   // 셰이더 블록은 이 재질의 선택 사항이 켤 때만 컴파일한다(로딩 시간 묶음, 2026-11-26). D3D 컴파일러는 uniform 값으로 건너뛰는 분기도
   // 모두 컴파일하고 잡음 함수(bcFbm)를 부를 때마다 펼친다. 그래서 한 재질을 위해 넣은 블록이 모든 재질 셰이더의 컴파일 시간을 늘렸다
@@ -704,7 +796,7 @@ export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical 
   if (surf && surf.isTexture) D.BC_SURF_TEX = '';
   if (surf === 'glove') D.BC_SURF_GLOVE = '';
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, envUniforms, volUniforms, bodyUniforms, local);
+    Object.assign(sh.uniforms, envUniforms, volUniforms, bodyUniforms, handUniforms, local);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_HEAD)
       .replace('#include <project_vertex>', '#include <project_vertex>\n' + VERT_BODY);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG_HEAD)
