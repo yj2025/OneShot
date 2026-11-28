@@ -45,6 +45,12 @@ varying float vBcCore;
 attribute vec4 aBox; varying vec4 vBcBox; varying vec3 vBcObj;
 attribute float aGloss; varying float vBcGloss;
 attribute float aSelfOcc; varying float vBcSO;
+#ifdef BC_SURF_TEX
+varying vec2 vBcSUv;
+#endif
+#ifdef BC_SURF_GLOVE
+attribute vec4 aSurf; varying vec4 vBcSurf; attribute vec4 aSurf2; varying vec4 vBcSurf2; attribute vec4 aSurf3; varying vec4 vBcSurf3;
+#endif
 `;
 const VERT_BODY = `
   {
@@ -55,6 +61,12 @@ const VERT_BODY = `
     vBcW = (modelMatrix * bcw).xyz;
     vBcWear = aWear; vBcCore = aCore;
     vBcBox = aBox; vBcObj = transformed; vBcGloss = aGloss; vBcSO = aSelfOcc;
+    #ifdef BC_SURF_TEX
+    vBcSUv = uv;
+    #endif
+    #ifdef BC_SURF_GLOVE
+    vBcSurf = aSurf; vBcSurf2 = aSurf2; vBcSurf3 = aSurf3;
+    #endif
   }
 `;
 
@@ -71,6 +83,82 @@ export function markEdges(geo, bevel = 0, cylAxis = -1) {
 }
 
 const FRAG_HEAD = `
+#if defined(BC_SURF_TEX) || defined(BC_SURF_GLOVE)
+uniform float uSurf; float bcCav = 1.0;
+#endif
+#ifdef BC_SURF_TEX
+uniform sampler2D tSurf; varying vec2 vBcSUv;
+#endif
+#ifdef BC_SURF_GLOVE
+varying vec4 vBcSurf; varying vec4 vBcSurf2; varying vec4 vBcSurf3; float bcSurfH = 0.0;
+float bcHash1(float n) { return fract(sin(n) * 43758.5453); }
+// 폭 w(좌표 단위)의 선. 화소 하나보다 가늘면 화소 폭으로 넓히고 그만큼 옅게 한다(같은 양의 그늘, 깜빡이지 않는다)
+float bcLine(float d, float w) { float ww = max(w, fwidth(d) * 0.8); return exp(-(d * d) / (ww * ww)) * (w / ww); }
+// 장갑 표면 층(장갑과 소매 표면 묶음, 2026-11-28). 꼭짓점의 손가락 좌표(hands.js aSurf: x 첫 관절(손가락은 가운데 마디, 엄지는 손허리 마디)까지,
+//  y 끝 마디 관절까지 손가락을 따라 잰 거리(m), z 손등 쪽 정도(노멀 · 마디의 손등 방향), w 손가락 번호 + 1, 손바닥과 소맷부리는 0)로 화소마다 그린다.
+//  ① 마디 주름: 가운데 마디 관절 둘레(±5.5 mm)에 3.4 mm 간격 세 줄, 끝 마디 관절 둘레(±4 mm)에 2.8 mm 간격 두 줄(골 반폭 1·0.8 mm, 깊이 0.6 mm).
+//     손등에서 옆까지 감고, 옆으로 갈수록 손끝 쪽으로 휜다. 주름이 모인 자리 전체도 조금 어둡다(모인 천의 가림)
+//  ② 손바닥 쪽 굽힘 골(관절마다 한 줄, 반폭 1.1 mm)
+//  ③ 손가락 옆 솔기(손등 천과 옆판이 만나는 골, 손등 쪽 정도 0)와 그 손등 쪽 박음질(3.5 mm 땀, 실은 조금 밝고 땀 사이 구멍은 어둡다)
+//  ④ 판 경계 솔기(aSurf2, hands.js): 고무 보호대·패드 가장자리의 턱과 그 둘레 박음질, 조임 띠 가장자리, 손목 솔기, 손바닥 가죽과 손등 천의 경계.
+//     경계에 골(반폭 1~1.2 mm, 접어 박은 두 겹의 턱 사이), 박음질 쪽 2.2 mm에 3.5 mm 땀. 장갑은 화면에서 1~1.5 mm가 한 화소라 반폭 0.5 mm 골은 밝기 2단계만 남았다. 쥔 손을 가슴에서 보면 손등·보호대·엄지·손목이 보이고 손가락 마디는 대부분 가려진다
+//  ⑤ 손등의 손목 쪽 가로 주름(aSurf3 = 바인드 위치 x, z, 손등 쪽 정도. 손목 뼈에 묶인 손등 천만): 손목 솔기에서 손가락 쪽 5~28 mm에 줄 넷(반폭 1.6 mm, 깊이 0.9 mm).
+//     줄마다 자리, 가로 범위, 물결이 다르다. 판정자는 화면을 0.64배(정지)로 보아 1 mm 아래의 골은 보이지 않는다
+//  첫 판(폭 0.3 mm 선, 반사율에만 그늘)은 화면에서 거의 보이지 않았다(선이 화소의 1/3이고, 손등 니트(반사율 0.03)는 결 반사가 밝기의 큰 몫이다).
+//  그래서 골을 화면 1~2화소 폭으로 넓히고, 골의 그늘은 가림(cav)으로 모든 반사에 곱한다(materials.js의 aomap 자리). alb는 실과 구멍의 반사율 배수다
+float bcGloveSurf(vec4 s, vec4 s2, vec4 s3, out float alb, out float cav) {
+  float h = 0.0; alb = 1.0; cav = 1.0;
+  {
+    float d = s2.x, rubber = step(s2.z, 1.5);
+    // 고무 둘레의 골은 고무 바깥(천 쪽, d > 0)에 둔다. 경계에 걸쳐 두었을 때는 작은 보호대 혹의 고무 화소 큰 몫이 어두워져 검사 (l) ②(고무 0.52~0.59)를 깼다
+    float gr = bcLine(d - rubber * 0.0011, mix(0.001, 0.0009, rubber)), row = bcLine(d - 0.0022 - rubber * 0.0008, 0.0006), onT = step(fract(s2.y / 0.0035), 0.6);
+    h -= gr * mix(0.0003, 0.0005, rubber) + row * (1.0 - onT) * 0.00012;
+    cav *= 1.0 - mix(0.4, 0.45, rubber) * gr;
+    alb *= 1.0 + row * (onT * 0.45 - (1.0 - onT) * 0.25);
+  }
+  if (s.w > 0.5) {
+    float back = smoothstep(-0.15, 0.45, s.z), palm = 1.0 - smoothstep(-0.6, -0.25, s.z);
+    for (int j = 0; j < 2; j++) {
+      float d = j == 0 ? s.x : s.y;
+      float sp = j == 0 ? 0.0034 : 0.0028, wd = j == 0 ? 0.001 : 0.0008, nk = j == 0 ? 3.0 : 2.0;
+      float env = exp(-(d * d) / (j == 0 ? 3.0e-5 : 1.6e-5));
+      for (int k = 0; k < 3; k++) {
+        float fk = float(k), r = bcHash1(s.w * 13.1 + float(j) * 5.3 + fk * 1.7);
+        float o = (fk - (nk - 1.0) * 0.5) * sp + (r - 0.5) * 0.0008 + (1.0 - s.z) * 0.0015;
+        float l = bcLine(d - o, wd) * (0.6 + 0.4 * r) * env * back * step(fk, nk - 0.5);
+        h -= l * 0.0006; cav *= 1.0 - 0.45 * l;
+      }
+      cav *= 1.0 - 0.07 * env * back;
+      float lp = bcLine(d, 0.0011) * palm;
+      h -= lp * 0.0006; cav *= 1.0 - 0.4 * lp;
+    }
+    float seamL = bcLine(s.z, 0.11), row = bcLine(s.z - 0.24, 0.07);
+    float onT = step(fract(s.x / 0.0035 + s.w * 0.37), 0.6);
+    h -= seamL * 0.0003 + row * (1.0 - onT) * 0.00012;
+    cav *= 1.0 - 0.4 * seamL;
+    alb *= 1.0 + row * (onT * 0.45 - (1.0 - onT) * 0.25);
+  }
+  if (s3.z > 0.01) {
+    float t = 0.012 - s3.y;   // 손목 솔기에서 손가락 쪽으로 잰 거리(m)
+    for (int k = 0; k < 4; k++) {
+      float fk = float(k), r1 = bcHash1(fk * 3.7 + 11.0), r2 = bcHash1(fk * 5.1 + 23.0), r3 = bcHash1(fk * 7.3 + 31.0);
+      float o = 0.005 + fk * 0.0075 + (r1 - 0.5) * 0.003 + 0.0012 * sin(s3.x * 160.0 + r2 * 6.28);
+      float ext = 1.0 - smoothstep(0.6, 1.0, abs(s3.x - (r2 - 0.5) * 0.03) / (0.01 + r3 * 0.015));
+      float l = bcLine(t - o, 0.0016) * ext * s3.z * (0.6 + 0.4 * r3);
+      h -= l * 0.0009; cav *= 1.0 - 0.45 * l;
+    }
+  }
+  return h;
+}
+// 표면 층의 높이(m)로 노멀을 기울인다(화면 미분으로 구한 면의 기울기. three.js perturbNormalArb와 같은 식)
+vec3 bcSurfBump(vec3 n, vec3 pos, float h) {
+  vec3 dpx = dFdx(pos), dpy = dFdy(pos);
+  vec3 r1 = cross(dpy, n), r2 = cross(n, dpx);
+  float det = dot(dpx, r1);
+  vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+  return normalize(abs(det) * n - grad);
+}
+#endif
 varying vec3 vBcW;
 varying float vBcWear;
 varying float vBcCore;
@@ -184,6 +272,12 @@ float bcPV(vec4 ma, vec4 mb, float m1) { return clamp(dot(bcVa, ma) + dot(bcVb, 
 
 const FRAG_GRIME = `
 #include <map_fragment>
+#ifdef BC_SURF_TEX
+  { vec4 bcSt = texture2D(tSurf, vBcSUv); diffuseColor.rgb *= mix(1.0, bcSt.r * 2.0, uSurf); bcCav = mix(1.0, bcSt.g, uSurf); }
+#endif
+#ifdef BC_SURF_GLOVE
+  { float bcSa, bcSc; bcSurfH = bcGloveSurf(vBcSurf, vBcSurf2, vBcSurf3, bcSa, bcSc) * uSurf; diffuseColor.rgb *= mix(1.0, bcSa, uSurf); bcCav = mix(1.0, bcSc, uSurf); }
+#endif
 {
   vec3 bcNg = normalize(cross(dFdx(vBcW), dFdy(vBcW)));
 #ifdef BC_GRIME
@@ -583,11 +677,14 @@ if (uDamp > 0.9) {
 // finish: 닳는 모서리 { bare: 드러나는 금속 색(선형, 없으면 null = 폴리머), polish: 닳은 자리의 거칠기 }. 형상에 markEdges가 있어야 보인다
 // gloss: 형상의 aGloss 속성이 표시한 자리를 매끈한 유전체로 그린다(장갑의 합성 가죽과 보호대)
 // body: 입은 사람의 몸(가슴 카메라 뒤의 몸통과 머리)이 빛과 반사를 가린다. 뷰모델(총, 장갑, 소매)만 켠다
-export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical = false, weather = 0, finish = null, gloss = false, body = false, rust = 0 } = {}) {
+export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical = false, weather = 0, finish = null, gloss = false, body = false, rust = 0, surf = null } = {}) {
   const m = physical ? new THREE.MeshPhysicalMaterial({ envMapIntensity: 0.5, ...params }) : new THREE.MeshStandardMaterial({ envMapIntensity: 0.5, ...params });
   const bare = finish && finish.bare ? new THREE.Vector4(finish.bare[0], finish.bare[1], finish.bare[2], 1) : new THREE.Vector4(0, 0, 0, 0);
   const local = { uGrime: { value: grime }, uAO: { value: ao }, uDamp: { value: damp }, uWeather: { value: weather }, uRust: { value: rust },
     uFinish: { value: finish ? 1 : 0 }, uBare: { value: bare }, uPolish: { value: finish ? finish.polish : 0.5 }, uGlossOn: { value: gloss ? 1 : 0 }, uBody: { value: body ? 1 : 0 } };
+  // 표면 층(장갑과 소매 표면 묶음, 2026-11-28): surf가 텍스처면 소매의 세부 지도(반사율 배수, 128 = 1배), 'glove'면 장갑의 손가락 좌표(aSurf)로 그린다.
+  //  userData.surf(uSurf)를 0으로 하면 표면 층의 반사율 배수와 장갑의 홈이 꺼진다(검사 (표1))
+  if (surf) { local.uSurf = { value: 1 }; m.userData.surf = local.uSurf; if (surf.isTexture) local.tSurf = { value: surf }; }
   m.userData.bc = local;
   // 셰이더 블록은 이 재질의 선택 사항이 켤 때만 컴파일한다(로딩 시간 묶음, 2026-11-26). D3D 컴파일러는 uniform 값으로 건너뛰는 분기도
   // 모두 컴파일하고 잡음 함수(bcFbm)를 부를 때마다 펼친다. 그래서 한 재질을 위해 넣은 블록이 모든 재질 셰이더의 컴파일 시간을 늘렸다
@@ -604,6 +701,8 @@ export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical 
   if (finish) D.BC_FINISH = '';
   if (gloss) D.BC_GLOSSON = '';
   if (body) D.BC_BODY = '';
+  if (surf && surf.isTexture) D.BC_SURF_TEX = '';
+  if (surf === 'glove') D.BC_SURF_GLOVE = '';
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, envUniforms, volUniforms, bodyUniforms, local);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_HEAD)
@@ -614,10 +713,12 @@ export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical 
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, 1.0, bcBare);')
       // 반들거리는 자리(젖은 바닥, 닳은 길)는 물과 광이 잔결을 메워 평평하다. 노멀 맵을 거칠기에 따라 줄인다.
       // 그대로 두면 먼 바닥의 젖은 자리에서 잔결마다 반사가 흰 점으로 반짝였다(A/B 라운드 15). 거리로 거칠기를 올리면 젖은 반사 자체가 사라져서 이 방법을 쓴다
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n#ifdef USE_NORMALMAP\n normal = normalize(mix(nonPerturbedNormal, normal, smoothstep(0.2, 0.7, roughnessFactor)));\n#endif')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n#ifdef USE_NORMALMAP\n normal = normalize(mix(nonPerturbedNormal, normal, smoothstep(0.2, 0.7, roughnessFactor)));\n#endif\n#ifdef BC_SURF_GLOVE\n normal = bcSurfBump(normal, -vViewPosition, bcSurfH);\n#endif')
       .replace('#include <lights_physical_pars_fragment>', '#include <lights_physical_pars_fragment>\n' + TUBE_DIRECT)
       .replace('#include <lights_fragment_begin>', FRAG_PRE + LIGHTS_BEGIN)
-      .replace('#include <lights_fragment_end>', FRAG_LIGHT);
+      .replace('#include <lights_fragment_end>', FRAG_LIGHT)
+      // 표면 층의 가림(골·홈·솔기 가장자리): 확산, 정반사, 결 반사에 함께 곱한다. 발광(검사의 칠한 가리개)에는 곱하지 않는다
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n#if defined(BC_SURF_TEX) || defined(BC_SURF_GLOVE)\n reflectedLight.directDiffuse *= bcCav; reflectedLight.indirectDiffuse *= bcCav; reflectedLight.directSpecular *= bcCav; reflectedLight.indirectSpecular *= bcCav;\n#ifdef USE_SHEEN\n sheenSpecularDirect *= bcCav; sheenSpecularIndirect *= bcCav;\n#endif\n#endif');
   };
   m.customProgramCacheKey = () => 'bc3';
   return m;

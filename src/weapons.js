@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { bcMaterial, markEdges } from './materials.js';
 import { noise1 } from './rng.js';
-import { fabricMaps } from './fabric.js';
+import { fabricMaps, foldSurfaceMaps } from './fabric.js';
 import { simTube, tubeToPositions } from './cloth.js';
 import { buildScope, SCOPE } from './scope.js';
 import { buildIronSights } from './ironsight.js';
@@ -42,31 +42,31 @@ function cylPart(group, mat, r, len, pos, axis = 'z', seg = 12, r2) {
 //  팔 + 7.5 mm로 조여 있고(장갑 소맷부리와 4.9 mm 넘게 떨어진다), 그 앞 4 cm에서 헐거운 소매가 잔주름으로 모여 단으로 들어간다. 단 바깥쪽에는 조임 탭
 //  (2.4 × 2.5 cm, 2.5 mm 솟음, 가운데 벨크로 판)이 붙는다. 단의 양 가장자리에 박음질 줄이 있다. 이전 끝은 겹친 고리 주름이 가장 깊고(1.8 cm) 끝이 나팔처럼
 //  벌어져, 접힌 손목 위에서 '주먹' 같은 덩어리가 됐다(확대 쌍 19·22~26, A/B 79~116의 '장갑에 손가락이 없다'는 대부분 이 끝을 본 말이다)
-function sleeveGeo(rElbow, rWrist, seed, hem = false) {
-  const g = new THREE.CylinderGeometry(1, 1, 1, 120, 110, true); g.translate(0, 0.5, 0);
+// 소매 주름 함수(장갑과 소매 표면 묶음, 2026-11-28): 둘레 각 a(라디안, atan2(z, x))와 길이 자리 y(0 팔꿈치 ~ 1 손목)에서 반지름 r, 정점 색 c와
+//  표면 층(fabric.js foldSurfaceMaps)이 쓰는 성분을 돌려준다. 형상(꼭짓점, 둘레 2 mm·길이 2.5 mm 간격)과 표면 층(0.5 mm 화소)이 같은 함수를 써서
+//  표면 층의 골 선이 형상의 골을 따른다. 꼭짓점만으로는 고리 주름의 뾰족한 골(|sin|^0.35의 첨점)과 폭 0.8 mm의 박음질이 꼭짓점 사이에서 사라졌다
+function sleeveField(rElbow, rWrist, seed, hem = false) {
   const HEM = 1 - 0.030 / FORE_LEN, GATHER = 1 - 0.070 / FORE_LEN, TAB0 = 1 - 0.027 / FORE_LEN, TAB1 = 1 - 0.003 / FORE_LEN;
   const rArm = (y) => ARM_R.wrist + (ARM_R.elbow - ARM_R.wrist) * (1 - y), ln = (y, y0, w) => Math.exp(-Math.pow((y - y0) * FORE_LEN / w, 2));
-  const p = g.attributes.position, col = new Float32Array(p.count * 3);
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const aSeam = (seed * 1.7) % (Math.PI * 2) - Math.PI, aDown = aSeam + 2.2;
   const angD = (a, b) => { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; };
   const aTab = aSeam + 0.55;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(z, x);
+  return (a, y) => {
     let r = (rElbow + 0.004) + (rWrist + 0.006 - rElbow - 0.004) * Math.pow(y, 0.8);
     r *= 1 + 0.07 * Math.exp(-Math.pow((y - 0.22) / 0.18, 2));
     const rBase = r, wHem = hem ? sm(HEM - 0.004, HEM + 0.004, y) : 0, wG = hem ? Math.pow(sm(GATHER, HEM, y), 1.3) : 0;
     const wW = sm(0.5, 0.92, y) * (1 - wHem), wE = 1 - sm(0.0, 0.3, y), wMid = sm(0.05, 0.3, y) * (1 - sm(0.75, 0.95, y));
     // ① 손목 쪽 겹친 주름
     const ph = y * 24 + Math.sin(a * 2 + seed) * 1.5 + Math.sin(a * 3 - seed * 1.7) * 0.8 + noise1(a * 1.9 + y * 4 + seed * 3, 11) * 1.6;
-    const ring = Math.pow(Math.abs(Math.sin(ph)), 0.35) - 0.68;
+    const ringS = Math.sin(ph), ring = Math.pow(Math.abs(ringS), 0.35) - 0.68;
     const ringAmp = 0.018 * (0.45 + 0.55 * (0.5 + 0.5 * noise1(a * 2.3 + y * 6 + seed, 23))) * wW;
     // ② 비틀린 큰 주름: 마루는 넓고 골은 좁다
     const tw = 0.5 + 0.5 * Math.sin(a * 2 + y * 7.5 + seed * 2.1 + 0.9 * noise1(y * 5 + seed, 37));
     const twist = Math.pow(tw, 0.55) - 0.62;
     const tw2 = Math.sin(a * 5 - y * 17 + seed + noise1(a * 3 + y * 9, 41) * 1.2);
     // ③ 팔꿈치 쪽 접힘
-    const elb = Math.pow(Math.abs(Math.sin(y * 30 + a * 1.5 + seed * 0.3 + noise1(a * 2 + seed, 53))), 0.45) - 0.64;
+    const elbS = Math.sin(y * 30 + a * 1.5 + seed * 0.3 + noise1(a * 2 + seed, 53)), elb = Math.pow(Math.abs(elbS), 0.45) - 0.64;
     // ④ 처짐
     const sag = Math.pow(Math.max(0, Math.cos(angD(a, aDown))), 2);
     // ⑤ 솔기
@@ -76,9 +76,10 @@ function sleeveGeo(rElbow, rWrist, seed, hem = false) {
     r += Math.sin(a * 2 + seed * 0.7) * 0.0025;
     if (!hem && y > 0.965) r += (y - 0.965) * 0.22 + Math.sin(a * 4 + seed) * 0.0012;
     // 끝단: 헐거운 소매(rBase + 주름)가 모이는 자리에서 조인 반지름으로 줄고, 주름은 잔주름(둘레 14개, 2.5 mm)으로 바뀌며 단 안에서 없어진다
-    let tabW = 0, patch = 0;
+    let tabW = 0, patch = 0, pleatS = 0;
     if (hem) {
-      const rH = rArm(y) + 0.0075, folds = r - rBase, pleat = (Math.pow(0.5 + 0.5 * Math.sin(a * 14 + seed * 3 + noise1(a * 4 + seed, 61) * 1.4), 0.6) - 0.6) * 0.0025;
+      pleatS = Math.sin(a * 14 + seed * 3 + noise1(a * 4 + seed, 61) * 1.4);
+      const rH = rArm(y) + 0.0075, folds = r - rBase, pleat = (Math.pow(0.5 + 0.5 * pleatS, 0.6) - 0.6) * 0.0025;
       r = rBase + (rH - rBase) * wG + folds * (1 - wG) + pleat * wG * (1 - wHem);
       r += 0.0015 * wHem + 0.0012 * sm(1 - 0.006 / FORE_LEN, 1, y);   // 두 겹 단과 접힌 가장자리
       const dt = Math.abs(angD(a, aTab));
@@ -86,7 +87,6 @@ function sleeveGeo(rElbow, rWrist, seed, hem = false) {
       patch = (1 - sm(0.17, 0.21, dt)) * sm(TAB0 + 0.012, TAB0 + 0.018, y) * (1 - sm(TAB1 - 0.018, TAB1 - 0.012, y));
       r += 0.0025 * tabW;
     }
-    p.setXYZ(i, x * r * 1.06, y, z * r * 0.94);
     // 골의 그늘: 접힘이 깊을수록 어둡다. 솔기 옆 박음질 골도 어둡다
     const valley = Math.max(0, -ring) * (ringAmp / 0.018) * 1.4 + Math.max(0, -twist) * 0.9 * (0.35 + 0.65 * wMid) + Math.max(0, -elb) * wE * 1.1 + Math.max(0, -tw2) * 0.12;
     // 마루는 조금 밝다(바래고 닳은 천). 평균은 1 근처라 재질 표의 반사율은 그대로다
@@ -95,10 +95,24 @@ function sleeveGeo(rElbow, rWrist, seed, hem = false) {
     // 끝단의 그늘: 단은 두 겹이라 조금 어둡고, 양 가장자리 박음질 줄과 탭 가장자리는 골이다. 탭 가운데 벨크로 판은 더 어둡다
     const hemC = hem ? (1 - 0.08 * wHem) * (1 - 0.28 * Math.max(ln(y, HEM + 0.003 / FORE_LEN, 0.0012), ln(y, 1 - 0.005 / FORE_LEN, 0.0012)) * (1 - tabW))
       * (1 - 0.25 * tabW * (1 - patch) * Math.max(0, 1 - Math.abs(tabW - 0.5) * 2)) * (1 - 0.3 * patch) : 1;
-    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = c * hemC;
+    return {
+      r, c: c * hemC, ringS, ringW: (ringAmp / 0.018), tw, twW: 0.35 + 0.65 * wMid, elbS, wE, pleatS, pleatW: wG * (1 - wHem), ds, sag, crest, patch, hem, hemW: wHem,
+      hemD1: (y - (HEM + 0.003 / FORE_LEN)) * FORE_LEN, hemD2: (y - (1 - 0.005 / FORE_LEN)) * FORE_LEN,
+    };
+  };
+}
+function sleeveGeo(rElbow, rWrist, seed, hem = false) {
+  const g = new THREE.CylinderGeometry(1, 1, 1, 120, 110, true); g.translate(0, 0.5, 0);
+  const F = sleeveField(rElbow, rWrist, seed, hem);
+  const p = g.attributes.position, col = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), f = F(Math.atan2(z, x), y);
+    p.setXYZ(i, x * f.r * 1.06, y, z * f.r * 0.94);
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = f.c;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
+  g.userData.field = F;   // 표면 층(Viewmodel의 소매 재질)이 같은 주름 함수로 세부 지도를 굽는다
   return g;
 }
 // 천 소매(장갑 묶음, 2026-11-26): sleeveGeo의 사인 주름 대신 천 관을 늘어뜨리고 밀어 쌓는다(cloth.js).
@@ -261,11 +275,22 @@ export function buildMaterials() {
     scopeBody: bcMaterial({ map: wearTexture('#2f3031', 17), roughness: 0.6, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { bare: ALU, polish: 0.42 }, body: true }),
     worn: bcMaterial({ color: 0x59595b, roughness: 0.45, metalness: 1.0, envMapIntensity: 1 }, { grime: 0, finish: { bare: STEEL, polish: 0.42 }, body: true }),
     tan: bcMaterial({ map: tan, roughness: 0.5, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.52 }, body: true }),
-    glove: bcMaterial({ map: gloveF.map, normalMap: gloveF.normalMap, roughness: 0.8, ...fiber(GLOVE_HEX), vertexColors: true }, { grime: 0, physical: true, gloss: true, body: true }),
+    glove: bcMaterial({ map: gloveF.map, normalMap: gloveF.normalMap, roughness: 0.8, ...fiber(GLOVE_HEX), vertexColors: true }, { grime: 0, physical: true, gloss: true, body: true, surf: 'glove' }),
     sleeve: bcMaterial({ map: sleeveF.map, normalMap: sleeveF.normalMap, roughness: 1.0, ...fiber('#3b3d36'), side: THREE.DoubleSide, vertexColors: true }, { grime: 0, physical: true, body: true }),
   };
   for (const k in M) M[k].name = k;   // 살펴보기(__bc.vmMat)와 검사에서 재질을 이름으로 고른다
   return M;
+}
+
+// 소매 하나의 재질(장갑과 소매 표면 묶음, 2026-11-28): 재질 표의 소매(M.sleeve)와 같은 값에 그 소매의 표면 층을 붙인다.
+//  노멀 맵은 그 소매의 세부 지도(주름 골의 선, 잔주름, 솔기, 박음질)이고, 반사율 배수(surf)는 셰이더가 정점 색과 함께 곱한다(materials.js BC_SURF_TEX).
+//  이전의 립스탑 노멀 맵(4 cm 타일)은 화면에서 꺼도 같았으므로(띠 1~4가 0.03 안) 소매에서는 세부 지도로 바꾼다. 반사율 맵(base 색, 립스탑 얼룩)은 그대로다
+function sleeveSurfaceMaterial(M, S) {
+  const b = M.sleeve;
+  const m = bcMaterial({ map: b.map, normalMap: S.normalMap, roughness: b.roughness, ...fiber('#3b3d36'), side: THREE.DoubleSide, vertexColors: true },
+    { grime: 0, physical: true, body: true, surf: S.map });
+  m.name = 'sleeve';
+  return m;
 }
 
 function buildRifle(M) {
@@ -648,19 +673,27 @@ export class Viewmodel {
     for (const k in this.models) this.models[k].grips = fitGrips(this.models[k]);
     yield;
     this.gripOrig = null;
-    const sleeveMat = this.M.sleeve;
-    this.foreR = new THREE.Mesh(yield* clothSleeveGeo('fore', 0.066, 0.05, 1.3), sleeveMat); this.foreL = new THREE.Mesh(yield* clothSleeveGeo('fore', 0.066, 0.05, 4.1), sleeveMat);
+    // 소매 표면 층(장갑과 소매 표면 묶음, 2026-11-28): 소매마다 같은 주름 함수로 구운 세부 지도(fabric.js foldSurfaceMaps)를 가진 재질을 따로 둔다.
+    //  재질 값은 재질 표의 소매(this.M.sleeve)와 같고, 노멀 맵과 반사율 배수만 그 소매의 것이다. 끝 막이도 그 소매의 재질을 쓴다
+    //  해상도: 팔뚝 256²(텍셀 약 1 mm), 렌즈 바로 앞이라 초점이 나가는 위팔 160², 팔꿈치 128². 다섯 장을 512²로 구웠을 때는 메뉴까지 24.4초였다(검사 (로1) 20초)
+    const surfMat = (geo, circ, len, seed, S = 256) => sleeveSurfaceMaterial(this.M, foldSurfaceMaps(geo.userData.field || null, { circ, len, seed, S }));
+    const foreRG = yield* clothSleeveGeo('fore', 0.066, 0.05, 1.3), foreLG = yield* clothSleeveGeo('fore', 0.066, 0.05, 4.1);
+    this.foreR = new THREE.Mesh(foreRG, surfMat(foreRG, 0.25, FORE_LEN, 13)); yield;
+    this.foreL = new THREE.Mesh(foreLG, surfMat(foreLG, 0.25, FORE_LEN, 41)); yield;
     // 위팔(어깨 → 팔꿈치)과 팔꿈치. 위팔 소매의 손목 쪽 겹친 주름은 팔꿈치 안쪽에 몰리는 접힘이 된다
-    this.upR = new THREE.Mesh(yield* clothSleeveGeo('up', 0.074, 0.066, 2.7), sleeveMat); this.upL = new THREE.Mesh(yield* clothSleeveGeo('up', 0.074, 0.066, 5.9), sleeveMat);
+    const upRG = yield* clothSleeveGeo('up', 0.074, 0.066, 2.7), upLG = yield* clothSleeveGeo('up', 0.074, 0.066, 5.9);
+    this.upR = new THREE.Mesh(upRG, surfMat(upRG, 0.31, UPPER, 27, 160)); yield;
+    this.upL = new THREE.Mesh(upLG, surfMat(upLG, 0.31, UPPER, 59, 160)); yield;
     const eg = new THREE.SphereGeometry(0.072, 48, 32); eg.scale(1.06, 1, 0.94);
     eg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(eg.attributes.position.count * 3).fill(0.9), 3));
-    this.elR = new THREE.Mesh(eg, sleeveMat); this.elL = new THREE.Mesh(eg, sleeveMat);
+    const elMat = surfMat(eg, 0.45, 0.23, 71, 128);
+    this.elR = new THREE.Mesh(eg, elMat); this.elL = new THREE.Mesh(eg, elMat);
     // 끝 막이(sleeveCap): 소매 원통의 네 끝(팔뚝의 손목·팔꿈치, 위팔의 팔꿈치·어깨)을 모두 끝 행(0, 110)의 꼭짓점에 붙여 막는다. 가운데가 2 cm 오목하다.
     //  끝단보다 안쪽에 두면(행 4, 행 1) 열린 끝을 비스듬히 들여다볼 때 끝단과 판 사이의 안쪽 띠가 보였다(재장전 0.17%).
     //  위팔의 팔꿈치 쪽 끝은 주름과 벌어짐으로 반지름이 8~9 cm라 팔꿈치 공(7.2 cm)이 다 덮지 못해, 팔꿈치가 손목 높이로 오면 공 둘레로 안이 보였다(try5 0.17%)
     for (const [m, len] of [[this.foreR, FORE], [this.foreL, FORE], [this.upR, UPPER], [this.upL, UPPER]]) {
       for (const [row, face] of [[0, 1], [110, -1]]) {
-        const cap = new THREE.Mesh(sleeveCap(m.geometry, row, face, 0.02 / len), sleeveMat); cap.name = 'sleeve-cap'; cap.frustumCulled = false; m.add(cap);
+        const cap = new THREE.Mesh(sleeveCap(m.geometry, row, face, 0.02 / len), m.material); cap.name = 'sleeve-cap'; cap.frustumCulled = false; m.add(cap);
       }
     }
     this.arms = [this.foreR, this.foreL, this.upR, this.upL, this.elR, this.elL];

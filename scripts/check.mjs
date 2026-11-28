@@ -397,6 +397,87 @@ async function main() {
     rec('(받4) 소총 받침손 장갑이 가슴 카메라에서 보인다(여섯 장면 모두 0.15% 이상)', glove.every((r) => r.pct >= 0.15),
       `기본 빌드(돌림 켬): ${glove.map((r) => `${r.name} ${r.pct.toFixed(3)}%`).join(', ')} / 돌림 끔(window.__gripOpt, 재기만 함): ${gloveOff.map((r) => `${r.name} ${r.pct.toFixed(3)}%`).join(', ')}`);
   }
+  // (표1) 소매와 장갑의 표면 결이 최종 화면의 중간 띠에 남는다(장갑과 소매 표면 묶음, 2026-11-28). A/B 117~119의 판정자와 critic 65 셋이
+  //  '소매와 장갑에 천의 결, 봉제선, 마모, 손가락 마디가 없어 점토처럼 읽힌다'를 공통 격차로 들었다. 잰 원인: 화면에서 4~16화소(렌즈 0.4 m에서 3~12 mm)의
+  //  표면 정보를 만드는 도구가 없었다. 천 노멀 맵(0.3~5 mm 결)은 화소 하나 안팎이라 꺼도 띠 1~4가 0.03 안에서 같았고, 솔기와 골의 선은 꼭짓점(2~2.5 mm 간격)의 정점 색뿐이었다.
+  //  시점 7(방, 소총 낮춤)·0(마당, 쏘기 자세)·12(권총)를 3초 세운 뒤 이웃 프레임에서 표면 층을 끈 화면, 켠 화면, 끈 화면을 찍는다
+  //  (끔 = 소매·장갑 재질의 노멀 세기 0과 표면 층 세기 userData.surf 0. 그 값이 없는 빌드는 노멀만 끈다). 가리개는 소매와 장갑을 색을 맞바꿔 두 번 칠한 화면
+  //  (렌즈 앞 흐림·압축·노이즈·주변부 흐림을 끔)에서 색이 맞바뀐 화소이고, 가장자리 3화소를 깎는다. 그 안에서 띠 1(약 4화소)과 띠 2(약 8화소)의 세기
+  //  (가우스 차의 평균 절댓값, 화면값) 합이 켠 화면에서 끈 두 화면의 평균보다 가리개 밝기의 1.2% 이상 커야 한다(세 장면, 소매와 장갑 모두).
+  //  1.2%는 방 장면 소매의 띠 1+2(밝기 대비 3.8%)를 레퍼런스 소매(5.5~6.6%) 가까이 올리는 몫이다. 고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md).
+  //  CHECK_ONLY=surf 이면 이 검사만 돈다
+  async function surfChecks() {
+    const sharp = (await import('sharp')).default;
+    const blur = (Y, w, h) => {
+      const k = [1, 4, 6, 4, 1], t = new Float32Array(w * h), o = new Float32Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let i = -2; i <= 2; i++) s += k[i + 2] * Y[y * w + Math.min(w - 1, Math.max(0, x + i))]; t[y * w + x] = s / 16; }
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let i = -2; i <= 2; i++) s += k[i + 2] * t[Math.min(h - 1, Math.max(0, y + i)) * w + x]; o[y * w + x] = s / 16; }
+      return o;
+    };
+    // 띠 1 + 띠 2의 세기와 가리개 밝기. 띠 단계의 가리개는 네 화소가 모두 가리개인 자리
+    const band12 = (img, M0) => {
+      let w = img.w, h = img.h, Y = img.Y, M = M0, mean = 0, n = 0, e = 0;
+      for (let i = 0; i < Y.length; i++) if (M[i]) { mean += Y[i]; n++; }
+      for (let lv = 0; lv < 3; lv++) {
+        const b = blur(Y, w, h);
+        if (lv > 0) { let s = 0, c = 0; for (let i = 0; i < Y.length; i++) if (M[i]) { s += Math.abs(Y[i] - b[i]); c++; } e += c > 30 ? s / c : NaN; }
+        const w2 = w >> 1, h2 = h >> 1, Y2 = new Float32Array(w2 * h2), M2 = new Uint8Array(w2 * h2);
+        for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) { Y2[y * w2 + x] = b[2 * y * w + 2 * x]; M2[y * w2 + x] = M[2 * y * w + 2 * x] & M[2 * y * w + 2 * x + 1] & M[(2 * y + 1) * w + 2 * x] & M[(2 * y + 1) * w + 2 * x + 1]; }
+        Y = Y2; M = M2; w = w2; h = h2;
+      }
+      return { e, mean: n ? mean / n : NaN, n };
+    };
+    const luma = ({ data, info }) => { const Y = new Float32Array(info.width * info.height); for (let i = 0, j = 0; i < Y.length; i++, j += info.channels) Y[i] = 0.2126 * data[j] + 0.7152 * data[j + 1] + 0.0722 * data[j + 2]; return { Y, w: info.width, h: info.height }; };
+    const CASES = [['방 소총 낮춤', 7, 0], ['마당 소총 쏘기', 0, 1], ['권총', 12, 0]];
+    const rows = [];
+    for (const [name, view, alert] of CASES) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}`), Q = g.page; await clickStart(Q);
+      if (alert) await Q.evaluate((a) => window.__bc.vmTune({ alert: a, carry: 0 }), alert);
+      await Q.evaluate(() => window.__bc.step(179));
+      const set = (o) => Q.evaluate((o) => {
+        const vm = window.__bc.game().vm, mats = new Set();
+        for (const p of [vm.root, vm.foreR, vm.foreL, vm.upR, vm.upL, vm.elR, vm.elL].filter(Boolean)) p.traverse((x) => { if (x.isMesh && x.material && !Array.isArray(x.material)) mats.add(x.material); });
+        for (const m of mats) {
+          if (m.name !== 'sleeve' && m.name !== 'glove') continue;
+          if (o.surf !== undefined) {
+            if (!m.userData.n0) m.userData.n0 = m.normalScale.clone();
+            if (o.surf) m.normalScale.copy(m.userData.n0); else m.normalScale.set(0, 0);
+            if (m.userData.surf) m.userData.surf.value = o.surf ? 1 : 0;
+          }
+          if (o.paint) {
+            const c = o.paint[m.name === 'sleeve' ? 0 : 1];
+            m.map = null; m.normalMap = null; m.vertexColors = false; m.color.setRGB(0, 0, 0); m.envMapIntensity = 0;
+            if (m.sheenColor) m.sheenColor.setRGB(0, 0, 0); m.specularIntensity = 0;
+            if (m.userData.surf) m.userData.surf.value = 0;
+            m.emissive.setRGB(c[0], c[1], c[2]); m.emissiveIntensity = 0.6; m.needsUpdate = true;
+          }
+        }
+      }, o);
+      const raw = async () => {
+        await Q.evaluate(() => window.__bc.step(1)); await Q.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        return sharp(await Q.screenshot({ type: 'png' })).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      };
+      await set({ surf: false }); const off1 = luma(await raw());
+      await set({ surf: true }); const on = luma(await raw());
+      await set({ surf: false }); const off2 = luma(await raw());
+      await Q.evaluate(() => window.__bc.postTune({ uDofK: 0, uDQ: 0, uSharp: 0, uNoise: 0, uFB: 0 }));
+      await set({ paint: [[0, 1, 0], [1, 0, 0]] }); const A = await raw();
+      await set({ paint: [[1, 0, 0], [0, 1, 0]] }); const B = await raw();
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
+      const W = A.info.width, H = A.info.height, ch = A.info.channels, MS = new Uint8Array(W * H), MG = new Uint8Array(W * H);
+      const grn = (d, j) => d[j + 1] > d[j] + 25 && d[j + 1] > d[j + 2] + 25, red = (d, j) => d[j] > d[j + 1] + 25 && d[j] > d[j + 2] + 25;
+      for (let i = 0, j = 0; i < W * H; i++, j += ch) { if (grn(A.data, j) && red(B.data, j)) MS[i] = 1; else if (red(A.data, j) && grn(B.data, j)) MG[i] = 1; }
+      const erode = (M) => { let a = M; for (let k = 0; k < 3; k++) { const b = new Uint8Array(W * H); for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; b[i] = a[i] & a[i - 1] & a[i + 1] & a[i - W] & a[i + W]; } a = b; } return a; };
+      for (const [part, M0] of [['소매', erode(MS)], ['장갑', erode(MG)]]) {
+        const bOn = band12(on, M0), b1 = band12(off1, M0), b2 = band12(off2, M0);
+        const d = bOn.e - (b1.e + b2.e) / 2, rel = (d / bOn.mean) * 100;
+        rows.push({ name, part, rel, d, on: bOn.e, off: (b1.e + b2.e) / 2, mean: bOn.mean, n: bOn.n });
+      }
+    }
+    const bad = rows.filter((r) => !(r.rel >= 1.2) || r.n < 500);
+    rec('(표1) 소매와 장갑의 표면 결이 최종 화면의 중간 띠에 남는다(세 장면, 소매·장갑 모두 밝기의 1.2% 이상)', !bad.length,
+      rows.map((r) => `${r.name} ${r.part} ${r.rel.toFixed(2)}%(띠1+2 ${r.off.toFixed(2)} → ${r.on.toFixed(2)}, 밝기 ${r.mean.toFixed(0)}, ${r.n}화소)`).join(', '));
+  }
   // (r) 봇이 걸을 때 디딘 발이 땅에서 미끄러지지 않는다, (s) 쓰러질 때 무릎이 거꾸로 꺾이지 않는다(2단계 ②, 2026-11-18).
   //  판정자들이 '걸음이 뻣뻣하고 기계적', '마네킹'이라 적었다(A/B 68·69). 다리를 엉덩이에 매단 진자로 그려서 디딘 발이 몸과 함께 끌려갔다.
   //  (r) 연속 프레임 bot-walk-yard, bot-run-yard, bot-walk-room과 같은 자리에서 0.5초 걸은 뒤 1.5초 동안, 땅에 닿은 발(발목이 발 밑 땅에서 0.09 m 아래. 처음에는 몸 높이 기준이라 방 장면의 0.29 m 단에서 단 아래의 든 발까지 셌다)이
@@ -1151,6 +1232,7 @@ async function main() {
   if (process.env.CHECK_ONLY === 'layout') { await layoutChecks(); return; }
   if (process.env.CHECK_ONLY === 'arms') { await armChecks(); return; }
   if (process.env.CHECK_ONLY === 'grip') { await gripChecks(); return; }
+  if (process.env.CHECK_ONLY === 'surf') { await surfChecks(); return; }
   if (process.env.CHECK_ONLY === 'optic') { await opticChecks(); return; }
   if (process.env.CHECK_ONLY === 'sleeve') { await sleeveChecks(); return; }
   if (process.env.CHECK_ONLY === 'bot') { await botMotionChecks(); return; }
@@ -1460,7 +1542,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await loadChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await loadChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

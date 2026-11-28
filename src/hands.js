@@ -359,7 +359,7 @@ function buildRightHandData() {
   for (let i = 0; i < 4; i++) for (let k = 0; k < 3; k++) segs.push({ bone: 1 + i * 3 + k, chain: i, a: J.f[i][k], b: J.f[i][k + 1] });
   for (let k = 0; k < 3; k++) segs.push({ bone: 13 + k, chain: 4, a: J.t[k], b: J.t[k + 1] });
   const segDist = (p, s) => { const ab = s.b.clone().sub(s.a), t = Math.max(0, Math.min(1, p.clone().sub(s.a).dot(ab) / ab.lengthSq())); return p.distanceTo(s.a.clone().addScaledVector(ab, t)); };
-  const skinIndex = new Uint16Array(nv * 4), skinWeight = new Float32Array(nv * 4), color = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), gloss = new Float32Array(nv), panel = new Float32Array(nv);
+  const skinIndex = new Uint16Array(nv * 4), skinWeight = new Float32Array(nv * 4), color = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), gloss = new Float32Array(nv), panel = new Float32Array(nv), surf = new Float32Array(nv * 4), surf2 = new Float32Array(nv * 4), surf3 = new Float32Array(nv * 4);
   const p = V(0, 0, 0), n = V(0, 0, 0);
   for (let v = 0; v < nv; v++) {
     p.set(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]); n.set(nrm[v * 3], nrm[v * 3 + 1], nrm[v * 3 + 2]);
@@ -375,6 +375,23 @@ function buildRightHandData() {
     const top = [...wb.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
     const sum = top.reduce((a, b) => a + b[1], 0);
     top.forEach(([b, w], k) => { skinIndex[v * 4 + k] = b; skinWeight[v * 4 + k] = w / sum; });
+    // 표면 층의 손가락 좌표(장갑과 소매 표면 묶음, 2026-11-28, materials.js BC_SURF_GLOVE): 손가락(엄지 포함)을 따라 잰 거리에서 두 관절
+    //  (손가락은 가운데·끝 마디, 엄지는 손허리·끝 마디)까지의 거리(m), 손등 쪽 정도(노멀 · 그 마디의 손등 방향), 손가락 번호 + 1.
+    //  마디마다 잰 값을 스키닝 가중치로 섞는다(관절에서 두 마디의 사영이 2 mm쯤 달라, 한 마디의 값만 쓰면 주름이 관절에서 끊긴다).
+    //  손가락 뼈의 가중치가 절반이 안 되는 꼭짓점(손바닥, 손등, 소맷부리)은 관절에서 먼 값(−5 cm)이라 주름이 없다
+    {
+      let s1 = 0, s2 = 0, nu = 0, ws = 0, id = 0;
+      for (const [b, w0] of top) {
+        if (b < 1 || b > 15) continue;
+        const w = w0 / sum, thumb = b >= 13, fi = thumb ? 4 : Math.floor((b - 1) / 3), k = thumb ? b - 13 : (b - 1) % 3, jt = thumb ? J.t : J.f[fi];
+        const d = jt[k + 1].clone().sub(jt[k]); d.normalize();
+        let cum = 0; for (let q = 0; q < k; q++) cum += jt[q + 1].distanceTo(jt[q]);
+        const sa = cum + p.clone().sub(jt[k]).dot(d), L0 = jt[1].distanceTo(jt[0]), L1 = jt[2].distanceTo(jt[1]);
+        const up = V(0, 1, 0).sub(d.clone().multiplyScalar(d.y)).normalize();
+        s1 += (sa - L0) * w; s2 += (sa - L0 - L1) * w; nu += n.dot(up) * w; ws += w; if (!id) id = fi + 1;
+      }
+      if (ws >= 0.5) surf.set([s1 / ws, s2 / ws, nu / ws, id], v * 4); else surf.set([-0.05, -0.05, 0, 0], v * 4);
+    }
     // 소맷부리와 조임 띠: 손목 축 앞뒤 1.2 cm에서 손목 뼈(0)와 소맷부리 뼈(16)를 섞는다. 손가락과 엄지는 z < 0이라 닿지 않는다
     if (p.z > CUFF_PIVOT - 0.012 && top[0][0] === 0) {
       const t = Math.min(1, (p.z - (CUFF_PIVOT - 0.012)) / 0.024), w16 = t * t * (3 - 2 * t);
@@ -408,13 +425,35 @@ function buildRightHandData() {
     // 매끈한 면(materials.js aGloss): 합성 가죽 손바닥과 손끝, 고무 보호대·패드·당김 고리는 천이 아니라 정반사가 있다
     gloss[v] = gl;
     panel[v] = pn;   // 판 번호(GLOVE_PANELS 순서). 검사 (l)이 판마다 재는 데 쓴다(__bc.vmLight의 panel)
+    // 판 경계 솔기(장갑과 소매 표면 묶음, 2026-11-28, materials.js BC_SURF_GLOVE ④): 가장 가까운 판 경계까지의 거리(m, 박음질이 놓이는 쪽이 +),
+    //  그 경계를 따라 잰 좌표(m, 박음질 땀), 종류(1 고무 보호대·패드·당김 고리 가장자리, 2 조임 띠, 3 손목 솔기, 4 가죽과 천). 판을 가르는 값(위의 거리장 문턱과
+    //  노멀의 손등 쪽 정도)에서 잰다. 쥔 손을 가슴에서 보면 손가락 마디는 대부분 총에 가려지고 손등, 보호대, 엄지, 손목이 보여서 그 자리의 솔기를 그린다
+    {
+      const cand = [[q.guard - 0.0012, p.x, 1], [q.padD - 0.001, p.x, 1], [q.tab - 0.0012, p.z, 1]];
+      // 조임 띠는 띠 위에서 거리장이 0이라 문턱 거리로는 가장자리를 찾지 못한다(띠 전체가 박음질로 덮였다). 띠의 길이 방향 가장자리까지 잰다(안쪽 +)
+      if (q.strap < 0.004) cand.push([STRAP.half - Math.abs(p.z - STRAP.z), Math.atan2(p.y, p.x) * 0.035, 2]);
+      if (q.cuff < 0.004) cand.push([p.z - 0.012, Math.atan2(p.y, p.x) * 0.035, 3]);
+      if (ownBone === 0 || ownBone >= 13) { if (q.cuff > 0.004) cand.push([(n.y + 0.35) * 0.009, p.z, 4]); }
+      else {
+        const b = segs.find(sg => sg.bone === ownBone), d = b.b.clone().sub(b.a).normalize(), up = V(0, 1, 0).sub(d.clone().multiplyScalar(d.y)).normalize();
+        cand.push([(n.dot(up) + 0.3) * 0.008, surf[v * 4], 4]);
+      }
+      let best = cand[0]; for (const c of cand) if (Math.abs(c[0]) < Math.abs(best[0])) best = c;
+      const dd = Math.max(-0.01, Math.min(0.01, best[0]));
+      surf2.set([dd, best[1], best[2], 0], v * 4);
+    }
+    // 손등의 손목 쪽 가로 주름(materials.js BC_SURF_GLOVE ⑤): 바인드 위치 x·z와 손등 쪽 정도(손목 뼈에 묶인 손등을 향한 천, 보호대·조임 띠·소맷부리 밖)
+    {
+      const dors = ownBone === 0 && q.cuff > 0.004 && q.strap > 0.003 ? Math.min(1, Math.max(0, (n.y - 0.2) / 0.35)) * Math.min(1, Math.max(0, (q.guard - 0.002) / 0.004)) : 0;
+      surf3.set([p.x, p.z, dors, 0], v * 4);
+    }
     // 천 무늬 좌표: 바인드 포즈 위치를 가장 큰 노멀 축으로 투영
     const ax = Math.abs(n.x), ay = Math.abs(n.y);
     if (ay >= ax && ay >= Math.abs(n.z)) { uv[v * 2] = p.x * 22; uv[v * 2 + 1] = p.z * 22; }
     else if (ax >= Math.abs(n.z)) { uv[v * 2] = p.z * 22; uv[v * 2 + 1] = p.y * 22; }
     else { uv[v * 2] = p.x * 22; uv[v * 2 + 1] = p.y * 22; }
   }
-  _cache = { pos, nrm, index, skinIndex, skinWeight, color, uv, gloss, panel, nv, ms: performance.now() - t0 };
+  _cache = { pos, nrm, index, skinIndex, skinWeight, color, uv, gloss, panel, surf, surf2, surf3, nv, ms: performance.now() - t0 };
   return _cache;
 }
 
@@ -435,6 +474,9 @@ export function createHand(material, mirror = false) {
   geo.setAttribute('uv', new THREE.BufferAttribute(D.uv, 2));
   geo.setAttribute('aGloss', new THREE.BufferAttribute(D.gloss, 1));
   geo.setAttribute('aPanel', new THREE.BufferAttribute(D.panel, 1));
+  geo.setAttribute('aSurf', new THREE.BufferAttribute(D.surf, 4));
+  geo.setAttribute('aSurf2', new THREE.BufferAttribute(D.surf2, 4));
+  geo.setAttribute('aSurf3', new THREE.BufferAttribute(D.surf3, 4));
   geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(D.skinIndex, 4));
   geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(D.skinWeight, 4));
   geo.setIndex(index);
