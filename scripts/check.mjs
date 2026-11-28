@@ -357,6 +357,42 @@ async function main() {
       `손등 높이 성분 ${rg(backY)} (0.71 이하), 손바닥 가운데 x ${rg(palms.map((p) => p[0]))} y ${rg(palms.map((p) => p[1]))}${b2.length ? ` 벗어남: ${b2.slice(0, 3).join('; ')}` : ''}`);
     rec('(받3) 소총 받침팔 팔꿈치가 손목보다 낮다', !b3.length,
       `팔꿈치−손목 높이 ${rg(elbowUp)} m (0 미만), 개머리판 끝(재기만 함) x ${rg(butts.map((p) => p[0]))} y ${rg(butts.map((p) => p[1]))} z ${rg(butts.map((p) => p[2]))}${b3.length ? ` 벗어남: ${b3.slice(0, 3).join('; ')}` : ''}`);
+    // (받4) 소총 받침손 장갑이 가슴 카메라에서 보인다(받침손 묶음, 2026-11-28). 이전 빌드의 왼손은 손가락이 앞 아래 27°를 향해 시선과 20° 안으로
+    //  나란했고, 손목이 손목 한계(85°)에 붙어 접힌 자리에 소매 끝이 모였다. 장갑은 화면의 0~0.02%로 손목 뒤에 숨고, 판정자는 소매 끝 덩어리를 손으로 읽었다.
+    //  낮춤과 쏘기 자세의 시점 0·3·7(여섯 장면)을 3초 세운 뒤 렌즈 효과 없이 그리고, 왼손 장갑을 빨강으로 칠한 화면과 파랑으로 칠한 화면에서
+    //  빨강 → 파랑으로 바뀐 화소를 센다(배경의 붉은 물체는 바뀌지 않으므로 세지 않는다). 여섯 장면 모두 0.15% 이상이어야 한다.
+    //  0.15%는 렌즈 0.55 m 앞의 손등(9 × 10 cm)이 다 보일 때(약 0.35%)의 절반 안쪽이다. 고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md)
+    //  받침손 돌림은 지금 꺼 두었다(weapons.js swivelOn: 켜면 (n)이 실패하고, (n)을 어떻게 잴지는 사용자가 정한다). 그래서 천 소매의 (소3)처럼
+    //  돌림을 켠 빌드(window.__gripOpt = { swivel: true })로 판정하고, 기본 빌드(꺼 둠)의 값은 재기만 해서 함께 적는다
+    const sharp = (await import('sharp')).default;
+    const G4 = [['낮춤 마당', 0, 0], ['낮춤 홀', 3, 0], ['낮춤 방', 7, 0], ['쏘기 마당', 0, 1], ['쏘기 홀', 3, 1], ['쏘기 방', 7, 1]];
+    const glove = [], gloveOff = [];
+    for (const [cfgOn, list] of [[true, glove], [false, gloveOff]]) for (const [name, view, alert] of G4) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}`, cfgOn ? { init: [(o) => { window.__gripOpt = o; }, { swivel: true }] } : {}), Q = g.page; await clickStart(Q);
+      const stepQ = (k) => Q.evaluate((m) => window.__bc.step(m), k);
+      await Q.evaluate((a) => window.__bc.vmTune({ alert: a, carry: 0 }), alert);
+      await stepQ(180);
+      const grab = async (rgb) => {
+        await Q.evaluate((c) => {
+          window.__bc.game().vm.handL.traverse((o) => {
+            if (!o.isMesh || !o.material || Array.isArray(o.material) || o.material.name !== 'glove') return;
+            if (!o.userData.glove4) { o.material = o.material.clone(); o.userData.glove4 = true; }
+            const m = o.material; m.vertexColors = false; m.map = null; m.normalMap = null; m.color.setRGB(0, 0, 0); m.emissive.setRGB(c[0], c[1], c[2]); m.emissiveIntensity = 1;
+            m.envMapIntensity = 0; if (m.sheenColor) m.sheenColor.setRGB(0, 0, 0); m.specularIntensity = 0; m.roughness = 1; m.metalness = 0; m.needsUpdate = true;
+          });
+          window.__bc.vmView({ fp: true, raw: true });
+        }, rgb);
+        await stepQ(1); await Q.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        return sharp(await Q.screenshot({ type: 'png' })).raw().toBuffer({ resolveWithObject: true });
+      };
+      const A = await grab([1, 0, 0]), B = await grab([0, 0, 1]);
+      const ch = A.info.channels, px = A.info.width * A.info.height; let n = 0;
+      for (let i = 0; i < A.data.length; i += ch) if (A.data[i] > 200 && A.data[i + 1] < 60 && A.data[i + 2] < 60 && B.data[i + 2] > 200 && B.data[i] < 60 && B.data[i + 1] < 60) n++;
+      list.push({ name, pct: n / px * 100 });
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
+    }
+    rec('(받4) 받침손 돌림(켬)에서 소총 받침손 장갑이 가슴 카메라에서 보인다(여섯 장면 모두 0.15% 이상)', glove.every((r) => r.pct >= 0.15),
+      `돌림 켬: ${glove.map((r) => `${r.name} ${r.pct.toFixed(3)}%`).join(', ')} / 기본 빌드(돌림 꺼 둠, 재기만 함): ${gloveOff.map((r) => `${r.name} ${r.pct.toFixed(3)}%`).join(', ')}`);
   }
   // (r) 봇이 걸을 때 디딘 발이 땅에서 미끄러지지 않는다, (s) 쓰러질 때 무릎이 거꾸로 꺾이지 않는다(2단계 ②, 2026-11-18).
   //  판정자들이 '걸음이 뻣뻣하고 기계적', '마네킹'이라 적었다(A/B 68·69). 다리를 엉덩이에 매단 진자로 그려서 디딘 발이 몸과 함께 끌려갔다.

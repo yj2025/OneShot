@@ -38,17 +38,25 @@ function cylPart(group, mat, r, len, pos, axis = 'z', seg = 12, r2) {
 //  ② 비틀린 큰 주름 두 줄: 소총을 받친 팔뚝이 안으로 돌아(회내) 팔꿈치에서 손목으로 감겨 내려온다(깊이 1.5 cm)
 //  ③ 팔꿈치 쪽 접힘(깊이 1 cm) ④ 처짐: 헐거운 천이 한쪽으로 늘어진다 ⑤ 솔기: 팔 바깥쪽을 따라 박음질한 두 겹 솔기(폭 6 mm, 2 mm 솟음)와 양옆 박음질 골
 // 접힌 골과 솔기 옆은 정점 색으로 어둡게 칠한다(천이 겹친 그늘, 화면 공간 차폐는 0.7 m 안을 건너뛴다)
-function sleeveGeo(rElbow, rWrist, seed) {
+// 끝단(받침손 묶음, 2026-11-28, hem = 팔뚝 소매): 손목 쪽 끝은 천이 모인 결과가 아니라 지은 형상이다. 장갑 소맷부리 위에 두 겹으로 접어 박은 단(폭 3 cm)이
+//  팔 + 7.5 mm로 조여 있고(장갑 소맷부리와 4.9 mm 넘게 떨어진다), 그 앞 4 cm에서 헐거운 소매가 잔주름으로 모여 단으로 들어간다. 단 바깥쪽에는 조임 탭
+//  (2.4 × 2.5 cm, 2.5 mm 솟음, 가운데 벨크로 판)이 붙는다. 단의 양 가장자리에 박음질 줄이 있다. 이전 끝은 겹친 고리 주름이 가장 깊고(1.8 cm) 끝이 나팔처럼
+//  벌어져, 접힌 손목 위에서 '주먹' 같은 덩어리가 됐다(확대 쌍 19·22~26, A/B 79~116의 '장갑에 손가락이 없다'는 대부분 이 끝을 본 말이다)
+function sleeveGeo(rElbow, rWrist, seed, hem = false) {
   const g = new THREE.CylinderGeometry(1, 1, 1, 120, 110, true); g.translate(0, 0.5, 0);
+  const HEM = 1 - 0.030 / FORE_LEN, GATHER = 1 - 0.070 / FORE_LEN, TAB0 = 1 - 0.027 / FORE_LEN, TAB1 = 1 - 0.003 / FORE_LEN;
+  const rArm = (y) => ARM_R.wrist + (ARM_R.elbow - ARM_R.wrist) * (1 - y), ln = (y, y0, w) => Math.exp(-Math.pow((y - y0) * FORE_LEN / w, 2));
   const p = g.attributes.position, col = new Float32Array(p.count * 3);
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const aSeam = (seed * 1.7) % (Math.PI * 2) - Math.PI, aDown = aSeam + 2.2;
   const angD = (a, b) => { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; };
+  const aTab = aSeam + 0.55;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(z, x);
     let r = (rElbow + 0.004) + (rWrist + 0.006 - rElbow - 0.004) * Math.pow(y, 0.8);
     r *= 1 + 0.07 * Math.exp(-Math.pow((y - 0.22) / 0.18, 2));
-    const wW = sm(0.5, 0.92, y), wE = 1 - sm(0.0, 0.3, y), wMid = sm(0.05, 0.3, y) * (1 - sm(0.75, 0.95, y));
+    const rBase = r, wHem = hem ? sm(HEM - 0.004, HEM + 0.004, y) : 0, wG = hem ? Math.pow(sm(GATHER, HEM, y), 1.3) : 0;
+    const wW = sm(0.5, 0.92, y) * (1 - wHem), wE = 1 - sm(0.0, 0.3, y), wMid = sm(0.05, 0.3, y) * (1 - sm(0.75, 0.95, y));
     // ① 손목 쪽 겹친 주름
     const ph = y * 24 + Math.sin(a * 2 + seed) * 1.5 + Math.sin(a * 3 - seed * 1.7) * 0.8 + noise1(a * 1.9 + y * 4 + seed * 3, 11) * 1.6;
     const ring = Math.pow(Math.abs(Math.sin(ph)), 0.35) - 0.68;
@@ -66,14 +74,28 @@ function sleeveGeo(rElbow, rWrist, seed) {
     r += ring * ringAmp + twist * 0.015 * (0.35 + 0.65 * wMid) + tw2 * 0.0022 + elb * 0.010 * wE + sag * 0.006 * (1 - 0.6 * wW)
       + seam * 0.002 - stitch * 0.0009;
     r += Math.sin(a * 2 + seed * 0.7) * 0.0025;
-    if (y > 0.965) r += (y - 0.965) * 0.22 + Math.sin(a * 4 + seed) * 0.0012;
+    if (!hem && y > 0.965) r += (y - 0.965) * 0.22 + Math.sin(a * 4 + seed) * 0.0012;
+    // 끝단: 헐거운 소매(rBase + 주름)가 모이는 자리에서 조인 반지름으로 줄고, 주름은 잔주름(둘레 14개, 2.5 mm)으로 바뀌며 단 안에서 없어진다
+    let tabW = 0, patch = 0;
+    if (hem) {
+      const rH = rArm(y) + 0.0075, folds = r - rBase, pleat = (Math.pow(0.5 + 0.5 * Math.sin(a * 14 + seed * 3 + noise1(a * 4 + seed, 61) * 1.4), 0.6) - 0.6) * 0.0025;
+      r = rBase + (rH - rBase) * wG + folds * (1 - wG) + pleat * wG * (1 - wHem);
+      r += 0.0015 * wHem + 0.0012 * sm(1 - 0.006 / FORE_LEN, 1, y);   // 두 겹 단과 접힌 가장자리
+      const dt = Math.abs(angD(a, aTab));
+      tabW = (1 - sm(0.26, 0.34, dt)) * sm(TAB0 - 0.002, TAB0 + 0.004, y) * (1 - sm(TAB1 - 0.004, TAB1 + 0.002, y));
+      patch = (1 - sm(0.17, 0.21, dt)) * sm(TAB0 + 0.012, TAB0 + 0.018, y) * (1 - sm(TAB1 - 0.018, TAB1 - 0.012, y));
+      r += 0.0025 * tabW;
+    }
     p.setXYZ(i, x * r * 1.06, y, z * r * 0.94);
     // 골의 그늘: 접힘이 깊을수록 어둡다. 솔기 옆 박음질 골도 어둡다
     const valley = Math.max(0, -ring) * (ringAmp / 0.018) * 1.4 + Math.max(0, -twist) * 0.9 * (0.35 + 0.65 * wMid) + Math.max(0, -elb) * wE * 1.1 + Math.max(0, -tw2) * 0.12;
     // 마루는 조금 밝다(바래고 닳은 천). 평균은 1 근처라 재질 표의 반사율은 그대로다
     const crest = Math.max(0, twist) * (0.35 + 0.65 * wMid) + Math.max(0, ring) * (ringAmp / 0.018) * 0.6;
     const c = Math.max(0.35, 1 - valley * 0.95) * (1 - stitch * 0.25) * (1 + seam * 0.06) * (1 + crest * 0.18);
-    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = c;
+    // 끝단의 그늘: 단은 두 겹이라 조금 어둡고, 양 가장자리 박음질 줄과 탭 가장자리는 골이다. 탭 가운데 벨크로 판은 더 어둡다
+    const hemC = hem ? (1 - 0.08 * wHem) * (1 - 0.28 * Math.max(ln(y, HEM + 0.003 / FORE_LEN, 0.0012), ln(y, 1 - 0.005 / FORE_LEN, 0.0012)) * (1 - tabW))
+      * (1 - 0.25 * tabW * (1 - patch) * Math.max(0, 1 - Math.abs(tabW - 0.5) * 2)) * (1 - 0.3 * patch) : 1;
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = c * hemC;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
@@ -95,7 +117,7 @@ function sleeveGeo(rElbow, rWrist, seed) {
 export const clothOn = () => !!(typeof window !== 'undefined' && window.__clothOpt && window.__clothOpt.on);
 function* clothSleeveGeo(kind, rElbow, rWrist, seed) {
   const over = (typeof window !== 'undefined' && window.__clothOpt) || {};
-  if (!clothOn()) return sleeveGeo(rElbow, rWrist, seed);
+  if (!clothOn()) return sleeveGeo(rElbow, rWrist, seed, kind === 'fore');
   // cuff: 손목 쪽 끝을 바탕 반지름보다 조인 만큼(팔뚝은 장갑 소맷부리를 감싼 소맷부리 4.6 cm. 조이지 않으면 처진 천 끝에서 나팔처럼 벌어졌다, 살펴보기 g1)
   const S = kind === 'fore' ? { L: FORE, bE: ARM_R.elbow, bW: ARM_R.wrist, cuff: -0.010 } : { L: UPPER, bE: 0.050, bW: 0.044, cuff: 0 };
   const rE = rElbow + 0.004 + (over[kind + 'Grow'] ?? 0), rW = rWrist + 0.006 + (over[kind + 'Grow'] ?? 0) + (over[kind + 'Cuff'] ?? S.cuff);
@@ -296,6 +318,7 @@ function buildRifle(M) {
     //  0.72~0.76 m라 사람 팔로 닿지 않았다(사용자 플레이 기록 2026-11-24 '총기 파지법이 이상함, 왼손 위치'). 덮어 쥐었던 이유는 A/B 38에서 아래 모서리를
     //  쥔 손이 소매에 가려 '소매가 둥근 마개로 끝난다'고 판정받았기 때문이다. 가슴 카메라는 총보다 위에서 핸드가드 쪽을 내려다보므로 앞으로 뻗은 손은
     //  시선과 거의 나란해 짧게 보인다(실제 가슴 카메라 영상도 같다). 탄창을 쥘 때는 손등이 바깥 아래를 보는 방향(reload)으로 돌린다
+    //  2026-11-28(받침손 묶음): 손바닥 자리와 손등 방향은 두고 손을 손바닥 법선 둘레로 SUPPORT_SWIVEL만큼 돌려 손가락이 팔뚝을 따르게 했다(아래 swivelDir)
     grip: (() => {
       const pg = gripBox([0, -0.035, 0.035], [0.032, 0.105, 0.046], [-0.32, 0, 0], 0.007);
       const lower = gripBox([0, 0.034, -0.07], [0.05, 0.06, 0.28], [0, 0, 0], 0.004);
@@ -307,7 +330,7 @@ function buildRifle(M) {
           per: { 0: { boxes: [trig], max: [0.95, 1.3, 0.9] }, 4: { boxes: [pg, lower] } } },
         // ads: 견착 조준에서는 손바닥 자리와 손등 방향은 그대로 두고 손가락 방향을 수평 가까이(숙임 27° → 6°) 돌린다. 숙인 채로 두면 손목과
         //  장갑 소맷부리(손 축을 따라 7 cm)가 뒤 위로 솟아, 가늠자로 볼 때 조준선(총열 축 위 69 mm)을 가렸다(조준경 빼기와 가늠자 묶음, 2026-11-25)
-        L: { back: V(-0.78, 0.62, 0.0), dir: V(0.1, -0.45, -0.89), palm: V(-0.032, 0.09, -0.245), boxes: [hg], reload: { back: V(-0.85, -0.38, 0.05), dir: V(0.62, -0.32, -0.6) },
+        L: { back: V(-0.78, 0.62, 0.0), dir: swivelOn() ? swivelDir(V(-0.78, 0.62, 0.0), V(0.1, -0.45, -0.89), SUPPORT_SWIVEL) : V(0.1, -0.45, -0.89), palm: V(-0.032, 0.09, -0.245), boxes: [hg], reload: { back: V(-0.85, -0.38, 0.05), dir: V(0.62, -0.32, -0.6) },
           ads: { back: V(-0.78, 0.62, 0.0), dir: V(0.1, -0.1, -0.99) },
           start: { f: [[0.05, -0.08, 0.05, 0.03], [0.05, -0.02, 0.05, 0.03], [0.05, 0.04, 0.05, 0.03], [0.05, 0.1, 0.05, 0.03]], t: [0.0, 0.6, 0.0, 0.0, 0.0] } },
       };
@@ -346,6 +369,18 @@ function buildPistol(M) {
     magPos: mag.position.clone() };
 }
 
+// 받침손 돌림(받침손 묶음, 2026-11-28): 소총 받침손(엄지 걸침 쥐기)을 손바닥 법선(손등 방향) 둘레로 돌린 각. 손바닥 자리와 손등 방향은 그대로다.
+//  돌리기 전 손가락은 앞 아래 27°를 향했다. 가슴 카메라는 총보다 위에서 핸드가드를 내려다보므로 그 손 축이 시선과 20° 안으로 나란했고, 아래에서
+//  올라오는 받침팔에 맞추려면 손목이 85° 넘게 꺾여 손목 한계(WRIST_MAX)에 붙었다. 접힌 손목 위에 소매 끝이 모여 덩어리가 됐고, 장갑은 그 뒤에 숨었다
+//  (화면의 0~0.02%. 판정자는 그 덩어리를 '레일을 쥔 주먹'으로 읽었다). 소매 끝을 좁혀도, 총의 자리를 옮겨도 장갑은 드러나지 않았고(0~0.12%),
+//  손을 이 축으로 돌리면 손목이 풀리며 손이 손목 너머로 나왔다(PROGRESS 2026-11-28 받침손). 음수는 손가락을 위로 세운다
+//  지금은 꺼 두었다(window.__gripOpt = { swivel: true }로 켠다). 켠 빌드는 끝 A/B 118에서 기준선을 42–0으로 이겼지만 check (n)을 통과하지 못한다.
+//  (n)은 연사 때 0.5초 떨어진 프레임에서 총구와 받침손 손목 가운데 많이 움직인 쪽을 27 px 이상으로 본다. 총구는 23.6 px로 그대로인데,
+//  손을 돌리면 손목이 렌즈에서 먼 아래로 옮겨 가 25.3 → 22.9 px가 된다(−20°만 돌려도 26.7 px). (n)을 어떻게 잴지는 사용자가 정한다
+//  (BACKLOG '검사의 신뢰성', docs/experiments/2026-11-28-n-gun-points.patch). 정해지기 전까지 기본 빌드는 손을 돌리지 않는다
+export function swivelOn() { return !!(typeof window !== 'undefined' && window.__gripOpt && window.__gripOpt.swivel); }
+const SUPPORT_SWIVEL = -45 * Math.PI / 180;
+function swivelDir(back, dir, ang) { const b = back.clone().normalize(); return dir.clone().addScaledVector(b, -dir.dot(b)).normalize().applyAxisAngle(b, ang); }
 // 손바닥 가운데(손바닥 면 위의 점, 손 기준). 쥐는 자리와 짚는 자리를 이 점으로 맞춘다
 const PALM = V(0, -0.019, -0.055);
 // 손목 행렬(총 기준): 손등 방향 back, 손가락 방향 dir, 손바닥 가운데가 닿을 점 palm
@@ -485,8 +520,11 @@ function solveArm(shoulder, wrist, pole) {
   // 두 마디 팔은 팔뚝이 렌즈에서 0.26 m 넘게 떨어질 때만 쓴다(0.235 m 안에서는 이전 방식). 권총을 두 손으로 앞에 들면 두 팔뚝 축이 렌즈에서 0.21~0.23 m를 지나
   // 화면 아래를 소매 덩어리로 채웠다(A/B 55: 권총 사격 장면에서 판정 4명 모두 기준선, '노란 고무 풍선 같은 팔'). 소총 오른팔은 0.27~0.30 m다
   // 팔꿈치가 렌즈보다 충분히(12 cm) 아래일 때만 실제 어깨를 쓴다. 가슴 카메라에서 팔꿈치가 렌즈 높이 옆에 오면 팔뚝이 화면 옆에서 가로로 들어온다(권총을 뻗어 든 왼팔)
-  const ik = smooth01((REACH + 0.13 - reach) / 0.05) * smooth01((near - 0.235) / 0.025) * smooth01((-0.08 - elbow.y) / 0.05);
-  return { shoulder: s, elbow, ik, reach, near };
+  // 위팔도 렌즈에서 떨어져야 실제 어깨를 쓴다(받침손 묶음, 2026-11-28). 실제 어깨는 렌즈에서 0.2 m 남짓이라, 손목이 몸 가까이 낮게 오면(파쿠르 뛰기에서 총을 내린 프레임)
+  //  위팔이 렌즈 0.155 m 앞을 지나며 소매 안쪽이 화면의 5.5%로 보였다(check (소1)). 위팔 축이 렌즈에서 0.15 m 안이면 가상 어깨로 넘어간다
+  const ud = elbow.clone().sub(s), ut = Math.min(1, Math.max(0, -s.dot(ud) / Math.max(ud.lengthSq(), 1e-8))), nearUp = s.clone().addScaledVector(ud, ut).length();
+  const ik = smooth01((REACH + 0.13 - reach) / 0.05) * smooth01((near - 0.235) / 0.025) * smooth01((-0.08 - elbow.y) / 0.05) * smooth01((nearUp - 0.15) / 0.03);
+  return { shoulder: s, elbow, ik, reach, near, nearUp };
 }
 // 화면 밖의 가상 어깨(2026-11-17 2단계 ④ 마무리): 어깨에서 닿지 않거나 팔뚝이 렌즈 바로 앞을 지나는 손은, 손목에서 팔꿈치 기준점(anchor, 화면 아래 바깥) 쪽으로
 // VREACH만큼 간 점을 어깨로 삼아 같은 두 마디(위팔 0.31, 팔뚝 0.27 m)로 푼다. 팔꿈치는 bend 쪽(바깥 아래)으로 굽는다.

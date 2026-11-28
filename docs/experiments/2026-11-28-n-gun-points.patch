@@ -1,0 +1,28 @@
+--- a/scripts/check.mjs	2026-11-28 11:20:20.740520500 +0900
++++ b/scripts/check.mjs	2026-11-28 11:20:20.950336600 +0900
+@@ -38,6 +38,8 @@
+   //  '총의 화면 위치 차'는 총구와 받침손 손목 가운데 많이 움직인 쪽이다. 고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2단계 ④)
+   //  (n) 시점 7에서 첫 발을 쏘고 0.7초 쉰 뒤 방아쇠를 1초(60프레임) 누른다(연속 프레임 'firing-burst'와 같은 절차)
+   //   ① 0.5초(30프레임) 떨어진 두 프레임의 총 화면 위치 차의 중앙값 27 px 이상(판정자가 보는 띠 한 칸 480 px에서 10 px)
++  //     연사에서는 총 원점(권총손잡이 윗부분)도 센다(제안, 받침손 묶음 2026-11-28). 소총은 개머리판 끝을 축으로 돌아, 렌즈에서 먼 총구(23.6 px)와
++  //     받침손은 적게 움직이고 렌즈에 가까운 총 원점(33.5 px)은 많이 움직인다. 받침손 손목은 쥐는 손의 방향만 바꿔도 25.3 → 22.9 px로 바뀌었다
+   //   ② 이웃한 두 발의 화면 궤적(발사 뒤 5프레임 동안 총구·받침손·배경의 변위, 발사 직전 프레임 기준) 상관의 중앙값 0.6 이하
+   //  (o) ① 복도(시점 2)를 0.5초 걸은 뒤 1초 동안 0.5초 떨어진 두 프레임의 총 화면 위치 차 중앙값 8 px 이상(띠 한 칸에서 3 px, 판정자가 '고정'이라 쓴 크기)
+   //   ② 같은 1초 동안 배경 점이 움직인 범위 12 px 이상(몸통이 걸음마다 ±0.8° 돌고 기우는 크기)
+@@ -48,6 +50,7 @@
+     const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+     const med = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
+     const gunMove = (a, b) => Math.max(dist(pxOf(a.muzzle), pxOf(b.muzzle)), dist(pxOf(a.wristL), pxOf(b.wristL)));
++    const gunMoveN = (a, b) => Math.max(gunMove(a, b), dist(pxOf(a.grip), pxOf(b.grip)));
+     const corr = (a, b) => {
+       const n = a.length, ma = a.reduce((s, x) => s + x, 0) / n, mb = b.reduce((s, x) => s + x, 0) / n;
+       let sab = 0, saa = 0, sbb = 0;
+@@ -77,7 +80,7 @@
+       await mouse.up('left');
+       await close(g);
+       const apart = [];
+-      for (let f = 0; f + 30 < fr.length; f++) apart.push(gunMove(fr[f], fr[f + 30]));
++      for (let f = 0; f + 30 < fr.length; f++) apart.push(gunMoveN(fr[f], fr[f + 30]));
+       const shotF = [];
+       for (let f = 1; f < fr.length; f++) if (fr[f].shots > fr[f - 1].shots) shotF.push(f);
+       const traj = shotF.filter((f) => f + 4 < fr.length).map((f) => {
