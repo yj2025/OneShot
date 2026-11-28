@@ -66,6 +66,8 @@ export const envUniforms = {
   // 낮은 상자의 윗면 높이 지도(level.js가 굽는다): 높이 1.6 m 이하 충돌 상자의 윗면, 5 cm 칸, 0~1.6 m를 0~1로. uSupB: (x0, z0, 1/가로 m, 1/세로 m)
   uSupH: { value: (() => { const t = new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat); t.needsUpdate = true; return t; })() },
   uSupB: { value: new THREE.Vector4(0, 0, 0, 0) },
+  // 쌓임 지도(level.js bakeAccum, uSupB와 같은 격자): r 둘러싸인 정도, g 밑동까지의 거리 / 1.275 m, b 문턱, a 막힘
+  uAccM: { value: (() => { const t = new THREE.DataTexture(new Uint8Array([0, 255, 0, 0]), 1, 1, THREE.RGBAFormat); t.needsUpdate = true; return t; })() },
   // 바깥벽 창턱(level.js가 채운다): (평면 좌표 + 1000 × 축(0: x면, 1: z면), 창 왼쪽 끝, 오른쪽 끝, 창턱 높이). 빈 자리는 w = -99
   uSill: { value: Array.from({ length: 16 }, () => new THREE.Vector4(0, 0, 0, -99)) },
 };
@@ -305,7 +307,7 @@ uniform float uRoofY;
 uniform float uFL;
 uniform vec4 uHall;
 uniform float uEave;
-uniform sampler2D uSupH; uniform vec4 uSupB;
+uniform sampler2D uSupH; uniform vec4 uSupB; uniform sampler2D uAccM;
 uniform vec4 uSill[16];
 uniform float uGrime;
 uniform float uAO;
@@ -546,6 +548,65 @@ const FRAG_GRIME = `
     diffuseColor.rgb *= 0.82 + 0.36 * bcFbm(q * 0.05 + 21.0);
     float track = smoothstep(0.035, 0.0, abs(fract(dot(q, vec2(0.27, 0.96)) * 0.31 + bcFbm(q * 0.09) * 0.6) - 0.5)) * smoothstep(0.45, 0.65, bcFbm(q * 0.07 + 5.0));
     diffuseColor.rgb *= 1.0 - track * 0.25;
+  }
+#endif
+#ifdef BC_GRIME5
+  // 쌓임 지도(level.js bakeAccum, 레벨 표면의 낡음 2026-11-29): 먼지와 부스러기는 굴러가 벽과 물건 밑동에 멈추고 구석에 쌓이며,
+  // 바깥 흙은 문을 지나 문턱 둘레에 묻어 든다. 이전 바닥의 때는 자리와 상관없는 잡음뿐이라 '고른 바탕 위에 덩어리를 흩은 깨끗한 레벨'로 읽혔다(critic 66~68).
+  // 바닥(바닥 높이 12 cm 안)과 벽·물건의 밑동(40 cm 안)만 그린다. 벽면은 면 앞 6 cm의 바닥 값을 읽는다
+  if (uGrime > 0.5 && uSupB.z > 0.0 && hF < 0.4) {
+    vec2 aq = (vBcW.xz + bcNg.xz * 0.06 - uSupB.xy) * uSupB.zw;
+    if (aq.x > 0.001 && aq.x < 0.999 && aq.y > 0.001 && aq.y < 0.999) {
+      vec4 am = textureLod(uAccM, aq, 0.0);
+      float aE = am.r, aD = am.g * 1.275, aT = am.b;
+      vec2 q = vBcW.xz;
+      vec3 dep = mix(vec3(0.22, 0.19, 0.15), vec3(0.25, 0.235, 0.21), ins);   // 바깥은 흙, 실내는 회갈색 먼지
+      if (bcNg.y > 0.7 && hF < 0.12) {
+        float n1 = bcFbm(q * 2.7 + 5.0), pat = bcFbm(q * 0.45 + 11.0);
+        // 먼지막: 둘러싸인 정도를 따라 번지고 경계는 들쭉날쭉하다. 바로 밑동(2~12 cm)에는 진하게 낀다.
+        // 실내의 트인 바닥에도 1~3 m 얼룩으로 고르지 않게 앉는다(밑동으로 옮기기만 하면 가운데가 이전보다 깨끗해져 '새 CG'로 읽힌다. 규칙성과 반듯함 A/B 109의 교훈)
+        // 실내 밑동 앞 30~60 cm에는 사람이 밟지 않아 먼지가 더 두껍다(넓이가 판정 크기에서 띠로 보이는 폭이다. A/B 126에서 바닥 질감은 '같음'으로 읽혔다)
+        float edgeF = smoothstep(0.08, 0.5, aE + (n1 - 0.5) * 0.4);
+        float nearF = ins * exp(-aD / 0.28) * smoothstep(0.25, 0.6, n1 + 0.2) * 0.8;
+        float film = max(max(edgeF, nearF), ins * (0.16 + 0.34 * smoothstep(0.3, 0.75, pat + (n1 - 0.5) * 0.25)));
+        float line = (1.0 - smoothstep(0.02, 0.05 + 0.07 * n1, aD)) * step(0.01, aE);
+        // 잔 부스러기: 2.5 cm와 7 cm 칸마다 알갱이 하나(자리, 크기, 밝기가 제각각). 밀도는 쌓임과 문턱을 따르고, 트인 바닥에도 얼룩지게 있다
+        vec2 c1 = floor(q * 40.0), f1 = fract(q * 40.0) - 0.5;
+        float h1 = bcHash(c1), h1b = bcHash(c1 + 17.3), h1c = bcHash(c1 + 5.9);
+        float sp1 = step(h1, 0.05 + 0.16 * ins * pat + 0.45 * edgeF + 0.45 * line + 0.3 * aT) * (1.0 - smoothstep(0.1 + 0.22 * h1b, 0.16 + 0.22 * h1b, length(f1 - (vec2(h1b, h1c) - 0.5) * 0.45)));
+        vec2 c2 = floor(q * 14.0), f2 = fract(q * 14.0) - 0.5;
+        float h2 = bcHash(c2 + 3.1), h2b = bcHash(c2 + 9.7), h2c = bcHash(c2 + 1.3);
+        float sp2 = step(h2, 0.015 + 0.05 * ins * pat + 0.28 * edgeF + 0.25 * line + 0.1 * aT) * (1.0 - smoothstep(0.08 + 0.16 * h2b, 0.12 + 0.16 * h2b, length(f2 - (vec2(h2b, h2c) - 0.5) * 0.55)));
+        float tone = mix(0.5, 1.7, fract(h1 * 13.7 + h2 * 7.1));
+        diffuseColor.rgb = mix(diffuseColor.rgb, dep, clamp(film * 0.55 + line * 0.4, 0.0, 0.8));
+        diffuseColor.rgb = mix(diffuseColor.rgb, dep * tone, max(sp1, sp2) * 0.85);
+        // 문턱: 신발에 묻어 든 흙이 문 둘레에 얼룩지게 번진다
+        float trk = aT * smoothstep(0.35, 0.65, bcNoise(q * 2.3 + 2.0) + aT * 0.3);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.16, 0.12), trk * 0.55);
+      } else if (wall > 0.5) {
+        // 밑동: 바닥 먼지가 낀 줄(1~5 cm). 실내 벽에는 젖었다 마른 때 띠(구석일수록 높고 진하다, 위 경계는 들쭉날쭉하고 물때 테가 남는다)
+        float alongB = dot(q, normalize(vec2(-bcNg.z, bcNg.x) + 1e-5));
+        float nb = bcFbm(vec2(alongB * 2.2, 3.0));
+        float dl = (1.0 - smoothstep(0.01 + 0.03 * nb, 0.02 + 0.035 * nb, hF)) * smoothstep(0.15, 0.4, aE);
+        diffuseColor.rgb = mix(diffuseColor.rgb, dep * 0.9, dl * 0.65);
+        if (ins > 0.5) {
+          float top = 0.05 + (0.08 + 0.32 * nb) * smoothstep(0.3, 0.75, aE + (nb - 0.5) * 0.3);
+          float band = (1.0 - smoothstep(top - 0.012, top + 0.012, hF)) * smoothstep(0.3, 0.55, aE + 0.25 * (nb - 0.5));
+          float rimB = smoothstep(top - 0.03, top - 0.008, hF) * band;
+          diffuseColor.rgb *= 1.0 - band * 0.28 - rimB * 0.18;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 0.86, 0.74), band * 0.5);
+        }
+      }
+    }
+  }
+#endif
+#ifdef BC_GRIME5
+  // 위를 향한 면의 먼지(레벨 표면의 낡음, 2026-11-29): 실내에서 비를 맞지 않는 윗면(드럼, 상자, 창턱, 선반, 계단 디딤판)에는 먼지가 고르지 않게 앉아 색이 바랜다.
+  // 바닥(12 cm 안)은 위의 쌓임 지도 블록이 맡는다. 판정 셋이 '때 없는 단색의 매끈한 드럼과 양동이'를 공통 격차로 들었다(A/B 126)
+  if (uGrime > 0.5 && bcNg.y > 0.7 && hF > 0.12 && ins > 0.5) {
+    float pt = bcFbm(vBcW.xz * 2.3 + 17.0);
+    float dst = (0.3 + 0.45 * smoothstep(0.35, 0.7, pt)) * (1.0 - smoothstep(0.04, 0.25, expo));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.26, 0.245, 0.22) * (0.85 + 0.3 * bcNoise(vBcW.xz * 9.0)), dst * 0.6);
   }
 #endif
 #ifdef BC_DAMP9

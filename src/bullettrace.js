@@ -14,7 +14,7 @@ const HIT = {
   acUnit: 'metal', drumBlue: 'metal', drumRed: 'metal', bgClad: 'metal', bgRoof: 'metal', tubeDead: 'metal', sign: 'metal',
   plywood: 'wood', plywoodB: 'wood', plywoodC: 'wood', pallet: 'wood', doorPaint: 'wood', deskTop: 'wood', treeBark: 'wood',
   cardboard: 'cardboard', cardboardB: 'cardboard', cardboardC: 'cardboard',
-  fabricChair: 'cloth', rubber: 'rubber', trash: 'plastic', bottle: 'plastic', cone: 'plastic',
+  fabricChair: 'cloth', rubber: 'rubber', trash: 'plastic', bottle: 'plastic', cone: 'plastic', bucketA: 'plastic', bucketB: 'plastic', bucketC: 'plastic',
 };
 const LEAF = 6;
 // 나무 껍질은 줄기와 낮은 가지만 넣는다(4 m 위의 잔가지는 사람 키의 탄길과 상관없고 삼각형이 100만 개가 넘는다)

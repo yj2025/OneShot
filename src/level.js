@@ -282,6 +282,10 @@ export class Level {
     M('bgVoid', { color: 0x0b0b0a, roughness: 1 }, { grime: 0 });
     M('grass', { map: t.gravel, normalMap: t.gravelN, normalScale: new THREE.Vector2(1, 1), color: 0x7d8466, roughness: 1 }, { grime: 1, ao: 0 });
     M('cone', { color: 0xb8541f, roughness: 0.7 }, { grime: 0.8 });
+    // 버려진 양동이: 햇빛에 바랜 주황, 회청, 흰 플라스틱(쌓임 지도의 먼지와 때를 함께 받는다)
+    M('bucketA', { color: 0x8c5e3e, roughness: 0.85 }, { grime: 1 });
+    M('bucketB', { color: 0x4b5660, roughness: 0.85 }, { grime: 1 });
+    M('bucketC', { color: 0x8f8c84, roughness: 0.9 }, { grime: 1 });
     this.mats.chain = bcMaterial({ map: t.chainlink, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.6, color: 0x9a9a96 }, { grime: 0 });
     // 관의 휘도는 하늘 밝기에 묶는다(기준: 하늘 2.5배일 때 3.5). 실제 형광등 관은 흐린 하늘보다 밝다. 방을 밝히는 빛은 점광원이 따로 맡는다
     this.mats.tube = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xeef3ff, emissiveIntensity: 3.5 * skyGain / 2.5 });
@@ -346,6 +350,7 @@ export class Level {
   wallZ(z0, z1, x0, x1, y0, y1, openings, matKey, frameMat = 'metalDark') {
     const ops = [...openings].sort((a, b) => a.c - b.c);
     this.crackSite(2, z0, z1, x0, x1, y0, y1, ops, matKey, frameMat);
+    this.passage(2, (z0 + z1) / 2, y0, ops);
     // 회벽은 개구부에 닿은 끝이 어디인지 형상 도구에 알려 준다(그 끝의 윤곽이 떨어져 나간다)
     // 회벽은 개구부에 닿은 끝이 어디인지 형상 도구에 알려 준다(그 끝이 파손된다). 바깥 블록 벽에도 넣어 봤지만 미장 무늬에 묻혀 보이지 않고 삼각형만 23만 개 늘었다
     const er = (zone) => { if (matKey === 'plaster') { const sp = this.specs[this.specs.length - 1]; (sp.erode = sp.erode || []).push(zone); } };
@@ -377,12 +382,18 @@ export class Level {
     if ((matKey !== 'plaster' && matKey !== 'block') || !ops.length) return;
     (this.crackSites ||= []).push({ th, lo, hi, a0, a1, y0, y1, key: matKey, ops: ops.map((o) => ({ c: o.c, w: o.w, b: o.b, t: o.t, fr: !!(frameMat && !o.noFrame) })) });
   }
+  // 통로(2026-11-29 레벨 표면의 낡음): 사람이 드나드는 개구부(문, 턱 높이 1.7 m 이하이고 높이 0.6 m 넘는 창)의 벽 두께 가운데 선분.
+  // 놓는 도구는 이 앞뒤에 부딪히는 것을 두지 않는다(창 아래 밑동에 놓인 블록에 서서 넘던 몸이 걸려 튕겼다, check 파쿠르 (f))
+  passage(th, m, y0, ops) {
+    for (const o of ops) if (o.b - y0 <= 1.7 && o.t - o.b >= 0.6) (this.passSegs ||= []).push(th === 0 ? [m, o.c - o.w / 2, m, o.c + o.w / 2] : [o.c - o.w / 2, m, o.c + o.w / 2, m]);
+  }
   skirtZ(z0, z1, xa, xb) { this.box('skirt', [xa, FL, z0 - 0.014], [xb, FL + 0.1, z0], { collide: false, tile: 1 }); this.box('skirt', [xa, FL, z1], [xb, FL + 0.1, z1 + 0.014], { collide: false, tile: 1 }); }
   skirtX(x0, x1, za, zb) { this.box('skirt', [x0 - 0.014, FL, za], [x0, FL + 0.1, zb], { collide: false, tile: 1 }); this.box('skirt', [x1, FL, za], [x1 + 0.014, FL + 0.1, zb], { collide: false, tile: 1 }); }
   // x 방향에 수직인 벽(z로 뻗음)
   wallX(x0, x1, z0, z1, y0, y1, openings, matKey, frameMat = 'metalDark') {
     const ops = [...openings].sort((a, b) => a.c - b.c);
     this.crackSite(0, x0, x1, z0, z1, y0, y1, ops, matKey, frameMat);
+    this.passage(0, (x0 + x1) / 2, y0, ops);
     // 회벽은 개구부에 닿은 끝이 어디인지 형상 도구에 알려 준다(그 끝이 파손된다). 바깥 블록 벽에도 넣어 봤지만 미장 무늬에 묻혀 보이지 않고 삼각형만 23만 개 늘었다
     const er = (zone) => { if (matKey === 'plaster') { const sp = this.specs[this.specs.length - 1]; (sp.erode = sp.erode || []).push(zone); } };
     let z = z0, prev = null;
@@ -713,6 +724,21 @@ export class Level {
     }
   }
   paper(x, z, a) { this.obox('paper', [x, FL + 0.002, z], [0.21, 0.001, 0.297], a, { tile: 0.3, collide: false }); }
+  // 바닥의 종이: 바람과 발에 밀려 밑동과 구석으로 간다(레벨 표면의 낡음, 2026-11-29). 놓은 자리와 난수는 그대로 두고(뒤의 배치가 바뀌지 않게),
+  //  열 장 중 일곱 장을 가장 가까운 밑동 쪽으로 그 거리의 55~100%만큼 민다. 책상 위의 종이와 벽의 게시물은 그대로다
+  driftPapers() {
+    for (const s of this.specs) {
+      if (s.key !== 'paper' || !s.m) continue;
+      const e = s.m.elements, x = e[12], z = e[14];
+      if (Math.abs(e[13] - FL - 0.002) > 0.003) continue;
+      const hx = Math.round(x * 1000), hz = Math.round(z * 1000);
+      if (hash(hx, hz, 913) < 0.3) continue;
+      const a = this.accAt(x, z), g = this.accDir(x, z);
+      const slide = Math.max(0, a.d - 0.16) * (0.55 + 0.45 * hash(hx, hz, 917));
+      if (slide <= 0) continue;
+      e[12] = x + g[0] * slide; e[14] = z + g[1] * slide;
+    }
+  }
   puddle(x, y, z, s, inside = false) {
     const g = new THREE.CircleGeometry(1, 40);
     const p = g.attributes.position;
@@ -964,8 +990,10 @@ export class Level {
         if (o.L > 2) p += 0.6 * o.s * Math.exp(-d / 11);
       }
       if (p < 0.03) continue;
-      const wf = near(px, pz);
-      p = Math.min(1, p) * (0.35 + 1.1 * wf);
+      // 바닥을 굴러 다니던 잎은 밑동과 구석에 멈춘다(쌓임 지도의 E). 트인 바닥 가운데는 드물다(레벨 표면의 낡음, 2026-11-29. 이전 0.35 + 1.1·wf로는
+      //  신발에 묻어 들어온 잎이 방 한가운데까지 같은 크기의 판으로 고르게 흩어졌다)
+      const ac = this.accAt(px, pz), wf = Math.max(near(px, pz), Math.min(1, ac.e / 0.5));
+      p = Math.min(1, p) * (0.18 + 1.5 * wf);
       if (r() > Math.min(0.9, p)) continue;
       const y = this.groundHeight(px, pz, FL, 0, 0.1);
       if (Math.abs(y - FL) > 0.05) continue;
@@ -974,8 +1002,135 @@ export class Level {
     }
   }
 
-  // 쓰던 물건이 흩어진 밀도: 마당과 실내 바닥
+  // 쓰던 물건이 흩어진 밀도: 마당과 실내 바닥(레벨 표면의 낡음, 2026-11-29부터 쌓임 지도로 자리를 고른다)
+  //  레벨의 난수 흐름(this.rng)은 뒤의 배치(바깥 세부, 빠진 천장판, 벽의 물건)와 함께 쓴다. 놓는 규칙을 바꾸면 그 뒤가 통째로 달라져
+  //  A/B에서 고친 것과 상관없는 배치 변화가 함께 판정된다(규칙성과 반듯함 A/B 110의 단서). 그래서 옛 배치를 형상 없이 한 번 돌려
+  //  난수를 기준선과 같은 만큼 쓰고(충돌 상자는 그동안만 두었다가 걷는다), 새 배치는 지역 난수로 짓는다
   clutter() {
+    const nb = this.boxes.length, ns = this.specs.length, no = this.occ.length;
+    this.clutterBoxes0 = nb;
+    this.add = () => {};
+    try { this.clutterLegacy(); } finally { delete this.add; }
+    this.boxes.length = nb; this.specs.length = ns; this.occ.length = no;
+    const keep = this.rng; this.rng = mulberry32(90731);
+    try { this.clutterAccum(); } finally { this.rng = keep; }
+  }
+
+  // 놓인 것은 원인의 자리에 모인다: 굴러간 것과 쓸려 간 것은 벽과 물건 밑동, 구석에 멈추고(쌓임 지도의 E), 트인 바닥 가운데는 드물다.
+  //  이전 배치는 고른 난수로 뽑고 밑동 0.35 m 안을 버려, 잔해와 깡통이 빈 바닥 가운데에 고르게 놓였다
+  clutterAccum() {
+    const r = this.rng, log = this.looseLog = [];
+    this.planksLean = 0;
+    const free = (x, z, y0, rad) => { for (const b of this.boxes) { if (b.max[1] < y0 + 0.05 || b.min[1] > y0 + 1.5) continue; if (x > b.min[0] - rad && x < b.max[0] + rad && z > b.min[2] - rad && z < b.max[2] + rad) return false; } return true; };
+    // 받을 확률: 밑동(e 0.5)과 구석(e 0.75)에서 1, 트인 바닥에서 바닥값 w0. 문턱 둘레는 조금 더한다
+    const edge = (w0, wt = 0) => (a) => Math.min(1, w0 + (1 - w0) * Math.min(1, Math.max(0, (a.e - 0.06) / 0.4)) + wt * a.t);
+    // 통로: 개구부 선분에서 1.4 m 안(선분 양 끝 0.4 m 너머까지)에는 부딪히는 것(블록, 양동이, 모래주머니)을 두지 않는다
+    const pass = this.passSegs || [], BLOCK = new Set(['cinder', 'bucket', 'sandbag']);
+    const inPass = (x, z) => { for (const [ax, az, bx, bz] of pass) { const ex = bx - ax, ez = bz - az, L = Math.hypot(ex, ez) || 1, ux = ex / L, uz = ez / L, u = (x - ax) * ux + (z - az) * uz; if (u > -0.4 && u < L + 0.4 && Math.abs((x - ax) * uz - (z - az) * ux) < 1.4) return true; } return false; };
+    const place = (count, area, y0, rad, w, kind, fn) => {
+      let n = 0, tries = 0;
+      while (n < count && tries < count * 80) {
+        tries++;
+        const x = area[0] + r() * (area[2] - area[0]), z = area[1] + r() * (area[3] - area[1]);
+        if (y0 > 0.1 ? !this.insideBuilding(x, z) : this.insideBuilding(x, z)) continue;
+        if (Math.abs(x) < 4.2 && z > 7 && y0 === 0) continue;
+        if (!free(x, z, y0, rad)) continue;
+        if (BLOCK.has(kind) && inPass(x, z)) continue;
+        if (r() > w(this.accAt(x, z))) continue;
+        const p = fn(x, z, y0); log.push({ kind, x: p ? p[0] : x, z: p ? p[1] : z, y: y0 }); n++;   // 옮겨 놓은 것은 옮긴 자리를 돌려준다
+      }
+    };
+    const yard = [-22.5, -18.5, 22.5, 28.5], inside = [-11.6, -15.6, 11.6, -0.4];
+    const cinder = (x, z, y) => { const a = r() * 6; this.obox('jersey', [x, y + 0.1, z], [0.39, 0.19, 0.19], a, { tile: 0.6, mat: 'concrete', round: 0.012 }); if (r() < 0.4) this.obox('jersey', [x + 0.05, y + 0.29, z], [0.39, 0.19, 0.19], a + (r() - 0.5) * 0.5, { tile: 0.6, collide: false, round: 0.012 }); };
+    // 판재: 2.5 m 안의 벽까지 옮겨 위 끝을 기대 세우거나(7~17도, 앞에 1.1 m 넘게 트인 자리에서만. 좁은 복도에서는 사람이 지나는 길을 막는다), 밑동까지 밀려 벽과 나란히 눕는다. 이전에는 방향만 벽에 맞추고 자리는 그대로라
+    // 트인 바닥 한가운데에 매끈한 막대처럼 놓였다. 기댈 벽은 판재 끝보다 높고 너비 전체에 걸쳐 있어야 한다(창 밑, 낮은 가구, 문 둘레에는 기대지 않는다)
+    const tallAt = (px, pz, y, top) => this.boxes.find(b => !b.rot && px > b.min[0] && px < b.max[0] && pz > b.min[2] && pz < b.max[2] && b.min[1] < y + 0.3 && b.max[1] > top);
+    const plank = (x, z, y) => {
+      const a = this.accAt(x, z), g = this.accDir(x, z), key = r() < 0.5 ? 'pallet' : 'plywoodB', w = 0.1 + r() * 0.15;
+      if (a.d < 2.5 && a.t < 0.25 && r() < 0.7) {
+        const L = 1.1 + r() * 1.2, th = 0.12 + r() * 0.18, s = L * Math.sin(th), c = L * Math.cos(th);
+        let t = 0; for (; t < 2.6; t += 0.02) if (tallAt(x + g[0] * t, z + g[1] * t, y, y + 0.12)) break;
+        if (t < 2.6) {
+          // 들어선 면을 1 mm까지 좁혀 찾고, 판재는 그 면의 법선(G)에 맞춘다. 거리 지도의 기울기는 구석에서 비스듬해 판재 모서리가 벽에 묻혔다
+          let lo = Math.max(0, t - 0.02), hi = t;
+          for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if (tallAt(x + g[0] * m, z + g[1] * m, y, y + 0.12)) hi = m; else lo = m; }
+          const ex = x + g[0] * hi, ez = z + g[1] * hi, hb = tallAt(ex, ez, y, y + 0.12);
+          const m0 = Math.min(ex - hb.min[0], hb.max[0] - ex, ez - hb.min[2], hb.max[2] - ez);
+          const G = m0 === ex - hb.min[0] ? [1, 0] : m0 === hb.max[0] - ex ? [-1, 0] : m0 === ez - hb.min[2] ? [0, 1] : [0, -1];
+          const wx = G[0] ? (G[0] > 0 ? hb.min[0] : hb.max[0]) : ex, wz = G[1] ? (G[1] > 0 ? hb.min[2] : hb.max[2]) : ez;
+          const Tx = -G[1], Tz = G[0], top = y + c + 0.05, e = w / 2 + 0.05;
+          const back = s / 2 + 0.011 * Math.cos(th) + 0.006 + 0.004;   // 판재 윗끝의 뒷모서리(두께 반, 둥근 모서리)가 벽면에서 4 mm 떨어진다
+          const fx = wx - G[0] * (s + 0.03), fz = wz - G[1] * (s + 0.03);
+          if (tallAt(wx + G[0] * 0.03 + Tx * e, wz + G[1] * 0.03 + Tz * e, y, top) && tallAt(wx + G[0] * 0.03 - Tx * e, wz + G[1] * 0.03 - Tz * e, y, top)
+            && !this.accAt(fx, fz).o && this.accAt(fx - G[0] * 0.8, fz - G[1] * 0.8).d > 0.3 && this.accAt(wx - G[0] * 0.1, wz - G[1] * 0.1).t < 0.3) {
+            this.obox(key, [wx - G[0] * back, y + c / 2 + 0.004, wz - G[1] * back], [0.022, L, w], Math.atan2(G[1], -G[0]), { tile: 1.2, collide: false, rotZ: th, round: 0.006 });
+            this.planksLean++; return [wx - G[0] * s / 2, wz - G[1] * s / 2];
+          }
+        }
+      }
+      const L = 1.2 + r() * 1.8, ang = Math.atan2(g[0], g[1]) + Math.PI / 2 + (r() - 0.5) * 0.3;
+      let sl = a.d < 1.5 && r() < 0.75 ? Math.max(0, a.d - w / 2 - 0.05) : 0, bx = x + g[0] * sl, bz = z + g[1] * sl;
+      const ux = Math.sin(ang) * L / 2, uz = Math.cos(ang) * L / 2;
+      if (this.accAt(bx + ux, bz + uz).o || this.accAt(bx - ux, bz - uz).o) { bx = x; bz = z; }
+      this.obox(key, [bx, y + 0.012, bz], [w, 0.022, L], ang, { tile: 1.2, collide: false, rotZ: (r() - 0.5) * 0.06, round: 0.006 });
+      return [bx, bz];
+    };
+    // 양동이: 바래고 때 묻은 플라스틱(주황, 회청, 흰색). 깨끗한 원색 고깔·드럼 재질은 판정 크기에서 '새 게임 소품'으로 읽혔다(A/B 126 판정 셋의 공통 격차)
+    const bucket = (x, z, y) => { const fall = r() < 0.4, k = r(); this.cyl(k < 0.4 ? 'bucketA' : k < 0.75 ? 'bucketB' : 'bucketC', [x, y + (fall ? 0.14 : 0.18), z], 0.15, 0.36, { r2: 0.13, seg: 12, collide: !fall, mat: 'plastic', rotX: fall ? Math.PI / 2 : 0, rotZ: fall ? r() * 6 : 0 }); };
+    const sandbag = (x, z, y) => { for (let i = 0; i < 3 + Math.floor(r() * 4); i++) { const g = new THREE.SphereGeometry(0.3, 8, 6); g.scale(1, 0.32, 0.55); g.rotateY(r() * 6); g.translate(x + (r() - 0.5) * 0.8, y + 0.08 + Math.floor(i / 3) * 0.16, z + (r() - 0.5) * 0.5); this.add('fabricChair', g); } this.boxes.push({ min: [x - 0.55, y, z - 0.4], max: [x + 0.55, y + 0.35, z + 0.4], mat: 'cloth' }); };
+    const mound = (x, z, y) => { const s = 0.8 + r() * 1.4; const g = new THREE.SphereGeometry(s, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const k = 0.8 + r() * 0.35; p.setXYZ(i, p.getX(i) * k, p.getY(i) * 0.32 * k, p.getZ(i) * k); } g.computeVertexNormals(); g.translate(x, y - 0.03, z); this.add('gravel', g); };
+    const tarp = (x, z, y) => { const g = new THREE.PlaneGeometry(1.4 + r(), 1.0 + r(), 8, 6); const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.abs(Math.sin(p.getX(i) * 4 + p.getY(i) * 3)) * 0.08 + r() * 0.03); g.rotateX(-Math.PI / 2); g.rotateY(r() * 6); g.translate(x, y + 0.02, z); this.add('drumBlue', g); };
+    const rebar = (x, z, y) => { for (let i = 0; i < 4; i++) this.cyl('metalDark', [x + (r() - 0.5) * 0.3, y + 0.02, z + (r() - 0.5) * 0.3], 0.008, 1.5 + r() * 2, { collide: false, seg: 4, rotX: Math.PI / 2, rotZ: r() * 0.3 }); };
+    const can = (x, z, y) => this.cyl('metalGalv', [x, y + 0.035, z], 0.033, 0.12, { collide: false, seg: 8, rotX: Math.PI / 2, rotZ: r() * 6 });
+    const brokenChair = (x, z, y) => { this.obox('fabricChair', [x, y + 0.2, z], [0.46, 0.06, 0.46], r() * 6, { tile: 1, collide: false, rotX: 1.3 }); this.cyl('metalDark', [x + 0.3, y + 0.05, z], 0.025, 0.5, { collide: false, rotZ: Math.PI / 2 }); };
+    const cardboardSheet = (x, z, y) => this.obox('cardboardC', [x, y + 0.004, z], [0.6 + r() * 0.5, 0.006, 0.4 + r() * 0.4], r() * 6, { tile: 0.6, collide: false });
+    // 부스러기 더미: 밑동에 기대어 벽을 따라 길게 쌓인다. 더미마다 조각 수(6~46), 길이(0.4~2.4 m)·너비, 구성(회벽 조각, 천장판, 콘크리트, 나무 쪼가리,
+    //  마당에서는 블록과 자갈)이 다르다. 이전 더미는 늘 같은 9조각(천장판·콘크리트 반반)이라 같은 무더기로 되풀이되어 보였다.
+    //  조각은 대부분 3~12 cm다. 1~3 cm가 대부분이던 첫 판(A/B 126)은 판정 크기(가로 650화소)에서 1화소 아래라 더미가 보이지 않았다
+    const drift = (x, z, y) => {
+      const a = this.accAt(x, z), g = this.accDir(x, z), tx = -g[1], tz = g[0];
+      const slide = Math.max(0, a.d - 0.04), bx = x + g[0] * slide, bz = z + g[1] * slide;   // 밑동까지 밀린 자리
+      const n = 6 + Math.floor(r() ** 1.5 * 40), L = 0.4 + r() * 2.0, Wd = 0.12 + r() * 0.4;
+      const keys = y > 0.1 ? ['plaster', 'ceiling', 'concrete', 'pallet'] : ['concrete', 'block', 'gravel', 'pallet'];
+      const wts = [r(), r() * 0.8, r() * 0.8, r() * 0.9], tot = wts.reduce((s, v) => s + v, 0);
+      for (let i = 0; i < n; i++) {
+        const u = (r() - 0.5) * L * (0.6 + 0.4 * r()), v = 0.02 + r() ** 1.8 * Wd;   // 밑동에서 멀어질수록 드물다
+        const px = bx + tx * u - g[0] * v, pz = bz + tz * u - g[1] * v;
+        if (this.accAt(px, pz).o || (y > 0.1) !== this.insideBuilding(px, pz)) continue;
+        let q = r() * tot, kk = 0; while (kk < 3 && q > wts[kk]) { q -= wts[kk]; kk++; }
+        const s = 0.02 + 0.12 * r() ** 1.7, plate = keys[kk] === 'plaster' || keys[kk] === 'ceiling', stick = keys[kk] === 'pallet';
+        const hs = stick ? [s * 0.35 + 0.008, Math.max(0.006, s * 0.18), s * (2.5 + 3 * r())]
+          : plate ? [s * (1.2 + r()), Math.max(0.004, s * 0.12), s * (0.8 + r())] : [s * (0.8 + 0.6 * r()), s * (0.5 + 0.5 * r()), s * (0.7 + 0.6 * r())];
+        const tilt = stick ? 0.15 : plate ? 0.25 : 0.8;
+        this.obox(keys[kk], [px, y + hs[1] * 0.45, pz], hs, r() * 6, { collide: false, tile: 0.6, rotX: (r() - 0.5) * tilt, rotZ: (r() - 0.5) * tilt });
+      }
+      return [bx, bz];
+    };
+    // 구석 무더기: 구석(둘러싸인 정도 0.55 넘는 자리. 구석에서 5~10 cm 안)에 판재 몇 장을 기대고, 앞에 판자를 엇갈려 쌓는다. 쓸어 모으거나 치워 둔 것이 구석에 몰린다(레퍼런스의 판재 더미)
+    const heap = (x, z, y) => {
+      const a = this.accAt(x, z), g = this.accDir(x, z), tx = -g[1], tz = g[0];
+      const sl = Math.max(0, a.d - 0.22), bx = x + g[0] * sl, bz = z + g[1] * sl;
+      for (let i = 0, m = 1 + Math.floor(r() * 3); i < m; i++) plank(bx + tx * (r() - 0.5) * 0.8, bz + tz * (r() - 0.5) * 0.8, y);
+      for (let i = 0, m = 2 + Math.floor(r() * 4); i < m; i++) {
+        const u = (r() - 0.5) * 0.9, v = r() * 0.55, px = bx + tx * u - g[0] * v, pz = bz + tz * u - g[1] * v;
+        if (this.accAt(px, pz).o) continue;
+        const ang = Math.atan2(g[0], g[1]) + Math.PI / 2 + (r() - 0.5) * 1.8, Lb = 0.5 + r() * 1.3;
+        const ux = Math.sin(ang) * Lb / 2, uz = Math.cos(ang) * Lb / 2;
+        if (this.accAt(px + ux, pz + uz).o || this.accAt(px - ux, pz - uz).o) continue;
+        this.obox(r() < 0.6 ? 'pallet' : 'plywoodB', [px, y + 0.014 + i * 0.02, pz], [0.07 + r() * 0.16, 0.02, Lb], ang, { tile: 1.2, collide: false, rotX: (r() - 0.5) * 0.1, rotZ: (r() - 0.5) * 0.1 });
+      }
+      return [bx, bz];
+    };
+    const edgeJunk = edge(0.05, 0.3), edgeMid = edge(0.25, 0.2), any = () => 1, corner = (a) => (a.e > 0.55 ? 1 : 0);
+    place(26, yard, 0, 0.25, edgeMid, 'cinder', cinder); place(16, yard, 0, 0.2, edgeMid, 'plank', plank); place(9, yard, 0, 0.2, edgeMid, 'bucket', bucket); place(6, yard, 0, 0.35, edgeMid, 'sandbag', sandbag);
+    place(7, yard, 0, 0.35, any, 'mound', mound); place(4, yard, 0, 0.35, any, 'tarp', tarp); place(4, yard, 0, 0.1, edgeJunk, 'rebar', rebar); place(30, yard, 0, 0.05, edgeJunk, 'can', can);
+    place(20, yard, 0, 0.06, edge(0.02, 0.2), 'drift', drift); place(4, yard, 0, 0.04, corner, 'heap', heap);
+    place(14, inside, FL, 0.12, edgeMid, 'plank', plank); place(8, inside, FL, 0.18, edgeMid, 'bucket', bucket); place(10, inside, FL, 0.1, edgeMid, 'sheet', cardboardSheet); place(32, inside, FL, 0.06, edge(0.02, 0.2), 'drift', drift); place(7, inside, FL, 0.04, corner, 'heap', heap);
+    place(4, inside, FL, 0.35, any, 'chair', brokenChair); place(20, inside, FL, 0.05, edgeJunk, 'can', can); place(8, inside, FL, 0.25, edgeMid, 'cinder', cinder);
+  }
+
+  // 옛 배치(2026-11-28까지). clutter()가 난수 흐름을 지키려고 형상 없이 한 번 돌린다
+  clutterLegacy() {
     const r = this.rng;
     const free = (x, z, y0, rad) => { for (const b of this.boxes) { if (b.max[1] < y0 + 0.05 || b.min[1] > y0 + 1.5) continue; if (x > b.min[0] - rad && x < b.max[0] + rad && z > b.min[2] - rad && z < b.max[2] + rad) return false; } return true; };
     const place = (count, area, y0, fn) => { let n = 0, tries = 0; while (n < count && tries < count * 20) { tries++; const x = area[0] + r() * (area[2] - area[0]), z = area[1] + r() * (area[3] - area[1]); if (!free(x, z, y0, 0.35)) continue; if (Math.abs(x) < 4.2 && z > 7 && y0 === 0) continue; fn(x, z, y0); n++; } };
@@ -1131,6 +1286,94 @@ export class Level {
     envUniforms.uSupH.value = tx; envUniforms.uSupB.value.set(X0, Z0, 1 / (NX * C), 1 / (NZ * C));
   }
 
+  // 쌓임 지도(레벨 표면의 낡음, 2026-11-29): 먼지와 부스러기가 모이는 자리. 바닥 평면 5 cm 칸(bakeTops와 같은 격자).
+  //  굴러간 것은 벽과 물건 밑동에 멈추고, 쓸려 간 것은 구석에 쌓이며, 바깥 흙은 문을 지나 문턱 둘레에 묻어 들어온다.
+  //  이전에는 놓는 도구가 밑동 0.35 m 안을 일부러 피해 고른 난수로 놓았고, 바닥 셰이더는 밑동과 구석을 몰라 '고른 바탕 위에 흩은 덩어리'로 읽혔다(critic 66~68).
+  //  O 막힘(그 칸의 바닥에 선 것: 벽, 물건, 낮은 단), D 밑동까지의 거리(m), E 둘러싸인 정도(12방향으로 0.6 m 안의 밑동을 찾아 가까이 막힌 방향이 많을수록 크다.
+  //  트인 바닥 0, 곧은 벽 밑 약 0.5, 구석 약 0.75), T 문턱(문 개구부에서 0.7 m마다 1/e).
+  //  재질 셰이더(uAccM: r E, g D/1.275 m, b T)가 바닥의 먼지막·잔 부스러기·문턱의 흙과 밑동의 때 띠를 그리고, 놓는 도구(clutter, 실내 낙엽, 바닥의 종이)가 같은 값으로 자리를 고른다
+  bakeAccum() {
+    const X0 = -26, Z0 = -22, C = 0.05, NX = 1040, NZ = 1080, N = NX * NZ;
+    const O = new Uint8Array(N);
+    for (const b of this.boxes) {
+      if ((b.max[0] - b.min[0]) * (b.max[2] - b.min[2]) > 400) continue;   // 땅과 넓은 판
+      const fy = this.insideBuilding((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2) ? FL : 0;
+      if (b.min[1] > fy + 0.12 || b.max[1] < fy + 0.12) continue;          // 그 자리 바닥에 서서 12 cm 넘게 솟은 것만
+      const i0 = Math.max(0, Math.floor((b.min[0] - X0) / C)), i1 = Math.min(NX - 1, Math.floor((b.max[0] - X0) / C));
+      const j0 = Math.max(0, Math.floor((b.min[2] - Z0) / C)), j1 = Math.min(NZ - 1, Math.floor((b.max[2] - Z0) / C));
+      for (let j = j0; j <= j1; j++) O.fill(1, j * NX + i0, j * NX + i1 + 1);
+    }
+    // 거리 변환(앞뒤 두 번 훑기, 이웃 1과 √2. 칸 단위)
+    const D = new Float32Array(N), S2 = Math.SQRT2;
+    for (let k = 0; k < N; k++) D[k] = O[k] ? 0 : 1e6;
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+      const k = j * NX + i; let d = D[k];
+      if (i > 0) d = Math.min(d, D[k - 1] + 1);
+      if (j > 0) { d = Math.min(d, D[k - NX] + 1); if (i > 0) d = Math.min(d, D[k - NX - 1] + S2); if (i < NX - 1) d = Math.min(d, D[k - NX + 1] + S2); }
+      D[k] = d;
+    }
+    for (let j = NZ - 1; j >= 0; j--) for (let i = NX - 1; i >= 0; i--) {
+      const k = j * NX + i; let d = D[k];
+      if (i < NX - 1) d = Math.min(d, D[k + 1] + 1);
+      if (j < NZ - 1) { d = Math.min(d, D[k + NX] + 1); if (i < NX - 1) d = Math.min(d, D[k + NX + 1] + S2); if (i > 0) d = Math.min(d, D[k + NX - 1] + S2); }
+      D[k] = d;
+    }
+    // 둘러싸인 정도: 밑동 0.6 m 안의 칸만 12방향으로 훑는다
+    const E = new Uint8Array(N), R = 12, NR = 12, off = [];
+    for (let a = 0; a < NR; a++) { const c = Math.cos(a * Math.PI * 2 / NR), s = Math.sin(a * Math.PI * 2 / NR); for (let t = 1; t <= R; t++) off.push(Math.round(c * t), Math.round(s * t)); }
+    for (let j = R; j < NZ - R; j++) for (let i = R; i < NX - R; i++) {
+      const k = j * NX + i; if (O[k] || D[k] > R) continue;
+      let sum = 0;
+      for (let a = 0; a < NR; a++) for (let t = 1; t <= R; t++) { const q = (a * R + t - 1) * 2; if (O[k + off[q + 1] * NX + off[q]]) { sum += 1 - (t - 1) / R; break; } }
+      E[k] = Math.round(sum / NR * 255);
+    }
+    // 막힌 칸의 가장자리에는 이웃한 트인 칸의 값을 넣는다(두 칸 깊이). 셰이더가 벽면 바로 앞을 쌍선형으로 읽을 때 막힌 칸의 0과 섞여 밑동의 값이 반으로 줄었다
+    for (let pass = 0; pass < 2; pass++) {
+      const src = E.slice();
+      for (let j = 1; j < NZ - 1; j++) for (let i = 1; i < NX - 1; i++) {
+        const k = j * NX + i; if (!O[k] || src[k]) continue;
+        const m = Math.max(src[k - 1], src[k + 1], src[k - NX], src[k + NX]); if (m) E[k] = m;
+      }
+    }
+    // 문턱: 바닥에 닿은 개구부(문). 바깥벽은 안쪽 회벽의 개구부가 문턱 높이(FL)에서 시작한다
+    const T = new Uint8Array(N), doors = [];
+    for (const s of this.crackSites || []) for (const o of s.ops) if (o.b <= s.y0 + 0.05) {
+      const m = (s.lo + s.hi) / 2;
+      doors.push(s.th === 0 ? [m, o.c - o.w / 2, m, o.c + o.w / 2] : [o.c - o.w / 2, m, o.c + o.w / 2, m]);
+    }
+    for (const [ax, az, bx, bz] of doors) {
+      const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - 2.5 - X0) / C)), i1 = Math.min(NX - 1, Math.floor((Math.max(ax, bx) + 2.5 - X0) / C));
+      const j0 = Math.max(0, Math.floor((Math.min(az, bz) - 2.5 - Z0) / C)), j1 = Math.min(NZ - 1, Math.floor((Math.max(az, bz) + 2.5 - Z0) / C));
+      const ex = bx - ax, ez = bz - az, L2 = ex * ex + ez * ez || 1;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const x = X0 + (i + 0.5) * C, z = Z0 + (j + 0.5) * C, u = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / L2));
+        const v = Math.round(255 * Math.exp(-Math.hypot(x - ax - ex * u, z - az - ez * u) / 0.7)), k = j * NX + i;
+        if (v > T[k]) T[k] = v;
+      }
+    }
+    const A = new Uint8Array(N * 4);
+    for (let k = 0; k < N; k++) { A[k * 4] = E[k]; A[k * 4 + 1] = Math.min(255, Math.round(D[k] * C / 1.275 * 255)); A[k * 4 + 2] = T[k]; A[k * 4 + 3] = O[k] ? 255 : 0; }
+    const tx = new THREE.DataTexture(A, NX, NZ, THREE.RGBAFormat); tx.magFilter = THREE.LinearFilter; tx.minFilter = THREE.LinearFilter; tx.needsUpdate = true;
+    envUniforms.uAccM.value = tx; envUniforms.uSupB.value.set(X0, Z0, 1 / (NX * C), 1 / (NZ * C));
+    this.accum = { X0, Z0, C, NX, NZ, O, D, E, T, doors: doors.length };
+  }
+  // 쌓임 지도 읽기: e 둘러싸인 정도(0~1), d 밑동까지의 거리(m), t 문턱(0~1), o 막힘
+  accAt(x, z) {
+    const a = this.accum; if (!a) return { e: 0, d: 9, t: 0, o: 0 };
+    const i = Math.floor((x - a.X0) / a.C), j = Math.floor((z - a.Z0) / a.C);
+    if (i < 1 || j < 1 || i >= a.NX - 1 || j >= a.NZ - 1) return { e: 0, d: 9, t: 0, o: 0 };
+    const k = j * a.NX + i;
+    return { e: a.E[k] / 255, d: a.D[k] * a.C, t: a.T[k] / 255, o: a.O[k] };
+  }
+  // 가장 가까운 밑동 쪽 단위 벡터(거리의 기울기를 거슬러). 트인 곳에서도 가장 가까운 밑동을 가리킨다
+  accDir(x, z) {
+    const a = this.accum; if (!a) return [1, 0];
+    const i = Math.floor((x - a.X0) / a.C), j = Math.floor((z - a.Z0) / a.C);
+    if (i < 1 || j < 1 || i >= a.NX - 1 || j >= a.NZ - 1) return [1, 0];
+    const k = j * a.NX + i, gx = a.D[k - 1] - a.D[k + 1], gz = a.D[k - a.NX] - a.D[k + a.NX], l = Math.hypot(gx, gz);
+    return l > 1e-6 ? [gx / l, gz / l] : [1, 0];
+  }
+
   // y(진행 0~1): 단계 사이에 부르는 함수. 화면을 한 번 그리게 하는 약속을 돌려주면 그동안 진행률과 문구가 바뀐다
   async finish(y = () => {}) {
     // 바깥벽 창턱을 재질 셰이더에 알린다(창턱 밑 빗물 줄)
@@ -1138,6 +1381,8 @@ export class Level {
     // 단계별 시간(ms): 로딩이 길어지면 어디서 늘었는지 본다(window.__bc.game().level.finishMs)
     const fm = this.finishMs = {}; let ft = performance.now();
     const lap = (k) => { const t = performance.now(); fm[k] = Math.round(t - ft); ft = t; };
+    this.bakeAccum(); lap('accum');
+    this.driftPapers();
     this.clutter();
     this.exteriorDetails();
     this.missingTiles();

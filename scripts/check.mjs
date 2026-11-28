@@ -1222,6 +1222,47 @@ async function main() {
     rec('(벽1) 바깥벽 겉면에는 바깥벽만 드러난다', tot(r.A) === 0, `겉면에 놓인 다른 면: ${fmt(r.A)}`);
     rec('(벽2) 놓인 것과 식물이 바깥벽을 뚫지 않는다', tot(r.B) + tot(r.C) === 0, `겉면을 가로지름: ${fmt(r.B)} / 실내에 든 식물 꼭짓점: ${fmt(r.C)}${r.ex.length ? ' / 예: ' + r.ex.slice(0, 4).join('; ') : ''}`);
   }
+  // (잔1) 놓인 잔해가 원인의 자리(벽·물건 밑동과 구석)에 모인다(레벨 표면의 낡음, 2026-11-29).
+  //  critic 67의 셋과 68의 하나가 '고른 바탕 위에 같은 잔해를 고르게 뿌렸다'를 가장 큰 격차로 들었다. 놓는 도구(clutter)가 고른 난수로 자리를 뽑고
+  //  밑동 0.35 m 안을 일부러 버려, 잔해와 깡통이 빈 바닥 가운데에 고르게 놓였다. 실제는 굴러간 것과 쓸려 간 것이 밑동과 구석에 멈춘다.
+  //  놓인 것(level.looseLog. 흙더미, 방수포, 부서진 의자처럼 아무 데나 있는 것은 뺀다)마다 그 자리 바닥에 선 것(clutter 앞의 충돌 상자)까지의 거리를 재고,
+  //  밑동 0.5 m 띠의 넓이당 개수를 그 밖 바닥의 넓이당 개수와 견준다(넓이는 0.25 m 격자로 잰다. 마당은 비워 둔 가운데 길을 뺀다).
+  //  실내 3배 이상, 마당 2배 이상이어야 한다. 고르게 놓으면 1배 안팎이다.
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=wear 이면 이 검사만 돈다
+  async function wearChecks() {
+    const g = await openGame(L.context, 'test=1&clock=manual&seed=11&view=1');
+    await clickStart(g.page);
+    const r = await g.page.evaluate(() => {
+      const lv = window.__bc.game().level, FL = 0.7;
+      if (!lv.looseLog || lv.clutterBoxes0 == null) return { err: 'level.looseLog 없음' };
+      const B0 = lv.boxes.slice(0, lv.clutterBoxes0).filter((b) => (b.max[0] - b.min[0]) * (b.max[2] - b.min[2]) <= 400);
+      const regions = [
+        { name: '실내', fy: FL, rect: [-11.6, -15.6, 11.6, -0.4], ok: (x, z) => lv.insideBuilding(x, z), need: 3 },
+        { name: '마당', fy: 0, rect: [-22.5, -18.5, 22.5, 28.5], ok: (x, z) => !lv.insideBuilding(x, z) && !(Math.abs(x) < 4.2 && z > 7), need: 2 },
+      ];
+      const skip = new Set(['mound', 'tarp', 'chair']);
+      return regions.map((R) => {
+        const st = B0.filter((b) => { const fy = lv.insideBuilding((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2) ? FL : 0; return fy === R.fy && b.min[1] <= fy + 0.12 && b.max[1] >= fy + 0.12; });
+        const dist = (x, z) => { let best = 9; for (const b of st) { const dx = Math.max(b.min[0] - x, 0, x - b.max[0]), dz = Math.max(b.min[2] - z, 0, z - b.max[2]); const d = Math.hypot(dx, dz); if (d < best) best = d; } return best; };
+        let aN = 0, aF = 0;
+        for (let x = R.rect[0] + 0.125; x < R.rect[2]; x += 0.25) for (let z = R.rect[1] + 0.125; z < R.rect[3]; z += 0.25) {
+          if (!R.ok(x, z)) continue; const d = dist(x, z); if (d <= 0) continue; if (d <= 0.5) aN++; else aF++;
+        }
+        let iN = 0, iF = 0; const kinds = {};
+        for (const it of lv.looseLog) {
+          if (skip.has(it.kind) || Math.abs(it.y - R.fy) > 0.05 || !R.ok(it.x, it.z)) continue;
+          const d = dist(it.x, it.z); if (d <= 0.5) iN++; else iF++; kinds[it.kind] = (kinds[it.kind] || 0) + 1;
+        }
+        const ratio = iF ? (iN / Math.max(aN, 1)) / (iF / Math.max(aF, 1)) : (iN ? 99 : 0);
+        return { name: R.name, need: R.need, ratio, iN, iF, aN, aF, kinds };
+      });
+    });
+    extraErrors.push(...g.errors); extraExternal.push(...g.external); await g.page.close();
+    if (r.err) { rec('(잔1) 놓인 잔해가 밑동과 구석에 모인다(밑동 0.5 m 띠의 넓이당 개수가 실내 3배, 마당 2배 이상)', false, r.err); return; }
+    rec('(잔1) 놓인 잔해가 밑동과 구석에 모인다(밑동 0.5 m 띠의 넓이당 개수가 실내 3배, 마당 2배 이상)', r.every((x) => x.ratio >= x.need),
+      r.map((x) => `${x.name} ${x.ratio.toFixed(2)}배(띠 ${x.iN}개/${(x.aN * 0.0625).toFixed(0)} m², 그 밖 ${x.iF}개/${(x.aF * 0.0625).toFixed(0)} m², 종류 ${JSON.stringify(x.kinds)})`).join(' / '));
+  }
+  if (process.env.CHECK_ONLY === 'wear') { await wearChecks(); return; }
   if (process.env.CHECK_ONLY === 'guard') { await guardChecks(); return; }
   if (process.env.CHECK_ONLY === 'seams') { await seamChecks(); return; }
   if (process.env.CHECK_ONLY === 'load') { await loadChecks(); return; }
@@ -1542,7 +1583,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await loadChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await loadChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');
