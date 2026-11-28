@@ -374,11 +374,11 @@ function buildPistol(M) {
 //  올라오는 받침팔에 맞추려면 손목이 85° 넘게 꺾여 손목 한계(WRIST_MAX)에 붙었다. 접힌 손목 위에 소매 끝이 모여 덩어리가 됐고, 장갑은 그 뒤에 숨었다
 //  (화면의 0~0.02%. 판정자는 그 덩어리를 '레일을 쥔 주먹'으로 읽었다). 소매 끝을 좁혀도, 총의 자리를 옮겨도 장갑은 드러나지 않았고(0~0.12%),
 //  손을 이 축으로 돌리면 손목이 풀리며 손이 손목 너머로 나왔다(PROGRESS 2026-11-28 받침손). 음수는 손가락을 위로 세운다
-//  지금은 꺼 두었다(window.__gripOpt = { swivel: true }로 켠다). 켠 빌드는 끝 A/B 118에서 기준선을 42–0으로 이겼지만 check (n)을 통과하지 못한다.
-//  (n)은 연사 때 0.5초 떨어진 프레임에서 총구와 받침손 손목 가운데 많이 움직인 쪽을 27 px 이상으로 본다. 총구는 23.6 px로 그대로인데,
-//  손을 돌리면 손목이 렌즈에서 먼 아래로 옮겨 가 25.3 → 22.9 px가 된다(−20°만 돌려도 26.7 px). (n)을 어떻게 잴지는 사용자가 정한다
-//  (BACKLOG '검사의 신뢰성', docs/experiments/2026-11-28-n-gun-points.patch). 정해지기 전까지 기본 빌드는 손을 돌리지 않는다
-export function swivelOn() { return !!(typeof window !== 'undefined' && window.__gripOpt && window.__gripOpt.swivel); }
+//  기본으로 켠다(window.__gripOpt = { swivel: false }로 끈다). 켠 빌드는 끝 A/B 118에서 기준선을 42–0으로 이겼다. 처음에는 check (n)을 통과하지 못했다:
+//  (n)은 연사 때 0.5초 떨어진 프레임에서 총구와 받침손 손목 가운데 많이 움직인 쪽을 27 px 이상으로 보았는데, 총구는 23.6 px로 그대로이고
+//  손을 돌리면 손목이 렌즈에서 먼 아래로 옮겨 가 25.3 → 22.9 px가 됐다(−20°만 돌려도 26.7 px). 2026-11-28 사용자 결정 (가)로 (n)은 연사 때
+//  총 원점(33.5 px)도 함께 센다(BACKLOG '검사의 신뢰성'). 끈 빌드는 장갑이 다시 손목 뒤에 숨는다(check (받4)가 재기만 해서 적는다)
+export function swivelOn() { const o = typeof window !== 'undefined' ? window.__gripOpt : null; return !(o && o.swivel === false); }
 const SUPPORT_SWIVEL = -45 * Math.PI / 180;
 function swivelDir(back, dir, ang) { const b = back.clone().normalize(); return dir.clone().addScaledVector(b, -dir.dot(b)).normalize().applyAxisAngle(b, ang); }
 // 손바닥 가운데(손바닥 면 위의 점, 손 기준). 쥐는 자리와 짚는 자리를 이 점으로 맞춘다

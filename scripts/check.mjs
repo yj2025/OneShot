@@ -35,9 +35,11 @@ async function main() {
   // (n) 연사 때 총의 화면 움직임이 되풀이되지 않는다, (o) 걷고 뛸 때 총과 몸이 움직인다(2단계 ④, 2026-11-17).
   //  18라운드부터 판정자들이 '연사 묶음의 1과 5, 2와 6 … 프레임이 거의 똑같다', '걷거나 넘어질 때 총이 화면 같은 자리에 붙어 있다'고 적었다.
   //  __bc.vmScreen()이 총구, 받침손 손목, 월드에 고정한 배경 점의 화면 위치(투영 좌표)를 준다. 1280×720 화소로 바꿔 잰다.
-  //  '총의 화면 위치 차'는 총구와 받침손 손목 가운데 많이 움직인 쪽이다. 고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2단계 ④)
+  //  '총의 화면 위치 차'는 총구와 받침손 손목 가운데 많이 움직인 쪽이다(연사의 ①은 총 원점까지 셋 가운데). 고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2단계 ④)
   //  (n) 시점 7에서 첫 발을 쏘고 0.7초 쉰 뒤 방아쇠를 1초(60프레임) 누른다(연속 프레임 'firing-burst'와 같은 절차)
   //   ① 0.5초(30프레임) 떨어진 두 프레임의 총 화면 위치 차의 중앙값 27 px 이상(판정자가 보는 띠 한 칸 480 px에서 10 px)
+  //     연사에서는 총 원점(권총손잡이 윗부분)도 센다(2026-11-28 받침손 묶음, 사용자 결정 (가)). 소총은 개머리판 끝을 축으로 돌아, 렌즈에서 먼 총구(23.6 px)와
+  //     받침손은 적게 움직이고 렌즈에 가까운 총 원점(33.5 px)은 많이 움직인다. 받침손 손목은 쥐는 손의 방향만 바꿔도 25.3 → 22.9 px로 바뀌었다
   //   ② 이웃한 두 발의 화면 궤적(발사 뒤 5프레임 동안 총구·받침손·배경의 변위, 발사 직전 프레임 기준) 상관의 중앙값 0.6 이하
   //  (o) ① 복도(시점 2)를 0.5초 걸은 뒤 1초 동안 0.5초 떨어진 두 프레임의 총 화면 위치 차 중앙값 8 px 이상(띠 한 칸에서 3 px, 판정자가 '고정'이라 쓴 크기)
   //   ② 같은 1초 동안 배경 점이 움직인 범위 12 px 이상(몸통이 걸음마다 ±0.8° 돌고 기우는 크기)
@@ -48,6 +50,7 @@ async function main() {
     const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
     const med = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
     const gunMove = (a, b) => Math.max(dist(pxOf(a.muzzle), pxOf(b.muzzle)), dist(pxOf(a.wristL), pxOf(b.wristL)));
+    const gunMoveN = (a, b) => Math.max(gunMove(a, b), dist(pxOf(a.grip), pxOf(b.grip)));
     const corr = (a, b) => {
       const n = a.length, ma = a.reduce((s, x) => s + x, 0) / n, mb = b.reduce((s, x) => s + x, 0) / n;
       let sab = 0, saa = 0, sbb = 0;
@@ -77,7 +80,7 @@ async function main() {
       await mouse.up('left');
       await close(g);
       const apart = [];
-      for (let f = 0; f + 30 < fr.length; f++) apart.push(gunMove(fr[f], fr[f + 30]));
+      for (let f = 0; f + 30 < fr.length; f++) apart.push(gunMoveN(fr[f], fr[f + 30]));
       const shotF = [];
       for (let f = 1; f < fr.length; f++) if (fr[f].shots > fr[f - 1].shots) shotF.push(f);
       const traj = shotF.filter((f) => f + 4 < fr.length).map((f) => {
@@ -362,13 +365,13 @@ async function main() {
     //  낮춤과 쏘기 자세의 시점 0·3·7(여섯 장면)을 3초 세운 뒤 렌즈 효과 없이 그리고, 왼손 장갑을 빨강으로 칠한 화면과 파랑으로 칠한 화면에서
     //  빨강 → 파랑으로 바뀐 화소를 센다(배경의 붉은 물체는 바뀌지 않으므로 세지 않는다). 여섯 장면 모두 0.15% 이상이어야 한다.
     //  0.15%는 렌즈 0.55 m 앞의 손등(9 × 10 cm)이 다 보일 때(약 0.35%)의 절반 안쪽이다. 고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md)
-    //  받침손 돌림은 지금 꺼 두었다(weapons.js swivelOn: 켜면 (n)이 실패하고, (n)을 어떻게 잴지는 사용자가 정한다). 그래서 천 소매의 (소3)처럼
-    //  돌림을 켠 빌드(window.__gripOpt = { swivel: true })로 판정하고, 기본 빌드(꺼 둠)의 값은 재기만 해서 함께 적는다
+    //  받침손 돌림(weapons.js swivelOn)은 2026-11-28 사용자 결정 (가)로 기본으로 켰다((n)이 연사 때 총 원점도 센다). 기본 빌드로 판정하고,
+    //  돌림을 끈 빌드(window.__gripOpt = { swivel: false })의 값은 재기만 해서 함께 적는다
     const sharp = (await import('sharp')).default;
     const G4 = [['낮춤 마당', 0, 0], ['낮춤 홀', 3, 0], ['낮춤 방', 7, 0], ['쏘기 마당', 0, 1], ['쏘기 홀', 3, 1], ['쏘기 방', 7, 1]];
     const glove = [], gloveOff = [];
-    for (const [cfgOn, list] of [[true, glove], [false, gloveOff]]) for (const [name, view, alert] of G4) {
-      const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}`, cfgOn ? { init: [(o) => { window.__gripOpt = o; }, { swivel: true }] } : {}), Q = g.page; await clickStart(Q);
+    for (const [cfgOff, list] of [[false, glove], [true, gloveOff]]) for (const [name, view, alert] of G4) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}`, cfgOff ? { init: [(o) => { window.__gripOpt = o; }, { swivel: false }] } : {}), Q = g.page; await clickStart(Q);
       const stepQ = (k) => Q.evaluate((m) => window.__bc.step(m), k);
       await Q.evaluate((a) => window.__bc.vmTune({ alert: a, carry: 0 }), alert);
       await stepQ(180);
@@ -391,8 +394,8 @@ async function main() {
       list.push({ name, pct: n / px * 100 });
       extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
     }
-    rec('(받4) 받침손 돌림(켬)에서 소총 받침손 장갑이 가슴 카메라에서 보인다(여섯 장면 모두 0.15% 이상)', glove.every((r) => r.pct >= 0.15),
-      `돌림 켬: ${glove.map((r) => `${r.name} ${r.pct.toFixed(3)}%`).join(', ')} / 기본 빌드(돌림 꺼 둠, 재기만 함): ${gloveOff.map((r) => `${r.name} ${r.pct.toFixed(3)}%`).join(', ')}`);
+    rec('(받4) 소총 받침손 장갑이 가슴 카메라에서 보인다(여섯 장면 모두 0.15% 이상)', glove.every((r) => r.pct >= 0.15),
+      `기본 빌드(돌림 켬): ${glove.map((r) => `${r.name} ${r.pct.toFixed(3)}%`).join(', ')} / 돌림 끔(window.__gripOpt, 재기만 함): ${gloveOff.map((r) => `${r.name} ${r.pct.toFixed(3)}%`).join(', ')}`);
   }
   // (r) 봇이 걸을 때 디딘 발이 땅에서 미끄러지지 않는다, (s) 쓰러질 때 무릎이 거꾸로 꺾이지 않는다(2단계 ②, 2026-11-18).
   //  판정자들이 '걸음이 뻣뻣하고 기계적', '마네킹'이라 적었다(A/B 68·69). 다리를 엉덩이에 매단 진자로 그려서 디딘 발이 몸과 함께 끌려갔다.
