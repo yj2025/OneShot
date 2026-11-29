@@ -360,12 +360,20 @@ export class Sound {
     this.ctx = listenerCtx || new AudioContext({ sampleRate: SR, latencyHint: 'interactive' });
     this.bank = this.toBuffers();
     this.C = Sound.buildChain(this.ctx, this.bank);
-    this.C.out.connect(this.ctx.destination);
+    // 전체 소리 크기(설정, 2026-11-29): 마이크 체인 뒤의 마지막 이득. 듣는 쪽 음량이라 찌그러짐과 자동 이득은 소리 크기와 무관하다
+    this.vol = this.ctx.createGain(); this.vol.gain.value = this.volGain ?? 1;
+    this.C.out.connect(this.vol).connect(this.ctx.destination);
     this.master = this.C.post;
     // 주변음
     this.ambOut = this.loopSrc('ambOut', 0); this.ambIn = this.loopSrc('ambIn', 0); this.windSrc = this.loopSrc('wind', 0, false);
     this.zone = 'outdoor';
     if (this.ctx.state !== 'running') await this.ctx.resume().catch(() => {});
+  }
+  // v: 설정의 소리 크기 0~1. 이득은 v²(25% → −24 dB, 50% → −12 dB)라 슬라이더가 귀에 고르게 들린다. 시작 전에 불러도 시작할 때 적용된다
+  setVolume(v) {
+    this.volume = Math.min(1, Math.max(0, Number.isFinite(+v) ? +v : 1));
+    this.volGain = this.volume * this.volume;
+    if (this.vol) this.vol.gain.value = this.volGain;
   }
   loopSrc(name, gain, toAmb = true) {
     const s = this.ctx.createBufferSource(); s.buffer = this.bank[name][0]; s.loop = true;

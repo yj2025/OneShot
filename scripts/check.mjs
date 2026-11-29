@@ -1266,6 +1266,55 @@ async function main() {
       r.map((x) => `${x.name} ${x.ratio.toFixed(2)}배(띠 ${x.iN}개/${(x.aN * 0.0625).toFixed(0)} m², 그 밖 ${x.iF}개/${(x.aF * 0.0625).toFixed(0)} m², 종류 ${JSON.stringify(x.kinds)})`).join(' / '));
   }
   if (process.env.CHECK_ONLY === 'wear') { await wearChecks(); return; }
+  // (소1) 설정의 전체 소리 크기(2026-11-29, 외부 플레이어 피드백 '소리 조절 설정이 필요하다', SPEC 설정 목록에 사용자 승인으로 더함).
+  //  설정 화면에 소리 크기 줄이 있고, 바꾸면 마이크 체인 뒤의 마지막 이득이 그 값의 제곱(25% → 0.0625, 귀에 고르게 들리는 눈금)이 되며,
+  //  다시 열어도 저장한 값이 남는다. 저장한 값이 없으면 100%, 이득 1이라 이전 소리와 같다(npm run audio와 (음1)~(음4)는 그대로).
+  //  이득은 마이크 체인(찌그러짐, 자동 이득) 뒤에 둔다. 소리 크기를 줄여도 가까운 총성이 찌그러지는 정도는 같다(듣는 쪽 음량이다).
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=volume 이면 이 검사만 돈다
+  async function volumeChecks() {
+    const notes = []; let ok = true, prev = null, g = null;
+    const setVol = (P, v) => P.evaluate((v) => { const el = document.getElementById('set-vol'); if (!el) return null; el.value = String(v); el.dispatchEvent(new Event('input')); return document.getElementById('val-vol')?.textContent ?? ''; }, v);
+    const read = (P) => P.evaluate(() => (window.__bc.soundVol ? window.__bc.soundVol() : null));
+    const near = (a, b) => Math.abs(a - b) < 1e-3;
+    const fmt = (s) => (s ? `설정 ${s.setting}, 마지막 이득 ${s.gain.toFixed(4)}, 출력에 이어짐 ${s.routed}` : '__bc.soundVol 없음');
+    try {
+      // 1. 메뉴에서 25%로 바꾸고 시작한다
+      g = await openGame(L.context, 'test=1&clock=manual&seed=11');
+      prev = await g.page.evaluate(() => localStorage.getItem('bc-settings'));
+      let shown = await setVol(g.page, 0.25);
+      if (shown === null) { ok = false; notes.push('설정 화면에 소리 크기 줄(#set-vol)이 없다'); }
+      else {
+        await clickStart(g.page);
+        let s = await read(g.page);
+        ok = ok && shown === '25%' && !!s && near(s.setting, 0.25) && near(s.gain, 0.0625) && s.routed;
+        notes.push(`메뉴에서 25%: 표시 "${shown}", ${fmt(s)}`);
+        // 2. 판 도중(일시정지 화면의 설정)에 0%
+        shown = await setVol(g.page, 0); s = await read(g.page);
+        ok = ok && shown === '0%' && !!s && near(s.gain, 0);
+        notes.push(`판 도중 0%: 표시 "${shown}", 이득 ${s ? s.gain.toFixed(4) : '?'}`);
+        // 3. 60%로 바꾸고 다시 연다: 저장한 값이 남는다
+        await setVol(g.page, 0.6); await g.page.close();
+        g = await openGame(L.context, 'test=1&clock=manual&seed=11');
+        const ui = await g.page.evaluate(() => [document.getElementById('set-vol')?.value, document.getElementById('val-vol')?.textContent]);
+        await clickStart(g.page); s = await read(g.page);
+        ok = ok && ui[1] === '60%' && !!s && near(s.setting, 0.6) && near(s.gain, 0.36);
+        notes.push(`다시 연 뒤: 슬라이더 ${ui[0]}, 표시 "${ui[1]}", 이득 ${s ? s.gain.toFixed(4) : '?'}`);
+        // 4. 저장한 값이 없으면 100%, 이득 1
+        await g.page.evaluate(() => localStorage.removeItem('bc-settings')); await g.page.close();
+        g = await openGame(L.context, 'test=1&clock=manual&seed=11');
+        await clickStart(g.page); s = await read(g.page);
+        ok = ok && !!s && near(s.setting, 1) && near(s.gain, 1) && s.routed;
+        notes.push(`저장 없음: ${fmt(s)}`);
+      }
+    } catch (e) { ok = false; notes.push('오류 ' + (e.message || e)); }
+    finally {
+      // 다른 검사(처음 품질, 저장된 설정)가 영향을 받지 않게 저장 값을 되돌린다
+      try { if (g) await g.page.evaluate((v) => { if (v === null) localStorage.removeItem('bc-settings'); else localStorage.setItem('bc-settings', v); }, prev); } catch (e) {}
+      try { await g?.page.close(); } catch (e) {}
+    }
+    rec('(소1) 설정의 소리 크기가 마지막 이득을 바꾸고 저장된다(25% → 0.0625, 0% → 0, 다시 열어 60% → 0.36, 저장 없으면 100% → 1)', ok, notes.join(' / '));
+  }
+  if (process.env.CHECK_ONLY === 'volume') { await volumeChecks(); return; }
   if (process.env.CHECK_ONLY === 'guard') { await guardChecks(); return; }
   if (process.env.CHECK_ONLY === 'seams') { await seamChecks(); return; }
   if (process.env.CHECK_ONLY === 'load') { await loadChecks(); return; }
@@ -1586,7 +1635,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await loadChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await loadChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

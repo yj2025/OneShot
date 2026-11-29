@@ -71,13 +71,15 @@ class Input {
 
 // ---------------- 설정 ----------------
 // optic: 소총 조준기. 'scope'(4배 조준경) 또는 'iron'(조준경을 빼고 가늠자·가늠쇠). 주소의 optic=…이 저장한 값보다 앞선다
-const DEFAULTS = { sens: 1.0, shake: 1.0, blur: 1.0, quality: 'high', optic: 'scope' };
+// vol: 전체 소리 크기 0~1(2026-11-29 외부 피드백, SPEC 설정 목록). 기본 1은 이전 소리와 같다
+const DEFAULTS = { sens: 1.0, shake: 1.0, blur: 1.0, quality: 'high', optic: 'scope', vol: 1.0 };
 function loadSettings() {
   let s = { ...DEFAULTS };
   try { const j = JSON.parse(localStorage.getItem('bc-settings') || '{}'); s = { ...s, ...j }; } catch (e) {}
   if (Q.get('quality')) s.quality = Q.get('quality');
   if (Q.get('optic')) s.optic = Q.get('optic');
   s.optic = s.optic === 'iron' ? 'iron' : 'scope';
+  s.vol = Number.isFinite(+s.vol) ? Math.min(1, Math.max(0, +s.vol)) : 1;
   return s;
 }
 function hasSavedSettings() { try { return !!localStorage.getItem('bc-settings'); } catch (e) { return false; } }
@@ -342,11 +344,13 @@ class Game {
       $('set-blur').value = S.blur; $('val-blur').textContent = Math.round(S.blur * 100) + '%';
       $('set-quality').value = S.quality;
       $('set-optic').value = S.optic;
+      $('set-vol').value = S.vol; $('val-vol').textContent = Math.round(S.vol * 100) + '%';
     };
     sync();
     $('set-sens').oninput = (e) => { S.sens = +e.target.value; sync(); saveSettings(S); };
     $('set-shake').oninput = (e) => { S.shake = +e.target.value; sync(); saveSettings(S); };
     $('set-blur').oninput = (e) => { S.blur = +e.target.value; sync(); saveSettings(S); };
+    $('set-vol').oninput = (e) => { S.vol = +e.target.value; sync(); saveSettings(S); this.sound?.setVolume(S.vol); };
     // 조준기는 바로 바뀐다(형상은 불러올 때 둘 다 만들어 두었다)
     $('set-optic').onchange = (e) => { S.optic = e.target.value === 'iron' ? 'iron' : 'scope'; sync(); saveSettings(S); this.vm?.setOptic(S.optic); };
     // 품질은 불러올 때 한 번 정한다. 형상의 양(닳은 모서리, 나무, 낙엽)은 레벨을 만들 때 정해져서, 메뉴에서 빛과 해상도만 바꾸면
@@ -395,6 +399,7 @@ class Game {
       }
       this.setLockNote('');
       this.show(null);
+      this.sound.setVolume(this.settings.vol);
       await this.sound.start();
       this.enterPlay(resume);
     } finally { this.starting = false; }
@@ -973,6 +978,8 @@ class Game {
       // 조준경 상태: 상을 그리는지, 그린 횟수, 카메라와 사출동공의 어긋남(m)
       scope() { const s = g.scope; return { on: s.on, frames: s.frames, pupilOffset: s.pupilOffset, axialOffset: s.axialOffset, size: s.size, calls: s.calls, tris: s.tris, cpu: s.cpu, ads: g.vm.ads, weapon: g.vm.current }; },
       scopeSkip(b) { g.scope.skip = !!b; },
+      // 전체 소리 크기(검사 (소1)): 설정 값, 마지막 이득 노드의 값, 그 노드가 출력에 이어졌는지
+      soundVol() { const s = g.sound; return { setting: g.settings.vol, gain: s.vol ? s.vol.gain.value : NaN, routed: !!(s.vol && s.ctx) }; },
       // 소총 조준기를 바꾼다(성능 측정용. 설정에 저장하지 않는다)
       setOptic(m) { g.settings.optic = m === 'iron' ? 'iron' : 'scope'; g.vm.setOptic(g.settings.optic); },
       // 소총 조준기(조준경 빼기와 가늠자 묶음, 2026-11-25): 고른 조준기, 보이는 조준기, 가늠자 구멍 중심과 가늠쇠 끝의 카메라 좌표(m, -z가 앞),
