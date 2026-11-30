@@ -1025,6 +1025,8 @@ class Game {
         if (BUTT[vm.current]) out.butt = r(vm.root.worldToLocal(mdl.group.localToWorld(BUTT[vm.current].clone())));
         return out;
       },
+      // 검사용(파지법 묶음, 2026-11-29, 검사 (자1)): 지금 든 총의 총구 방향(총 좌표 −z)을 카메라 기준으로
+      vmBore() { const vm = g.vm, mdl = vm.models[vm.current]; if (!mdl) return null; vm.root.updateMatrixWorld(true); const q = vm.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(mdl.group.getWorldQuaternion(new THREE.Quaternion())); const d = new THREE.Vector3(0, 0, -1).applyQuaternion(q); return [d.x, d.y, d.z].map((x) => +x.toFixed(4)); },
       // 살펴보기용: 지금 프레임의 팔(카메라 기준 어깨, 팔꿈치, 손목, m)
       vmArms() { const a = g.vm.armsCam; if (!a) return null; const r = (v) => [v.x, v.y, v.z].map((x) => +x.toFixed(3)); const f = (k, w) => ({ s: r(a[k].shoulder), e: r(a[k].elbow), w: r(w), ik: +a[k].ik.toFixed(2), reach: +a[k].reach.toFixed(3), near: +a[k].near.toFixed(3) }); const D = g.vm.armsDrawn, dr = (k) => ({ s: r(D[k].s), e: r(D[k].e), w: r(D[k].w), up: D[k].up, upper: +D[k].s.distanceTo(D[k].e).toFixed(3), fore: +D[k].e.distanceTo(D[k].w).toFixed(3) }); return { R: { ...f('R', a.wR), drawn: dr('R') }, L: { ...f('L', a.wL), drawn: dr('L') } }; },
       // 검사용: 그린 소매의 굵기(m). 소매 형상의 단면에서 축을 지나는 가장 긴 폭(주름 포함)을 길이 방향 자리마다 잰다. 팔꿈치 공의 지름도 함께

@@ -1266,7 +1266,7 @@ async function main() {
       r.map((x) => `${x.name} ${x.ratio.toFixed(2)}배(띠 ${x.iN}개/${(x.aN * 0.0625).toFixed(0)} m², 그 밖 ${x.iF}개/${(x.aF * 0.0625).toFixed(0)} m², 종류 ${JSON.stringify(x.kinds)})`).join(' / '));
   }
   if (process.env.CHECK_ONLY === 'wear') { await wearChecks(); return; }
-  // (소1) 설정의 전체 소리 크기(2026-11-29, 외부 플레이어 피드백 '소리 조절 설정이 필요하다', SPEC 설정 목록에 사용자 승인으로 더함).
+  // (음5) 설정의 전체 소리 크기(2026-11-29, 외부 플레이어 피드백 '소리 조절 설정이 필요하다', SPEC 설정 목록에 사용자 승인으로 더함).
   //  설정 화면에 소리 크기 줄이 있고, 바꾸면 마이크 체인 뒤의 마지막 이득이 그 값의 제곱(25% → 0.0625, 귀에 고르게 들리는 눈금)이 되며,
   //  다시 열어도 저장한 값이 남는다. 저장한 값이 없으면 100%, 이득 1이라 이전 소리와 같다(npm run audio와 (음1)~(음4)는 그대로).
   //  이득은 마이크 체인(찌그러짐, 자동 이득) 뒤에 둔다. 소리 크기를 줄여도 가까운 총성이 찌그러지는 정도는 같다(듣는 쪽 음량이다).
@@ -1312,7 +1312,7 @@ async function main() {
       try { if (g) await g.page.evaluate((v) => { if (v === null) localStorage.removeItem('bc-settings'); else localStorage.setItem('bc-settings', v); }, prev); } catch (e) {}
       try { await g?.page.close(); } catch (e) {}
     }
-    rec('(소1) 설정의 소리 크기가 마지막 이득을 바꾸고 저장된다(25% → 0.0625, 0% → 0, 다시 열어 60% → 0.36, 저장 없으면 100% → 1)', ok, notes.join(' / '));
+    rec('(음5) 설정의 소리 크기가 마지막 이득을 바꾸고 저장된다(25% → 0.0625, 0% → 0, 다시 열어 60% → 0.36, 저장 없으면 100% → 1)', ok, notes.join(' / '));
   }
   if (process.env.CHECK_ONLY === 'volume') { await volumeChecks(); return; }
   if (process.env.CHECK_ONLY === 'guard') { await guardChecks(); return; }
@@ -1325,6 +1325,38 @@ async function main() {
   if (process.env.CHECK_ONLY === 'layout') { await layoutChecks(); return; }
   if (process.env.CHECK_ONLY === 'arms') { await armChecks(); return; }
   if (process.env.CHECK_ONLY === 'grip') { await gripChecks(); return; }
+  // (자1) 팔뚝이 총을 따라 앞으로 뻗는다(파지법 묶음, 2026-11-29. 외부 플레이어 피드백 '총기 파지법이 아직도 어색하고 이상하다', 사용자가 '손과 팔의 자세'로 좁힘).
+  //  그린 팔뚝(팔꿈치 → 손목, __bc.vmArms().drawn)과 총구 방향(__bc.vmBore())이 이루는 각을 잰다. 실제 사람은 받침손을 핸드가드에 두면 팔뚝이 총을 따라
+  //  앞 안쪽으로 뻗고(엄지 걸침 쥐기는 팔꿈치가 아래 또는 비스듬히 바깥 아래, docs/grip-research.md), 권총을 두 손으로 들면 두 팔뚝이 앞으로 모인다.
+  //  고치기 전에는 받침팔 팔뚝이 총과 거의 직각(77~90°)으로, 화면 아래 몸 앞의 가상 어깨에서 나와 총 밑을 가로질렀다.
+  //  기준: 소총 받침팔(왼팔)은 낮춤·쏘기·조준 모두 55° 이하, 권총 두 팔은 쏘기·조준에서 45° 이하. 소총 쥐는 팔(오른팔)은 손잡이 밑에서 올라오므로 재기만 한다.
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=posture 이면 이 검사만 돈다
+  async function postureChecks() {
+    const CASES = [['소총 낮춤', 'rifle', 0, false], ['소총 쏘기', 'rifle', 1, false], ['소총 조준', 'rifle', 1, true], ['권총 쏘기', 'pistol', 1, false], ['권총 조준', 'pistol', 1, true]];
+    const ang = (e, w, b) => { const f = [w[0] - e[0], w[1] - e[1], w[2] - e[2]], n = Math.hypot(...f) * Math.hypot(...b); return Math.acos(Math.max(-1, Math.min(1, (f[0] * b[0] + f[1] * b[1] + f[2] * b[2]) / n))) * 180 / Math.PI; };
+    const rows = [], bad = [];
+    for (const [name, wpn, alert, ads] of CASES) {
+      for (const view of [0, 7]) {
+        const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}`); const P = g.page; await clickStart(P);
+        const step = (k) => P.evaluate((n) => window.__bc.step(n), k);
+        if (wpn === 'pistol') { await P.keyboard.down('Digit2'); await step(2); await P.keyboard.up('Digit2'); }
+        await P.evaluate((a) => window.__bc.vmTune(a), { alert, carry: 0 });
+        if (ads) await P.mouse.down({ button: 'right' });
+        await step(156);
+        const [A, B] = await P.evaluate(() => [window.__bc.vmArms(), window.__bc.vmBore ? window.__bc.vmBore() : null]);
+        if (ads) await P.mouse.up({ button: 'right' });
+        extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close();
+        if (!A || !B) { bad.push(`${name} 시점${view} 측정 못 함`); continue; }
+        const aL = ang(A.L.drawn.e, A.L.drawn.w, B), aR = ang(A.R.drawn.e, A.R.drawn.w, B);
+        const lim = wpn === 'rifle' ? 55 : 45;
+        rows.push(`${name}(시점${view}) 왼팔 ${aL.toFixed(0)}° 오른팔 ${aR.toFixed(0)}°`);
+        if (aL > lim) bad.push(`${name} 시점${view} 왼팔 ${aL.toFixed(0)}°`);
+        if (wpn === 'pistol' && aR > lim) bad.push(`${name} 시점${view} 오른팔 ${aR.toFixed(0)}°`);
+      }
+    }
+    rec('(자1) 팔뚝이 총을 따라 앞으로 뻗는다(팔뚝과 총구 방향의 각: 소총 받침팔 55° 이하, 권총 두 팔 45° 이하)', !bad.length, rows.join(', ') + (bad.length ? ` / 넘음: ${bad.join('; ')}` : ''));
+  }
+  if (process.env.CHECK_ONLY === 'posture') { await postureChecks(); return; }
   if (process.env.CHECK_ONLY === 'surf') { await surfChecks(); return; }
   if (process.env.CHECK_ONLY === 'optic') { await opticChecks(); return; }
   if (process.env.CHECK_ONLY === 'sleeve') { await sleeveChecks(); return; }
@@ -1635,7 +1667,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await loadChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await loadChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

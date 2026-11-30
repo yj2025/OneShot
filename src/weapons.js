@@ -96,7 +96,7 @@ function sleeveField(rElbow, rWrist, seed, hem = false) {
     const hemC = hem ? (1 - 0.08 * wHem) * (1 - 0.28 * Math.max(ln(y, HEM + 0.003 / FORE_LEN, 0.0012), ln(y, 1 - 0.005 / FORE_LEN, 0.0012)) * (1 - tabW))
       * (1 - 0.25 * tabW * (1 - patch) * Math.max(0, 1 - Math.abs(tabW - 0.5) * 2)) * (1 - 0.3 * patch) : 1;
     return {
-      r, c: c * hemC, ringS, ringW: (ringAmp / 0.018), tw, twW: 0.35 + 0.65 * wMid, elbS, wE, pleatS, pleatW: wG * (1 - wHem), ds, sag, crest, patch, hem, hemW: wHem,
+      r, c: c * hemC, cFold: c, ringS, ringW: (ringAmp / 0.018), tw, twW: 0.35 + 0.65 * wMid, elbS, wE, pleatS, pleatW: wG * (1 - wHem), ds, sag, crest, patch, hem, hemW: wHem,
       hemD1: (y - (HEM + 0.003 / FORE_LEN)) * FORE_LEN, hemD2: (y - (1 - 0.005 / FORE_LEN)) * FORE_LEN,
     };
   };
@@ -104,11 +104,20 @@ function sleeveField(rElbow, rWrist, seed, hem = false) {
 function sleeveGeo(rElbow, rWrist, seed, hem = false) {
   const g = new THREE.CylinderGeometry(1, 1, 1, 120, 110, true); g.translate(0, 0.5, 0);
   const F = sleeveField(rElbow, rWrist, seed, hem);
-  const p = g.attributes.position, col = new Float32Array(p.count * 3);
+  const p = g.attributes.position, col = new Float32Array(p.count * 3), fold = new Float32Array(p.count), rest = new Float32Array(p.count);
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i), f = F(Math.atan2(z, x), y);
     p.setXYZ(i, x * f.r * 1.06, y, z * f.r * 0.94);
-    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = f.c;
+    fold[i] = f.cFold; rest[i] = f.c / f.cFold;
+  }
+  // 골의 그늘은 둘레 한 바퀴마다 평균 1로 맞춘다(파지법 묶음, 2026-11-29, 검사 (l)②). 마루와 골의 차이는 그대로 두고 둘레의 평균만 1로 되돌린다.
+  //  전에는 소매 전체의 평균만 1 근처였고, 손목 쪽 겹친 주름이 깊은 띠는 둘레 평균이 1보다 어두웠다. 팔뚝을 총 방향으로 돌린 뒤(alongGun)
+  //  화면에 남는 소매가 그 손목 쪽 띠라서, 가까운 바닥과 마당 시점의 소매 실효 반사율이 재질 표의 0.73·0.79배로 떨어졌다(기준 0.75~1.25).
+  //  끝단의 두 겹 단, 박음질 줄, 탭과 벨크로 판의 그늘(재질이 다른 자리)은 이 맞춤 밖에 두어 그대로 곱한다
+  const ROW = 121;   // CylinderGeometry(…, 120, 110): 한 둘레의 꼭짓점 수(120 + 이음매 1)
+  for (let r0 = 0; r0 < p.count; r0 += ROW) {
+    let m = 0; for (let i = r0; i < r0 + ROW; i++) m += fold[i]; m /= ROW;
+    for (let i = r0; i < r0 + ROW; i++) col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = (fold[i] / m) * rest[i];
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
@@ -603,6 +612,39 @@ function limitWrist(f, wrist, axis, sag = 1) {
   const d = dirAt(t), e = wrist.clone().addScaledVector(d, FORE);
   return { ...f, elbow: e, shoulder: e.clone().add(f.shoulder.clone().sub(e).normalize().multiplyScalar(UPPER)), bend: Math.acos(Math.max(-1, Math.min(1, d.dot(axis)))) * 180 / Math.PI };
 }
+// 팔뚝을 총 방향으로(파지법 묶음, 2026-11-29, 검사 (자1)): 위 풀이(가상 어깨 + 손목 한계)는 팔꿈치를 화면 아래 바깥의 기준점 쪽에 두어,
+//  받침팔 팔뚝이 총과 78~102°(거의 직각)로 총 밑을 가로질렀고 권총 두 팔은 50~57°로 위로 꺾여 올라왔다(외부 플레이어 '파지법이 어색하다').
+//  실제 사람은 받침손을 핸드가드에 두면 팔뚝이 총을 따라 앞 안쪽으로 뻗고, 권총을 두 손으로 들면 두 팔뚝이 앞으로 모인다(docs/grip-research.md).
+//  손목에서 본 팔꿈치 방향을 총구 반대쪽(뒤)을 축으로 한 원뿔(반각 max) 둘레의 방향으로 돌린다. 둘레 96방향 가운데 '팔꿈치는 손목 2 cm 아래',
+//  '팔뚝 축이 렌즈에 LENS_CLEAR(처음부터 더 가까우면 그 거리)보다 다가가지 않음'을 지키는 방향만 보고, '지금 방향과의 내적 + K × 팔뚝 축의 렌즈 거리'가
+//  가장 큰 방향을 고른다. 렌즈 거리 항이 없으면 팔뚝이 렌즈 앞을 지나 화면을 덮는 굵은 덩어리로 보였다(중간 A/B 130).
+//  w: 손이 총을 쥔 정도(재장전으로 탄창을 쥐거나 파쿠르로 짚으면 0). 위팔은 새 팔꿈치에서 원래 어깨 쪽으로 같은 길이로 잇는다. 반환값 along: 돌린 뒤의 각(°)
+const ALONG = { K: 6, rifle: { L: 52 * Math.PI / 180 }, pistol: { L: 44 * Math.PI / 180, R: 44 * Math.PI / 180 } };
+function alongGun(f, wrist, bore, max, w) {
+  const back = bore.clone().negate().normalize(), f0 = f.elbow.clone().sub(wrist).normalize();
+  const beta = Math.acos(Math.max(-1, Math.min(1, f0.dot(back))));
+  const out = { ...f, along: beta * 180 / Math.PI };
+  if (!(max > 0) || w <= 0 || beta <= max) return out;
+  // 원뿔 둘레에서 지금 방향에 가장 가까운 방향을 고르되, 손목보다 낮던 팔꿈치는 2 cm 넘게 낮은 채로 두고(낮춤에서 총구가 아래를 향해도
+  //  팔꿈치는 갈비뼈 쪽 아래에 있다. 검사 (p)②, (받3)) 팔뚝 축이 렌즈에 다가가지 않는 방향만 쓴다
+  const low0 = f.elbow.y < wrist.y - 0.02, clear0 = Math.min(LENS_CLEAR, segToLens(wrist, f.elbow));
+  const u = new THREE.Vector3(1, 0, 0); if (Math.abs(back.x) > 0.9) u.set(0, 1, 0);
+  u.addScaledVector(back, -u.dot(back)).normalize();
+  const v = new THREE.Vector3().crossVectors(back, u);
+  let best = null, bd = -2;
+  for (let i = 0; i < 96; i++) {
+    const th = (i / 96) * Math.PI * 2;
+    const d = back.clone().multiplyScalar(Math.cos(max)).addScaledVector(u, Math.sin(max) * Math.cos(th)).addScaledVector(v, Math.sin(max) * Math.sin(th));
+    const e = wrist.clone().addScaledVector(d, FORE);
+    if (low0 && e.y > wrist.y - 0.02) continue;
+    if (segToLens(wrist, e) < clear0 - 1e-4) continue;
+    const s = d.dot(f0) + (ALONG.K || 0) * segToLens(wrist, e); if (s > bd) { bd = s; best = d; }
+  }
+  if (!best) return out;
+  const q = new THREE.Quaternion().setFromUnitVectors(f0, best), d = f0.clone().applyQuaternion(new THREE.Quaternion().slerp(q, Math.min(1, w)));
+  const e = wrist.clone().addScaledVector(d, FORE);
+  return { ...f, elbow: e, shoulder: e.clone().add(f.shoulder.clone().sub(e).normalize().multiplyScalar(UPPER)), along: Math.acos(Math.max(-1, Math.min(1, d.dot(back)))) * 180 / Math.PI };
+}
 class Spring {
   constructor(k = 120, d = 14) { this.k = k; this.d = d; this.x = V(0, 0, 0); this.v = V(0, 0, 0); }
   step(dt, target = V(0, 0, 0)) {
@@ -1034,8 +1076,15 @@ export class Viewmodel {
     // 손목 한계(limitWrist): 장갑 축(손바닥 → 소맷부리, 카메라 기준)을 보고 팔꿈치를 돌린다
     const rootQi = rootQ.clone().invert();
     const handAxis = (h, c) => h.localToWorld(V(0, 0, c + 0.1)).sub(h.localToWorld(V(0, 0, c))).applyQuaternion(rootQi).normalize();
-    const fR = limitWrist(solveBlended(aR, wcR, EB.R, EB.R, BD.R), wcR, handAxis(this.handR, 0.042));
-    const fL = limitWrist(solveBlended(aL, wcL, ancL, poleL, BD.L), wcL, handAxis(this.handL, this.cuffL ?? 0.042), 1 - this.plantW);
+    const fR0 = limitWrist(solveBlended(aR, wcR, EB.R, EB.R, BD.R), wcR, handAxis(this.handR, 0.042));
+    const fL0 = limitWrist(solveBlended(aL, wcL, ancL, poleL, BD.L), wcL, handAxis(this.handL, this.cuffL ?? 0.042), 1 - this.plantW);
+    // 팔뚝을 총 방향으로(alongGun). 총구 방향은 카메라(root) 기준. 왼손은 재장전으로 탄창을 쥐거나 짚는 만큼 풀린다
+    const boreC = V(0, 0, -1).applyQuaternion(this.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(mdl.group.getWorldQuaternion(new THREE.Quaternion())));
+    const AG = T.along === false ? {} : (ALONG[this.current] || {}), holdL = (1 - this.plantW) * (rl.handL ? 1 - (rl.handW ?? 1) : 1);
+    //  권총 낮춤은 총구가 아래 앞을 향해, 팔뚝이 그 방향을 따르면 두 팔뚝이 화면 아래를 가로로 덮었다(살펴보기 new1). 든 정도(쏘기·조준)만큼만 건다
+    const upK = this.current === 'pistol' ? Math.max(smooth01(this.alert), this.ads) : 1;
+    const fR = alongGun(fR0, wcR, boreC, AG.R, upK), fL = alongGun(fL0, wcL, boreC, AG.L, holdL * upK);
+    this.alongNow = [fR.along, fL.along];
     this.wristBend = [fR.bend, fL.bend];
     const elbowR = toW(fR.elbow.clone()), elbowL = toW(fL.elbow.clone());
     aimCuff(this.handR, this.hR.sk, elbowR); aimCuff(this.handL, this.hL.sk, elbowL);
