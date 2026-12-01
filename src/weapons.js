@@ -366,6 +366,12 @@ function buildRifle(M) {
         //  장갑 소맷부리(손 축을 따라 7 cm)가 뒤 위로 솟아, 가늠자로 볼 때 조준선(총열 축 위 69 mm)을 가렸다(조준경 빼기와 가늠자 묶음, 2026-11-25)
         L: { back: V(-0.78, 0.62, 0.0), dir: swivelOn() ? swivelDir(V(-0.78, 0.62, 0.0), V(0.1, -0.45, -0.89), SUPPORT_SWIVEL) : V(0.1, -0.45, -0.89), palm: V(-0.032, 0.09, -0.245), boxes: [hg], reload: { back: V(-0.85, -0.38, 0.05), dir: V(0.62, -0.32, -0.6) },
           ads: { back: V(-0.78, 0.62, 0.0), dir: V(0.1, -0.1, -0.99) },
+          // fire: 견착(경계)과 조준에서 쥐는 자리(견착 파지법 묶음, 2026-12-01. 사용자 피드백 '왼손이 총열 덮개로 오거나 사진 3처럼'). 팔을 뻗어 덮개 뒤끝에서
+          //  10 cm 앞(뒤끝 자리보다 8.5 cm 앞)의 왼쪽 옆을 같은 손 방향으로 쥔다. 낮춤·달리기·재장전 시작은 위 palm(덮개 뒤끝)이다. 낮춘 자세는 총이 몸에서 멀어
+          //  앞 자리가 팔 밖(0.72 m)이라 자리 하나로는 둘 다 맞출 수 없었다. 두 자리는 총 자세와 같은 무게로 섞는다(update).
+          //  처음에는 덮개 옆 아래쪽(높이 0.05)을 쥐게 했는데, 가슴 카메라가 총보다 위에서 내려다보므로 장갑이 덮개에 가려 화면의 0.14%만 남았다((받4) 미달).
+          //  조준(ads)에도 이 자리를 쓰게 했더니 팔꿈치가 화면 왼쪽 아래로 들어와 소매 주름이 겹친 덩어리로 보였다(A/B 133의 17-aim-yard, 기준선 승). 조준은 뒤끝 자리 그대로다
+          fire: { palm: V(-0.032, 0.09, -0.33) },
           start: { f: [[0.05, -0.08, 0.05, 0.03], [0.05, -0.02, 0.05, 0.03], [0.05, 0.04, 0.05, 0.03], [0.05, 0.1, 0.05, 0.03]], t: [0.0, 0.6, 0.0, 0.0, 0.0] } },
       };
     })(),
@@ -437,11 +443,10 @@ function fitGrips(mdl) {
     const rq = G.reload ? new THREE.Quaternion().setFromRotationMatrix(wristFrame(G.reload.back, G.reload.dir, G.palm)) : q.clone();
     rq.premultiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), 0.5));
     out[side] = { m, pose, q, rq, p: new THREE.Vector3().setFromMatrixPosition(m), palm: G.palm.clone() };
-    // 견착 조준용 쥐기(있으면): 같은 손바닥 자리에서 손 방향만 바꿔 다시 오므린다
-    if (G.ads) {
-      const ma = wristFrame(G.ads.back, G.ads.dir, G.palm);
-      out[side].ads = { pose: fitGrasp(makeSkeleton(side === 'R' ? 1 : -1), ma, G.boxes, G.start, { fingers: G.per }), q: new THREE.Quaternion().setFromRotationMatrix(ma), p: new THREE.Vector3().setFromMatrixPosition(ma) };
-    }
+    // 자세별 쥐기(있으면): 그 자리와 손 방향에서 손가락을 다시 오므린다. fire는 견착(경계) 자리, ads는 조준(손 방향을 바꾸고 자리는 ads.palm 또는 palm)
+    const fitAt = (back, dir, palm) => { const mm = wristFrame(back, dir, palm); return { pose: fitGrasp(makeSkeleton(side === 'R' ? 1 : -1), mm, G.boxes, G.start, { fingers: G.per }), q: new THREE.Quaternion().setFromRotationMatrix(mm), p: new THREE.Vector3().setFromMatrixPosition(mm), palm: palm.clone() }; };
+    if (G.fire) out[side].fire = fitAt(G.fire.back || G.back, G.fire.dir || G.dir, G.fire.palm || G.palm);
+    if (G.ads) out[side].ads = fitAt(G.ads.back, G.ads.dir, G.ads.palm || G.palm);
   }
   return out;
 }
@@ -486,7 +491,11 @@ const BEND = { R: V(0.3, -0.12, -0.05), L: V(-0.3, -0.12, -0.05) };
 const POSES = {
   rifle: {
     low: { b: V(0.17, -0.08, 0.075), r: V(-0.45, -0.01, 0.14) },
-    fire: { b: V(0.155, -0.12, 0.03), r: V(0.01, 0.015, 0.06) },
+    // 쏘기(견착한 경계): 개머리판 끝을 어깨 주머니 쪽으로 붙이고(z 0.03 → 0.075) 가운데로 조금(x 0.155 → 0.12) 옮겼다(견착 파지법 묶음, 2026-12-01).
+    //  받침손이 덮개 앞쪽(grip.L.fire)을 쥐어도 왼쪽 어깨에서 0.65 m 안에 들게 하려는 것이다. 더 가운데(x 0.06)로 옮기면 조준경 대물렌즈가 렌즈 앞 가운데를 덮었다
+    //  탄은 총구 축으로 나가므로, 옮긴 만큼 좌우 각(r.y)을 0.015 → 0.0116으로 줄여 총구 축이 카메라 중앙선과 만나는 거리를 예전(개머리판에서 약 10 m)대로 두었다
+    //  (2026-12-02. 각을 그대로 두면 만나는 거리가 8 m로 당겨져 (성1)의 5 m 봇에 맞던 둘째 탄이 빗나갔다)
+    fire: { b: V(0.12, -0.12, 0.075), r: V(0.01, 0.0116, 0.06) },
     sprint: { p: V(0.05, -0.235, -0.3), r: V(-0.5, 0.6, 0.5) },
     handle: { p: V(0.03, -0.12, -0.31), r: V(0.15, 0.45, -1.0) },
     stow: { p: V(0.252, -0.372, -0.34), r: V(-1.0, -0.5, 0.56) },
@@ -784,11 +793,13 @@ export class Viewmodel {
     this.droppedMags = [];
   }
   // 살펴보기용(왼손 파지법 묶음, 2026-11-24): 소총 받침손의 쥐는 자리(back, dir, palm, 엄지 시작값 t)와 왼팔꿈치 기준점(elbow, bend)을 바꿔 다시 맞춘다. null이면 원래대로
+  //  firePalm은 견착 자리(견착 파지법 묶음, 2026-12-01)
   tuneGrip(o) {
     const mdl = this.models.rifle, G = mdl.grip.L;
-    if (!this.gripOrig) this.gripOrig = { back: G.back.clone(), dir: G.dir.clone(), palm: G.palm.clone(), t: G.start.t.slice(), f: G.start.f.map((r) => r.slice()), elbow: POSES.rifle.elbow.L.clone() };
+    if (!this.gripOrig) this.gripOrig = { back: G.back.clone(), dir: G.dir.clone(), palm: G.palm.clone(), firePalm: G.fire?.palm.clone(), t: G.start.t.slice(), f: G.start.f.map((r) => r.slice()), elbow: POSES.rifle.elbow.L.clone() };
     const O = this.gripOrig, v = (a, d) => (a ? V(...a) : d.clone());
     G.back = v(o?.back, O.back); G.dir = v(o?.dir, O.dir); G.palm = v(o?.palm, O.palm);
+    if (G.fire) G.fire.palm = v(o?.firePalm, O.firePalm);
     G.start = { f: o?.f || O.f.map((r) => r.slice()), t: o?.t || O.t.slice() };
     POSES.rifle.elbow.L.copy(v(o?.elbow, O.elbow));
     if (o?.bend) POSES.rifle.bend = { R: BEND.R.clone(), L: V(...o.bend) }; else delete POSES.rifle.bend;
@@ -887,7 +898,10 @@ export class Viewmodel {
         R.outDone = true; mdl.mag.visible = false; this.events.push({ type: 'magOut', weapon: this.current });
         this.dropMag(mdl);
       }
-      const lh = mdl.grips.L.palm.clone();
+      // 탄창을 가지러 떠나는 자리는 지금 쥔 자리다(낮춤·견착·조준 자리를 지난 프레임의 무게로 섞은 점, 아래 '왼손'과 같은 순서)
+      const GL = mdl.grips.L, lh = GL.palm.clone();
+      if (GL.fire) lh.lerp(GL.fire.palm, this.fireW || 0);
+      if (GL.ads && this.ads > 0.001) lh.lerp(GL.ads.palm, smooth01(this.ads));
       // 탄창 주머니는 몸(가슴 장비) 왼쪽 아래에 붙어 있다. 총을 돌려 들어도 주머니는 몸에 있으므로 몸 기준 자리를 총 기준으로 옮긴다(지난 프레임의 자세로)
       const pouch = this.gunHolder.worldToLocal(this.root.localToWorld(V(-0.09, -0.34, -0.06)));
       const magWell = mdl.magPos.clone().add(V(0, -0.1, 0)), seated = magWell.clone().add(V(0, 0.06, 0));
@@ -1031,6 +1045,9 @@ export class Viewmodel {
     setPose(this.hR.sk, gr.R.pose);
     // 왼손: 쥔 자리 → (재장전) 탄창을 쥔 손바닥이 rl.handL로 간다 → (파쿠르) 장애물 윗면 모서리를 짚는다(월드에 고정)
     let lp = gr.L.p.clone(), lq = gr.L.q.clone(), lpose = gr.L.pose;
+    // 견착하면 받침손이 덮개 앞쪽 자리로 미끄러져 나가고, 내리거나 달리면 뒤끝 자리로 물린다(총을 올리는 0.12~0.17초, 내리는 1초 남짓 동안)
+    this.fireW = gr.L.fire ? smooth01(this.alert) * (1 - this.sprint) : 0;
+    if (this.fireW > 0.001) { const w = this.fireW; lp.lerp(gr.L.fire.p, w); lq.slerp(gr.L.fire.q, w); lpose = lerpPose(lpose, gr.L.fire.pose, w); }
     if (gr.L.ads && this.ads > 0.001) { const w = smooth01(this.ads); lp.lerp(gr.L.ads.p, w); lq.slerp(gr.L.ads.q, w); lpose = lerpPose(lpose, gr.L.ads.pose, w); }
     if (rl.handL) {
       const w = rl.handW ?? 1;

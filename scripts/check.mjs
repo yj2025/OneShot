@@ -396,6 +396,38 @@ async function main() {
     }
     rec('(받4) 소총 받침손 장갑이 가슴 카메라에서 보인다(여섯 장면 모두 0.15% 이상)', glove.every((r) => r.pct >= 0.15),
       `기본 빌드(돌림 켬): ${glove.map((r) => `${r.name} ${r.pct.toFixed(3)}%`).join(', ')} / 돌림 끔(window.__gripOpt, 재기만 함): ${gloveOff.map((r) => `${r.name} ${r.pct.toFixed(3)}%`).join(', ')}`);
+    // (받5) 견착한 경계 자세에서 받침손이 총열 덮개를 쥔다(견착 파지법 묶음, 2026-12-01. 사용자 피드백 '줌 없이 견착해 쏘려 할 때 왼손이 총열 덮개로 오거나
+    //  사진 3처럼 잡는 게 자연스럽다', 사진 3은 받침손이 덮개 앞쪽 밑을 쥐고 팔뚝이 화면 왼쪽 아래 모서리에서 들어온다). 이전 빌드는 모든 자세에서
+    //  손바닥이 덮개 뒤끝(z −0.23)에서 1.5 cm 앞, 탄창 삽입구 바로 앞을 쥐었다. 소총 쏘기 세 장면(시점 7·0·3, 경계 1)에서
+    //   ① 손바닥 가운데(__bc.vmHands()의 왼손, 총 좌표)가 덮개 뒤끝에서 6 cm 넘게 앞(z −0.29 이하)이고 덮개 앞끝(z −0.54)보다 4 cm 넘게 뒤(z −0.50 이상)다
+    //   ② 그린 받침팔의 팔꿈치가 손목보다 왼쪽으로 8 cm, 아래로 8 cm 넘게 떨어져 있다(팔뚝이 화면 왼쪽 아래에서 들어온다)
+    //  사용자가 괜찮다고 한 달리기 자세와 낮춤 자세는 바꾸지 않는다: ③ 달리기(W+Shift 2초, 시점 0)와 낮춤(시점 0·2)에서 손바닥이 덮개 뒤끝 4 cm 안(z −0.27 이상)이다
+    //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md)
+    const b5 = [], fireZ = [], restZ = [], elb = [];
+    for (const [name, view, alert, sprint] of [['쏘기 방', 7, 1, 0], ['쏘기 마당', 0, 1, 0], ['쏘기 홀', 3, 1, 0], ['낮춤 마당', 0, 0, 0], ['낮춤 복도', 2, 0, 0], ['달리기 마당', 0, 0, 1]]) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}`), Q = g.page; await clickStart(Q);
+      const stepQ = (k) => Q.evaluate((m) => window.__bc.step(m), k);
+      await Q.evaluate((a) => window.__bc.vmTune({ alert: a, carry: 0 }), alert);
+      if (sprint) { await Q.keyboard.down('KeyW'); await Q.keyboard.down('ShiftLeft'); await stepQ(120); }
+      else await stepQ(180);
+      const h = await Q.evaluate(() => (window.__bc.vmHands ? window.__bc.vmHands() : null));
+      const a = await Q.evaluate(() => window.__bc.vmArms());
+      if (sprint) { await Q.keyboard.up('ShiftLeft'); await Q.keyboard.up('KeyW'); }
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
+      if (!h || h.weapon !== 'rifle') { b5.push(`${name} 손 자세를 읽지 못함`); continue; }
+      const z = h.L.palm[2];
+      if (alert) {
+        fireZ.push(z);
+        if (z > -0.29 || z < -0.5) b5.push(`${name} 손바닥 z ${z}`);
+        const d = a.L.drawn, dx = +(d.e[0] - d.w[0]).toFixed(3), dy = +(d.e[1] - d.w[1]).toFixed(3); elb.push(`${name} ${dx},${dy}`);
+        if (dx > -0.08 || dy > -0.08) b5.push(`${name} 팔꿈치−손목 x ${dx} y ${dy}`);
+      } else {
+        restZ.push(z);
+        if (z < -0.27) b5.push(`${name} 손바닥 z ${z}(덮개 뒤끝 4 cm 밖)`);
+      }
+    }
+    rec('(받5) 견착한 경계 자세에서 받침손이 총열 덮개를 쥔다(낮춤과 달리기는 그대로)', !b5.length,
+      `쏘기 손바닥 z ${rg(fireZ)}(−0.29 이하), 팔꿈치−손목 ${elb.join('; ')}, 낮춤·달리기 손바닥 z ${rg(restZ)}(−0.27 이상)${b5.length ? ` 벗어남: ${b5.slice(0, 4).join('; ')}` : ''}`);
   }
   // (표1) 소매와 장갑의 표면 결이 최종 화면의 중간 띠에 남는다(장갑과 소매 표면 묶음, 2026-11-28). A/B 117~119의 판정자와 critic 65 셋이
   //  '소매와 장갑에 천의 결, 봉제선, 마모, 손가락 마디가 없어 점토처럼 읽힌다'를 공통 격차로 들었다. 잰 원인: 화면에서 4~16화소(렌즈 0.4 m에서 3~12 mm)의
