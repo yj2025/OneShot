@@ -5,6 +5,19 @@ import { planParkour, buildParkourPath } from './parkour.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
+// 걸음 종류 표(Ctrl 천천히 걷기 묶음, 2026-12-02): 걸음 한 종류의 속도(m/s), 보폭(m), 걸음마다의 화면 충격, 장비가 스칠 확률, 봇이 듣는 거리(m)를 한 줄에 둔다.
+//  발소리와 장비 스침의 크기는 audio.js MIX.step·MIX.rustle의 같은 이름 칸이다. 앉기는 종류에 곱한다(속도 1 − 0.45c, 보폭 −0.12c, 발소리 1 − 0.5c,
+//  봇이 듣는 거리는 반 넘게 앉으면 CROUCH_HEAR배). 걷기·달리기 줄은 표를 만들기 전과 같은 값이다.
+//  전에는 이 값들이 이 파일(속도, 보폭, 충격)과 main.js(발소리, 장비 스침, 봇이 듣는 거리)에 종류별 숫자로 흩어져 있어, 걸음을 하나 더하려면 여섯 곳을 고쳐야 했다
+export const GAIT = {
+  walk: { speed: 2.75, stride: 0.66, kick: 0.8, rustleP: 0.55, hear: 4.5 },
+  // 천천히(Ctrl을 누를 때마다 켜고 끈다): 걷기의 0.64배 빠르기로 발을 짧게 딛는다. 발소리는 0.3배, 장비는 덜 자주 작게 스친다.
+  //  봇은 2 m 안에서만 듣는다(서서 걷는 앉기 걸음과 같은 거리)
+  slow: { speed: 1.75, stride: 0.55, kick: 0.45, rustleP: 0.3, hear: 2.0 },
+  sprint: { speed: 5.0, stride: 0.95, kick: 1.6, rustleP: 0.9, hear: 10 },
+};
+export const CROUCH_HEAR = 2 / 4.5;
+
 class Spring3 {
   constructor(k, d) { this.k = k; this.d = d; this.x = V(0, 0, 0); this.v = V(0, 0, 0); }
   step(dt) {
@@ -20,7 +33,7 @@ export class Player {
     this.pos = V(0, 0, 24); this.vel = V(0, 0, 0);
     this.aimYaw = 0; this.aimPitch = 0;
     this.bodyYaw = 0; this.camPitch = 0;
-    this.crouch = 0; this.sprinting = false;
+    this.crouch = 0; this.sprinting = false; this.slowToggle = false; this.gaitName = 'walk';
     this.hp = 100; this.alive = true;
     this.stepPhase = 0; this.stepDist = 0; this.nextStepLen = 0.72;
     // 걸음마다 다른 몸통 움직임의 크기(위아래 출렁임, 옆 흔들림, 몸통 돌림, 끄덕임). 발을 디딜 때 새로 정한다(2단계 ④)
@@ -52,7 +65,7 @@ export class Player {
     this.vel.set(0, 0, 0);
     this.aimYaw = this.bodyYaw = this.lastYaw = yaw;
     this.aimPitch = pitch; this.camPitch = pitch * 0.7; this.lastPitch = this.camPitch;
-    this.hp = 100; this.alive = true; this.deathT = 0; this.crouch = 0;
+    this.hp = 100; this.alive = true; this.deathT = 0; this.crouch = 0; this.slowToggle = false; this.gaitName = 'walk';
     this.camShake.x.set(0, 0, 0); this.camShake.v.set(0, 0, 0); this.camOffset.x.set(0, 0, 0); this.camOffset.v.set(0, 0, 0);
     this.eyeSmooth = this.pos.y; this.exertion = 0.1; this.wound = 0; this.press = 0;
     this.pk = null; this.eyeDip = 0; this.pkPitch = 0; this.pkRoll = 0; this.pkYaw = 0; this.pkHand = null; this.jumpBoost = 0; this.groundY = this.pos.y; this.vel.y = 0; this.onGround = true;
@@ -130,13 +143,20 @@ export class Player {
     this.camShake.step(dt); this.camOffset.step(dt); this.camRecoil.step(dt);
   }
 
-  // 걷기, 달리기, 앉기, 점프, 충돌, 걸음
+  // 걸음 사건: 걸음 종류(GAIT의 줄 이름)와 봇이 듣는 거리를 싣는다. main.js는 이 값으로 발소리, 장비 스침, 봇의 듣기를 그대로 처리한다
+  stepEvent(mat, speed, gait = this.gaitName, crouch = this.crouch) {
+    return { type: 'step', mat, speed, gait, sprint: gait === 'sprint', crouch, hear: GAIT[gait].hear * (crouch > 0.5 ? CROUCH_HEAR : 1) };
+  }
+
+  // 걷기, 천천히 걷기, 달리기, 앉기, 점프, 충돌, 걸음
   move(dt, t, input, settings, weapon) {
     const L = this.level;
     // 이동
     const fwd = (input.key('KeyW') ? 1 : 0) - (input.key('KeyS') ? 1 : 0);
     const side = (input.key('KeyD') ? 1 : 0) - (input.key('KeyA') ? 1 : 0);
     if (input.pressed('KeyC')) this.crouchToggle = !this.crouchToggle;
+    // 천천히 걷기: Ctrl을 누를 때마다 켜고 끈다. 누르고 있는 동안만 켜는 방식은 쓰지 않는다(Ctrl을 누른 채 W를 누르면 Chrome·Edge가 탭을 닫는다)
+    if (input.pressed('ControlLeft') || input.pressed('ControlRight')) this.slowToggle = !this.slowToggle;
     const wantSprint = input.key('ShiftLeft') || input.key('ShiftRight');
     // 달리기를 막는 것은 '조준하려는 의도'(우클릭을 누르고 있음)다. weapon.ads는 0을 향해 지수로 다가가기만 해서
     // 놓은 뒤에도 정확히 0이 되지 않는다. 그 값을 참/거짓 조건(!weapon.ads)으로 쓰면 조준 한 번 뒤 1분 넘게 달리기가 막혔다
@@ -151,9 +171,12 @@ export class Player {
       if (this.crouchToggle || this.crouch > 0.4) this.crouchToggle = false;
       else if (this.onGround && this.jumpCD <= 0) this.jump();
     }
-    if (this.sprinting) this.crouchToggle = false;
+    // 달리기는 앉기와 천천히 걷기를 끈다
+    if (this.sprinting) { this.crouchToggle = false; this.slowToggle = false; }
+    this.gaitName = this.sprinting ? 'sprint' : this.slowToggle ? 'slow' : 'walk';
+    const GT = GAIT[this.gaitName];
     this.crouch += ((this.crouchToggle ? 1 : 0) - this.crouch) * (1 - Math.exp(-dt * 8));
-    const speed = this.sprinting ? 5.0 : (2.75 * (1 - this.crouch * 0.45) * (1 - weapon.ads * 0.3));
+    const speed = this.sprinting ? GT.speed : (GT.speed * (1 - this.crouch * 0.45) * (1 - weapon.ads * 0.3));
     const sy = Math.sin(this.bodyYaw), cy = Math.cos(this.bodyYaw);
     const wish = V(-sy * fwd + cy * side, 0, -cy * fwd - sy * side);
     if (wish.lengthSq() > 1) wish.normalize();
@@ -203,13 +226,13 @@ export class Player {
       if (this.stepDist >= this.nextStepLen) {
         this.stepDist -= this.nextStepLen;
         this.footIndex = (this.footIndex || 0) + 1;
-        const base = this.sprinting ? 0.95 : 0.66 - this.crouch * 0.12;
+        const base = this.sprinting ? GT.stride : GT.stride - this.crouch * 0.12;
         { const r = this.rng; this.gait = { v: 0.75 + r() * 0.5, l: 0.7 + r() * 0.6, yaw: 0.65 + r() * 0.7, nod: 0.6 + r() * 0.8 }; }
         this.nextStepLen = base * (0.9 + this.rng() * 0.2);
         const mat = L.floorMaterial(this.pos.x, this.pos.y, this.pos.z);
-        this.events.push({ type: 'step', mat, speed: hs, sprint: this.sprinting, crouch: this.crouch });
+        this.events.push(this.stepEvent(mat, hs));
         // 걸음마다 다른 충격
-        const k = (this.sprinting ? 1.6 : 0.8) * settings.shake;
+        const k = GT.kick * settings.shake;
         this.camShake.v.add(V((0.15 + this.rng() * 0.25) * k, (this.rng() - 0.5) * 0.3 * k, ((this.footIndex % 2) ? 1 : -1) * (0.25 + this.rng() * 0.2) * k));
       }
     } else { this.stepPhase = this.stepPhase * 0.9; }
@@ -283,7 +306,7 @@ export class Player {
         this.camOffset.v.add(V((r() - 0.5) * 0.3, (-0.4 - r() * 0.3) * g, 0));
         this.events.push({ type: 'vault', mat: P.mat, phase: e });
       } else if (e === 'land') this.land(Math.max(1.5, -this.vel.y, Math.sqrt(2 * 9.8 * Math.max(0, P.top - P.landY - 0.5))));
-      else if (e === 'stand') this.events.push({ type: 'step', mat: this.level.floorMaterial(this.pos.x, this.pos.y, this.pos.z), speed: 1, sprint: false, crouch: 0 });
+      else if (e === 'stand') this.events.push(this.stepEvent(this.level.floorMaterial(this.pos.x, this.pos.y, this.pos.z), 1, 'walk', 0));
     }
     if (k.t < path.T) return;
     // 끝: 탐색에서 확인한 자리에 정확히 선다. 들어오던 속도의 일부(경로 끝의 속도)로 이어 걷는다. 이동 키를 놓고 있으면 곧 선다

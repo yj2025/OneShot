@@ -880,6 +880,14 @@ async function main() {
           await P.keyboard.up('ShiftLeft'); await P.keyboard.up('KeyW'); await step(40);
           return [r > w * 1.6, `걷기 ${w.toFixed(2)}, 달리기 ${r.toFixed(2)} m/s`];
         },
+        // 천천히 걷기(2026-12-02): Ctrl 한 번에 느려지고 다시 누르면 돌아온다. 앞으로 걸은 만큼 뒤로 걸어 제자리로 온다
+        async slow() {
+          const speedW = async () => { await P.keyboard.down('KeyW'); await step(40); const v = (await st()).speed; await P.keyboard.up('KeyW'); await step(20); await hold('KeyS', 45); await step(20); return v; };
+          const w = await speedW(); await P.keyboard.press('ControlLeft'); await step(2);
+          const s = await speedW(); await P.keyboard.press('ControlLeft'); await step(2);
+          const b = await speedW();
+          return [s < w * 0.8 && b > w * 0.95, `걷기 ${w.toFixed(2)}, Ctrl 뒤 ${s.toFixed(2)}, 다시 Ctrl ${b.toFixed(2)} m/s`];
+        },
         async crouch() { const a = await st(); await P.keyboard.press('KeyC'); await step(50); const b = await st(); await P.keyboard.press('KeyC'); await step(50); const c = await st(); return [a.eye - b.eye > 0.2 && Math.abs(c.eye - a.eye) < 0.05, `카메라 높이 ${a.eye.toFixed(2)} → C ${b.eye.toFixed(2)} → C ${c.eye.toFixed(2)} m`]; },
         async jump() {
           let top0 = 0, top1 = 0;
@@ -933,6 +941,64 @@ async function main() {
     }
   }
   if (process.env.CHECK_ONLY === 'controls') { await controlsChecks(); return; }
+  // 2-13b. Ctrl 천천히 걷기(2026-12-02 사용자 지시 '더 천천히 걷기, W보다 조금 더 느리게, 발소리가 최소화'. 누를 때마다 켜고 끄며 달리기가 끈다)
+  //  (걸1) Ctrl을 한 번 누르면 W 걷기 속도가 보통 걷기의 0.55~0.8배, 다시 누르면 보통(0.95배 이상), 켠 채 Shift로 달리면 꺼진다(달리기를 멈춘 뒤 보통 걷기)
+  //  (걸2) 천천히 걷는 동안 걸음당 발소리 크기가 보통 걷기의 0.4배 이하, 장비 스치는 소리의 걸음당 크기도 0.5배 이하. 발소리는 그래도 난다
+  //  (걸3) 등을 돌리고 순찰하는 봇이 3 m 뒤에 있으면 보통 걷기는 듣고(조사하러 옴) 천천히 걷기는 못 듣는다
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2026-12-02). CHECK_ONLY=slow 이면 이 검사만 돈다
+  async function slowChecks() {
+    // 봇 넷은 플레이어 앞 8 m에 등을 돌린 채 멈춰 세운다(정지 봇은 발소리에 반응하지 않는다). (걸3)만 봇 하나를 뒤에 순찰 상태로 둔다
+    const FAR = '1,-3,8,3.14159,idle;2,0,8,3.14159,idle;3,3,8,3.14159,idle';
+    const open = async (bots) => { const g = await openGame(L.context, `test=1&clock=manual&seed=3&vp=0,16,0,0&bots=${bots}`); await clickStart(g.page); return g; };
+    const close = async (g) => { extraErrors.push(...g.errors); extraExternal.push(...g.external); await g.page.close(); };
+    const ctl = (P) => P.keyboard.press('ControlLeft');
+    // (걸1)(걸2): 앞으로 40걸음(0.67초) 걸어 속도를 읽고, 뒤로 걸어 제자리로 돌아온다
+    {
+      const g = await open('0,-6,8,3.14159,idle;' + FAR); const P = g.page;
+      const step = (n) => P.evaluate((k) => window.__bc.step(k), n);
+      const sp = () => P.evaluate(() => window.__bc.state().player.speed);
+      const back = async (n) => { await P.keyboard.down('KeyS'); await step(n); await P.keyboard.up('KeyS'); await step(30); };
+      const walk = async (n = 40) => { await P.keyboard.down('KeyW'); await step(n); const v = await sp(); await P.keyboard.up('KeyW'); await step(30); return v; };
+      // 소리: 앞으로 120걸음(2초) 걷는 동안 재생한 발소리(step_*)와 장비 스침(rustle)의 크기
+      const listen = async () => {
+        await P.evaluate(() => window.__bc.soundLog(true)); await P.keyboard.down('KeyW'); await step(120); await P.keyboard.up('KeyW'); await step(20);
+        const log = await P.evaluate(() => window.__bc.soundLog(false)), st = log.filter((e) => e.name.startsWith('step_')), ru = log.filter((e) => e.name === 'rustle');
+        return { n: st.length, step: st.length ? st.reduce((a, e) => a + e.gain, 0) / st.length : 0, rustle: st.length ? ru.reduce((a, e) => a + e.gain, 0) / st.length : 0 };
+      };
+      await step(30);
+      const w0 = await walk(); await back(53);
+      await ctl(P); await step(2);
+      const s1 = await walk(); await back(53);
+      const sl = await listen(); await back(150);
+      await ctl(P); await step(2);
+      const w1 = await walk(); await back(53);
+      const wl = await listen(); await back(150);
+      await ctl(P); await step(2);
+      await P.keyboard.down('KeyW'); await P.keyboard.down('ShiftLeft'); await step(40); const r = await sp(); await P.keyboard.up('ShiftLeft'); await step(40); const w2 = await sp(); await P.keyboard.up('KeyW'); await step(30);
+      await close(g);
+      const k = s1 / w0;
+      rec('(걸1) Ctrl을 누를 때마다 천천히 걷기를 켜고 끈다(W보다 느리게, 달리면 꺼진다)', k >= 0.55 && k <= 0.8 && w1 >= w0 * 0.95 && r > w0 * 1.6 && w2 >= w0 * 0.95,
+        `보통 ${w0.toFixed(2)} m/s, Ctrl 뒤 ${s1.toFixed(2)}(${k.toFixed(2)}배, 0.55~0.8), 다시 Ctrl ${w1.toFixed(2)}(${(w1 / w0).toFixed(2)}배), 켠 채 달리기 ${r.toFixed(2)} → Shift를 놓은 뒤 ${w2.toFixed(2)}(${(w2 / w0).toFixed(2)}배)`);
+      const ks = wl.step ? sl.step / wl.step : 1, kr = wl.rustle ? sl.rustle / wl.rustle : 1;
+      rec('(걸2) 천천히 걸으면 발소리와 장비 스치는 소리가 작다', sl.n > 0 && ks <= 0.4 && kr <= 0.5,
+        `걸음당 발소리 보통 ${wl.step.toFixed(3)}(2초에 ${wl.n}걸음), 천천히 ${sl.step.toFixed(3)}(${sl.n}걸음, ${ks.toFixed(2)}배, 0.4 이하), 걸음당 장비 스침 보통 ${wl.rustle.toFixed(3)}, 천천히 ${sl.rustle.toFixed(3)}(${kr.toFixed(2)}배, 0.5 이하)`);
+    }
+    // (걸3): 3 m 뒤에서 등을 돌리고 순찰하는 봇. 앞으로 40걸음 걸은 뒤 봇의 상태
+    {
+      const heard = async (slow) => {
+        const g = await open('0,0,19,3.14159,live;' + FAR); const P = g.page; const step = (n) => P.evaluate((k) => window.__bc.step(k), n);
+        await step(10); const before = (await P.evaluate(() => window.__bc.state())).bots[0].state;
+        if (slow) { await ctl(P); await step(2); }
+        await P.keyboard.down('KeyW'); await step(40); await P.keyboard.up('KeyW'); await step(5);
+        const s = (await P.evaluate(() => window.__bc.state())).bots[0]; await close(g);
+        return { before, after: s.state };
+      };
+      const w = await heard(false), s = await heard(true);
+      rec('(걸3) 천천히 걸으면 3 m 뒤의 봇이 발소리를 듣지 못한다(보통 걷기는 듣는다)', w.before === 'patrol' && w.after === 'investigate' && s.before === 'patrol' && s.after === 'patrol',
+        `보통 걷기: 봇 ${w.before} → ${w.after}(investigate여야 한다), 천천히: ${s.before} → ${s.after}(patrol이어야 한다)`);
+    }
+  }
+  if (process.env.CHECK_ONLY === 'slow') { await slowChecks(); return; }
   // 2-14. 공개용 빌드(4단계 ④). 남에게 건네는 파일은 `npm run release`가 release/에 만든다(같은 소스를 공개 모드로 빌드)
   //  (공1) release/에 파일 하나, 외부 요청·콘솔 오류 없음, 메뉴에 package.json 버전과 지금 커밋, three.js 라이선스 전문이 파일에 있고 '정보'에서 보인다
   //  (공2) 공개 빌드는 시험용 진입 경로가 듣지 않는다(__bc 없음, 보통 메뉴). 잠금 흉내로 시작, W로 걷기, Esc 일시정지, 계속이 되고 콘솔 오류가 없다
@@ -1699,7 +1765,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await loadChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await slowChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await loadChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

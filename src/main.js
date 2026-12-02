@@ -10,7 +10,7 @@ import { buildTextures } from './textures.js';
 import { Level, FL } from './level.js';
 import { FX } from './fx.js';
 import { Viewmodel, BUTT } from './weapons.js';
-import { Player } from './player.js';
+import { Player, GAIT } from './player.js';
 import { Bot, angDiff } from './bots.js';
 import { prepareBody } from './body.js';
 import { AIAUDIT } from './aiaudit.js';
@@ -680,11 +680,12 @@ class Game {
     const p = this.player, L = this.listener();
     for (const e of p.events) {
       if (e.type === 'step') {
-        const g = (e.sprint ? MIX.step.sprint : MIX.step.walk) * (1 - e.crouch * 0.5);
+        // 걸음의 크기, 장비가 스칠 확률, 봇이 듣는 거리는 걸음 종류 표(player.js GAIT, 크기는 MIX의 같은 이름 칸)가 정한다
+        const g = MIX.step[e.gait] * (1 - e.crouch * 0.5);
         this.sound.play('step_' + e.mat, { gain: g, send: MIX.step.send });
-        if (this.rng() < (e.sprint ? 0.9 : 0.55)) this.sound.play('rustle', { gain: e.sprint ? MIX.rustle.sprint : MIX.rustle.walk, send: 0.1, delay: this.rng() * 0.05 });
+        if (this.rng() < GAIT[e.gait].rustleP) this.sound.play('rustle', { gain: MIX.rustle[e.gait], send: 0.1, delay: this.rng() * 0.05 });
         // 플레이어 발소리를 봇이 듣는다
-        for (const b of this.bots) b.hear(p.pos, e.sprint ? 10 : e.crouch > 0.5 ? 2 : 4.5, this.time);
+        for (const b of this.bots) b.hear(p.pos, e.hear, this.time);
       } else if (e.type === 'land') {
         this.sound.play('step_' + e.mat, { gain: MIX.step.land + e.strength * MIX.step.landK, send: MIX.step.send }); this.sound.play('rustle', { gain: MIX.rustle.land });
         for (const b of this.bots) b.hear(p.pos, 4 + e.strength * 6, this.time);

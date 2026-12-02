@@ -10,6 +10,7 @@ export const CONTROLS = [
   { id: 'ads', input: ['mouse:right'], key: '우클릭', text: '누르고 있는 동안 견착 조준. 소총은 4배 조준경을 들여다본다(설정에서 조준경을 빼면 가늠자 구멍과 가늠쇠)' },
   { id: 'reload', input: ['KeyR'], key: 'R', text: '재장전' },
   { id: 'sprint', input: ['ShiftLeft', 'ShiftRight'], key: 'Shift', text: '앞으로 가며 누르고 있으면 달리기' },
+  { id: 'slow', input: ['ControlLeft', 'ControlRight'], key: 'Ctrl', text: '천천히 걷기 켜기 / 끄기(누를 때마다 바뀐다). 걷기보다 느리고 발소리가 작아 봇이 가까이에서만 듣는다. 달리면 꺼진다. 눌렀다 바로 뗀다(누른 채 W를 누르면 브라우저가 탭을 닫는다)' },
   { id: 'crouch', input: ['KeyC'], key: 'C', text: '앉기 / 일어서기(누를 때마다 바뀐다)' },
   { id: 'jump', input: ['Space'], key: 'Space', text: '점프. 길게 누를수록 높이 뛴다' },
   { id: 'parkour', input: ['Space'], key: 'Space 두 번', text: '앞의 낮은 벽은 짚고 넘고, 창문과 높은 담은 올라 넘고, 상자와 하역장은 올라선다(0.35초 안에 두 번)' },

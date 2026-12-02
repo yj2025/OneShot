@@ -14,8 +14,9 @@ export const MIX = {
   rifle: { gain: 3.5, send: 0.5, agc: 0.4, agcRecover: 1.5 },     // 플레이어의 총성
   pistol: { gain: 3.0, send: 0.5, agc: 0.45, agcRecover: 1.3 },
   botRifle: { gain: 4.4, send: 0.6, agc: 0.6, agcRecover: 1.0, agcNear: 6 },   // 봇 총성(거리 감쇠 전). agcNear m 안이면 자동 이득이 내려간다
-  step: { walk: 0.12, sprint: 0.17, land: 0.14, landK: 0.09, jump: 0.09, vaultHands: 0.1, vaultFeet: 0.07, bot: 0.3, send: 0.25 },
-  rustle: { walk: 0.045, sprint: 0.08, land: 0.09, move: 0.1, reload: 0.07, switch: 0.1 },
+  // walk·slow·sprint 칸은 걸음 종류 표(player.js GAIT)의 줄 이름이다. slow(Ctrl 천천히 걷기, 2026-12-02)는 걷기의 0.3배
+  step: { walk: 0.12, slow: 0.036, sprint: 0.17, land: 0.14, landK: 0.09, jump: 0.09, vaultHands: 0.1, vaultFeet: 0.07, bot: 0.3, send: 0.25 },
+  rustle: { walk: 0.045, slow: 0.018, sprint: 0.08, land: 0.09, move: 0.1, reload: 0.07, switch: 0.1 },
   reload: { magOut: 0.16, magIn: 0.19, charge: 0.19, dry: 0.15, switchMag: 0.05, magDrop: 0.11, send: 0.2 },
   casing: { gain: 0.06, send: 0.15 },          // 첫 번째 닿음. n번째 튐은 gain/(n+1)
   impact: { gain: 0.55, near: 0.5 },           // 탄이 맞은 자리(거리 감쇠 전)
