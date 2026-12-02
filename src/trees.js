@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { splitGeometry } from './chunk.js';
 import { mulberry32 } from './rng.js';
 import { bcMaterial } from './materials.js';
+import { hash } from './wear.js';
 
 // ---------------- 텍스처 ----------------
 // 색은 실측 반사율에서 정한다(선형): 자작나무 껍질 0.45, 어두운 껍질 0.15, 잔가지 0.13, 마른 잎 0.25, 노란 잎 0.35, 침엽 0.08, 땅의 낙엽 0.15~0.25.
@@ -88,24 +89,55 @@ function twigTexture(rng) {
   return c;
 }
 
-// 낙엽 조각 2칸: 왼쪽은 몇 장이 흩어진 것, 오른쪽은 겹쳐 깔린 것. 한 무더기를 둥글게 모으면 판마다 동그란 더미로 보였다.
-// 잎을 칸 전체에 고르게 흩고, 여러 판이 겹쳐 쌓인 곳과 몇 장만 떨어진 곳을 판의 수와 칸으로 나눈다
+// 낙엽 텍스처의 내력: 처음에는 한 무더기를 둥글게 모아 판마다 동그란 더미로 보였다. 그다음에는 잎을 칸 전체에 고르게 흩어(2칸) 모든 판이 같은 배치를 돌린 것이 됐다.
+//  그래서 칸마다 무더기의 모양을 다르게 하고(둥근 것은 한 칸뿐), 가장자리는 들쭉날쭉하게 한다
+// 낙엽 텍스처: 512 px 칸 여덟 개(위 줄은 빽빽한 무더기, 아래 줄은 성긴 잎). 칸마다 무더기 모양이 다르다
+//  (둥글고 들쭉날쭉한 것, 벽을 따라 길게 밀린 것, 구석에 굽어 쌓인 것, 둘셋으로 갈라진 것 / 흩어진 잎, 작은 한 줌, 바람에 끌린 줄, 구멍 난 얇은 깔림).
+//  이전에는 두 칸(빽빽 300장, 성김 26장)뿐이고 판마다 칸 전체를 붙여, 모든 판이 같은 잎 배치를 돌려 놓은 것이었다(같은 갈색 덩어리, critic 66~70)
+export const LITTER_CELLS = 8;
 function litterTexture(rng) {
-  const S = 512, c = document.createElement('canvas'); c.width = S * 2; c.height = S;
+  const S = 512, c = document.createElement('canvas'); c.width = S * 4; c.height = S * 2;
   const g = c.getContext('2d');
-  for (let i = 0; i < 26 + 300; i++) {
-    const dense = i >= 26, ox = dense ? S : 0, m = 0.07;
-    const x = ox + S * (m + (1 - 2 * m) * rng()), y = S * (m + (1 - 2 * m) * rng());
-    const r = 7 + rng() * 11, t = rng();
-    // 땅에 떨어진 지 오래된 잎은 갈색과 회갈색이고, 젖은 잎은 검다. 노란 잎은 갓 떨어진 몇 장뿐이다
-    g.fillStyle = t < 0.38 ? `rgb(${112 + rng() * 34},${88 + rng() * 22},${62 + rng() * 16})` : t < 0.5 ? `rgb(${150 + rng() * 35},${126 + rng() * 28},${78 + rng() * 25})` : t < 0.72 ? `rgb(${70 + rng() * 20},${60 + rng() * 14},${50 + rng() * 10})` : `rgb(${128 + rng() * 28},${118 + rng() * 22},${100 + rng() * 18})`;
-    g.save(); g.translate(x, y); g.rotate(rng() * Math.PI);
-    g.beginPath(); g.ellipse(0, 0, r, r * (0.45 + rng() * 0.25), 0, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = 'rgba(40,30,20,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(-r, 0); g.lineTo(r * 1.2, 0); g.stroke();
-    g.restore();
+  const ragged = (u, v, k) => 0.09 * Math.sin(u * 13 + k) * Math.sin(v * 11 + k * 1.7) + 0.06 * Math.sin(u * 29 + v * 23 + k * 3.1);
+  // 칸마다 잎이 놓일 확률(칸 안 좌표 0~1). 가장자리 7%에는 놓지 않는다(이웃 칸과 판 테두리에서 잘리지 않게)
+  const masks = [
+    // 빽빽한 칸은 칸의 절반 넘게 덮는다. 좁은 띠와 작은 덩이로 두었더니 문턱과 쓰러진 몸 밑의 무더기가 성긴 조각으로 흩어져 읽혔다(A/B 136, 07·28)
+    (u, v) => 1 - Math.hypot(u - 0.5, v - 0.5) / (0.41 + ragged(u, v, 1)),
+    (u, v) => 1 - Math.hypot((u - 0.5) / 0.44, (v - 0.52) / (0.24 + 0.05 * Math.sin(u * 9))) - ragged(u, v, 2) * 3,
+    (u, v) => { const d = Math.hypot(u - 0.22, v - 0.22), a = Math.atan2(v - 0.22, u - 0.22); return (a > -0.35 && a < 1.95 ? 1 : 0) * (1 - Math.abs(d - 0.4) / (0.21 + ragged(u, v, 3))); },
+    (u, v) => Math.max(1 - Math.hypot(u - 0.36, v - 0.4) / (0.26 + ragged(u, v, 4)), 1 - Math.hypot(u - 0.66, v - 0.64) / (0.22 + ragged(u, v, 5)), 0.7 - Math.hypot(u - 0.7, v - 0.28) / 0.15),
+    () => 0.12,
+    (u, v) => 1 - Math.hypot(u - 0.42, v - 0.58) / 0.12 + (rng() < 0.04 ? 1 : 0),
+    (u, v) => 1 - Math.abs(v - 0.3 - u * 0.4 - 0.07 * Math.sin(u * 9)) / (0.12 + 0.05 * Math.sin(u * 17)) - Math.abs(u - 0.5) * 0.8,
+    (u, v) => 0.55 + ragged(u, v, 6) * 4 - Math.hypot(u - 0.5, v - 0.5) * 0.9,
+  ];
+  const counts = [380, 360, 330, 380, 28, 22, 45, 120];
+  // 칸마다 잎 색의 섞임이 다르다(젖은 칸은 검은 잎이 많고, 마른 칸은 황갈이 많다)
+  const wetK = [0.3, 0.45, 0.6, 0.2, 0.25, 0.5, 0.15, 0.4];
+  for (let cell = 0; cell < LITTER_CELLS; cell++) {
+    const ox = (cell % 4) * S, oy = Math.floor(cell / 4) * S, m = 0.07, mk = masks[cell];
+    let n = 0, tries = 0;
+    while (n < counts[cell] && tries < counts[cell] * 60) {
+      tries++;
+      const u = m + (1 - 2 * m) * rng(), v = m + (1 - 2 * m) * rng();
+      // 빽빽한 칸은 가장자리로 갈수록 잎이 드물어진다(속은 두껍고 둘레는 낱장으로 풀린다). 고르게 채우면 무더기의 윤곽이 딱딱한 덩어리로 읽혔다(A/B 137, 13)
+      const mv = Math.max(0, mk(u, v));
+      if (rng() > (cell < 4 ? Math.pow(mv, 1.5) * 1.6 : mv * 1.4)) continue;
+      n++;
+      const x = ox + S * u, y = oy + S * v, r = 7 + rng() * 11, t = rng(), w = rng() < wetK[cell];
+      // 땅에 떨어진 지 오래된 잎은 갈색과 회갈색이고 바래면 회색이 된다. 젖은 잎은 검다. 노란 잎은 갓 떨어진 몇 장뿐이다.
+      //  붉은 녹빛 잎(15%)은 뺐다. 화염과 형광등 아래에서 '채도 높은 주황·빨강, 색종이'로 튀었다(A/B 136, 03·07·계단)
+      g.fillStyle = w ? `rgb(${52 + rng() * 26},${44 + rng() * 18},${36 + rng() * 12})`
+        : t < 0.4 ? `rgb(${106 + rng() * 30},${88 + rng() * 20},${68 + rng() * 14})` : t < 0.48 ? `rgb(${142 + rng() * 30},${124 + rng() * 24},${88 + rng() * 20})`
+        : t < 0.75 ? `rgb(${88 + rng() * 22},${80 + rng() * 16},${70 + rng() * 12})` : `rgb(${124 + rng() * 28},${116 + rng() * 22},${102 + rng() * 18})`;
+      g.save(); g.translate(x, y); g.rotate(rng() * Math.PI);
+      g.beginPath(); g.ellipse(0, 0, r, r * (0.45 + rng() * 0.25), 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(40,30,20,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(-r, 0); g.lineTo(r * 1.2, 0); g.stroke();
+      g.restore();
+    }
+    g.strokeStyle = '#3a332b'; g.lineCap = 'round';
+    for (let i = 0, nt = cell < 4 ? 3 : 1; i < nt; i++) { const x = ox + S * (0.25 + rng() * 0.5), y = oy + S * (0.25 + rng() * 0.5), a = rng() * Math.PI * 2, l = 30 + rng() * 60; g.lineWidth = 1.5 + rng() * 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); }
   }
-  g.strokeStyle = '#3a332b'; g.lineCap = 'round';
-  for (let i = 0; i < 12; i++) { const x = (i < 3 ? 0 : S) + S * (0.2 + rng() * 0.6), y = S * (0.2 + rng() * 0.6), a = rng() * Math.PI * 2, l = 30 + rng() * 70; g.lineWidth = 1.5 + rng() * 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); }
   return c;
 }
 
@@ -359,12 +391,25 @@ export class TreeTool {
 
   // 낙엽 한 무더기(바닥에 누운 카드). 놓인 면의 높이 y
   // clip: [x0, z0, x1, z1]. 낮은 면(하역장, 계단) 위에 놓인 잎은 그 면의 테두리에서 자른다. 면 밖으로 나간 부분은 허공에 뜬다(규칙성과 반듯함, 2026-11-26)
-  leafPatch(x, y, z, s, dark, dense, clip = null) {
-    const r = this.rng, L = this.litter, a = r() * Math.PI * 2, c = Math.cos(a) * s * 0.5, sn = Math.sin(a) * s * 0.5;
+  // 판마다 텍스처 칸(무더기 모양), 칸을 붙이는 방향과 뒤집기, 크기와 가로세로, 색조(마른 황갈, 회갈, 삭은 회색, 젖은 흑갈), 꼭짓점마다의 밝기가 다르다
+  //  (잔해 조각 묶음, 2026-12-03). 이 변주는 자리로 만든 해시로 정한다. 나무 난수 흐름은 예전과 같은 횟수(판마다 넷)를 쓴다
+  // open: 잎이 멈춰 모이지 않는 트인 바닥. 성긴 판은 고르게 흩어진 칸(4)만 쓴다. 한 줌·끌린 줄·얇은 깔림 칸(5~7)은 모이는 자리의 모양이라
+  //  방 한가운데에서는 '검은 덩어리', '줄지어 반복된 띠', '점무늬 판'으로 읽혔다(A/B 139: 03·07·13)
+  leafPatch(x, y, z, s, dark, dense, clip = null, open = false) {
+    const r = this.rng, L = this.litter, a = r() * Math.PI * 2;
     const tx = (r() - 0.5) * 0.08, tz = (r() - 0.5) * 0.08;   // 살짝 기울어 땅의 굴곡을 따른다(평평한 판 위에서는 기울이지 않는다. 난수는 같은 횟수를 쓴다)
-    const P = [[-c + sn, -sn - c], [c + sn, sn - c], [c - sn, sn + c], [-c - sn, -sn + c]];
-    const i0 = L.count, o = (0.75 + 0.3 * r()) * (dark ? 0.6 : 1), u0 = dense ? 0.5 : 0, tl = clip ? 0 : 1;
-    let poly = P.map((q, k) => [x + q[0], y + 0.012 + (q[0] * tx + q[1] * tz) * tl, z + q[1], u0 + (k === 1 || k === 2 ? 0.5 : 0), k >= 2 ? 1 : 0]);
+    const o = (0.75 + 0.3 * r()) * (dark ? 0.6 : 1), tl = clip ? 0 : 1;
+    const hx = Math.round(x * 1000), hz = Math.round(z * 1000), H = (k) => hash(hx, hz, 700 + k);
+    const cell = (dense ? 0 : 4) + (open && !dense ? 0 : Math.floor(H(0) * 4)), cu = (cell % 4) / 4, cv = cell < 4 ? 0.5 : 0;   // 캔버스 위 줄(빽빽)은 v 0.5~1이다(flipY)
+    const ks = dense ? 1.1 + 0.6 * H(1) : 0.7 + 0.5 * H(1), asp = 0.8 + 0.2 * H(2);   // 빽빽한 칸은 무더기가 칸의 일부만 덮어 판을 키운다
+    const e1 = [Math.cos(a) * s * ks * 0.5, Math.sin(a) * s * ks * 0.5], e2 = [-Math.sin(a) * s * ks * asp * 0.5, Math.cos(a) * s * ks * asp * 0.5];
+    const P = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([p, q]) => [e1[0] * p + e2[0] * q, e1[1] * p + e2[1] * q]);
+    const UV = [[0, 0], [1, 0], [1, 1], [0, 1]], rot = Math.floor(H(3) * 4), mir = H(4) < 0.5;
+    const t3 = H(5), tint = t3 < 0.3 ? [1.0, 0.97, 0.91] : t3 < 0.62 ? [0.97, 0.96, 0.94] : t3 < 0.82 ? [0.85, 0.85, 0.85] : [0.62, 0.6, 0.57];   // 색조 차이는 작게(A/B 136)
+    let poly = P.map((q, k) => {
+      const uv = UV[((mir ? [1, 0, 3, 2][k] : k) + rot) % 4], f = o * (0.82 + 0.3 * H(6 + k));
+      return [x + q[0], y + 0.012 + (q[0] * tx + q[1] * tz) * tl, z + q[1], cu + uv[0] * 0.25, cv + uv[1] * 0.5, f * tint[0], f * tint[1], f * tint[2]];
+    });
     if (clip) for (const [ax, lim, sg] of [[0, clip[0], 1], [2, clip[1], 1], [0, clip[2], -1], [2, clip[3], -1]]) {
       const out = [];
       for (let k = 0; k < poly.length; k++) {
@@ -375,7 +420,8 @@ export class TreeTool {
       poly = out;
       if (poly.length < 3) return;
     }
-    for (const q of poly) L.v(V(q[0], q[1], q[2]), UP, q[3], q[4], [o, o * 0.97, o * 0.93], 0);
+    const i0 = L.count;
+    for (const q of poly) L.v(V(q[0], q[1], q[2]), UP, q[3], q[4], [q[5], q[6], q[7]], 0);
     for (let k = 1; k + 1 < poly.length; k++) L.idx.push(i0, i0 + k + 1, i0 + k);
   }
 

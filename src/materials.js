@@ -554,6 +554,7 @@ const FRAG_GRIME = `
   // 쌓임 지도(level.js bakeAccum, 레벨 표면의 낡음 2026-11-29): 먼지와 부스러기는 굴러가 벽과 물건 밑동에 멈추고 구석에 쌓이며,
   // 바깥 흙은 문을 지나 문턱 둘레에 묻어 든다. 이전 바닥의 때는 자리와 상관없는 잡음뿐이라 '고른 바탕 위에 덩어리를 흩은 깨끗한 레벨'로 읽혔다(critic 66~68).
   // 바닥(바닥 높이 12 cm 안)과 벽·물건의 밑동(40 cm 안)만 그린다. 벽면은 면 앞 6 cm의 바닥 값을 읽는다
+  float bcGrPx = length(fwidth(vBcW.xz));   // 화소 하나의 바닥 길이(m). 분기 밖에서 구한다(분기 안의 미분은 정해지지 않는다)
   if (uGrime > 0.5 && uSupB.z > 0.0 && hF < 0.4) {
     vec2 aq = (vBcW.xz + bcNg.xz * 0.06 - uSupB.xy) * uSupB.zw;
     if (aq.x > 0.001 && aq.x < 0.999 && aq.y > 0.001 && aq.y < 0.999) {
@@ -570,16 +571,30 @@ const FRAG_GRIME = `
         float nearF = ins * exp(-aD / 0.28) * smoothstep(0.25, 0.6, n1 + 0.2) * 0.8;
         float film = max(max(edgeF, nearF), ins * (0.16 + 0.34 * smoothstep(0.3, 0.75, pat + (n1 - 0.5) * 0.25)));
         float line = (1.0 - smoothstep(0.02, 0.05 + 0.07 * n1, aD)) * step(0.01, aE);
-        // 잔 부스러기: 2.5 cm와 7 cm 칸마다 알갱이 하나(자리, 크기, 밝기가 제각각). 밀도는 쌓임과 문턱을 따르고, 트인 바닥에도 얼룩지게 있다
+        // 잔 부스러기: 2.5 cm와 7 cm 칸마다 알갱이 하나(자리, 크기, 밝기가 제각각). 밀도는 쌓임과 문턱을 따른다.
+        // 트인 바닥에는 넓은 얼룩을 따라 드물게 모이고(실내는 예전 밀도), 알갱이는 바닥 색과 흙 색의 중간에 곱한 상대 색(0.55~1.12배)이며,
+        // 한쪽 아래에 반달 그늘이 진다. 칸이 화소보다 작아지는 거리에서는 걸러 없앤다(bcGrPx).
+        // 이전에는 절대 색(흙 × 0.5~1.7)을 납작하게 칠하고 트인 마당에도 칸의 5%에 고르게 깔아, 확대 크기에서 '고르게 반짝이는 흰 점, CG 반사 잡티'로 읽혔다(A/B 128)
+        float clump = smoothstep(0.45, 0.78, bcFbm(q * 0.6 + 31.0));
+        float vis1 = 1.0 - smoothstep(0.3, 0.6, bcGrPx * 40.0), vis2 = 1.0 - smoothstep(0.3, 0.6, bcGrPx * 14.0);
         vec2 c1 = floor(q * 40.0), f1 = fract(q * 40.0) - 0.5;
         float h1 = bcHash(c1), h1b = bcHash(c1 + 17.3), h1c = bcHash(c1 + 5.9);
-        float sp1 = step(h1, 0.05 + 0.16 * ins * pat + 0.45 * edgeF + 0.45 * line + 0.3 * aT) * (1.0 - smoothstep(0.1 + 0.22 * h1b, 0.16 + 0.22 * h1b, length(f1 - (vec2(h1b, h1c) - 0.5) * 0.45)));
+        // 실내의 트인 바닥도 넓은 얼룩을 따라 짙고 옅어진다(0.7~1.3배). 고르게 깔린 알갱이는 낙엽이 줄자 '같은 크기 점무늬 바닥'으로 드러났다(A/B 136, 28).
+        //  0.35~1.45배로 모았더니 옅은 자리의 타일이 '깨끗한 타일에 낙엽 더미만 얹은' 바닥으로 읽혀(A/B 139, 13) 폭을 줄였다
+        float on1 = step(h1, mix(0.012 + 0.045 * clump, (0.05 + 0.16 * pat) * (0.7 + 0.6 * clump), ins) + 0.45 * edgeF + 0.45 * line + 0.3 * aT) * vis1;
+        vec2 o1 = f1 - (vec2(h1b, h1c) - 0.5) * 0.45; float r1 = 0.13 + 0.22 * h1b;
+        float sp1 = on1 * (1.0 - smoothstep(r1 - 0.03, r1 + 0.03, length(o1)));
+        float sh1 = on1 * (1.0 - smoothstep(r1 - 0.02, r1 + 0.07, length(o1 - vec2(0.08, -0.07)))) * (1.0 - sp1);
         vec2 c2 = floor(q * 14.0), f2 = fract(q * 14.0) - 0.5;
         float h2 = bcHash(c2 + 3.1), h2b = bcHash(c2 + 9.7), h2c = bcHash(c2 + 1.3);
-        float sp2 = step(h2, 0.015 + 0.05 * ins * pat + 0.28 * edgeF + 0.25 * line + 0.1 * aT) * (1.0 - smoothstep(0.08 + 0.16 * h2b, 0.12 + 0.16 * h2b, length(f2 - (vec2(h2b, h2c) - 0.5) * 0.55)));
-        float tone = mix(0.5, 1.7, fract(h1 * 13.7 + h2 * 7.1));
+        float on2 = step(h2, mix(0.004 + 0.015 * clump, (0.015 + 0.05 * pat) * (0.7 + 0.6 * clump), ins) + 0.28 * edgeF + 0.25 * line + 0.1 * aT) * vis2;
+        vec2 o2 = f2 - (vec2(h2b, h2c) - 0.5) * 0.55; float r2 = 0.1 + 0.16 * h2b;
+        float sp2 = on2 * (1.0 - smoothstep(r2 - 0.02, r2 + 0.02, length(o2)));
+        float sh2 = on2 * (1.0 - smoothstep(r2 - 0.01, r2 + 0.05, length(o2 - vec2(0.05, -0.045)))) * (1.0 - sp2);
+        float tone = mix(0.55, 1.12, fract(h1 * 13.7 + h2 * 7.1));
         diffuseColor.rgb = mix(diffuseColor.rgb, dep, clamp(film * 0.55 + line * 0.4, 0.0, 0.8));
-        diffuseColor.rgb = mix(diffuseColor.rgb, dep * tone, max(sp1, sp2) * 0.85);
+        diffuseColor.rgb *= 1.0 - max(sh1, sh2) * 0.4;
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, dep, 0.5) * tone, max(sp1, sp2) * 0.85);
         // 문턱: 신발에 묻어 든 흙이 문 둘레에 얼룩지게 번진다
         float trk = aT * smoothstep(0.35, 0.65, bcNoise(q * 2.3 + 2.0) + aT * 0.3);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.16, 0.12), trk * 0.55);

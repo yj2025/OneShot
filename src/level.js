@@ -17,6 +17,31 @@ const CH = FL + 4.6;   // 창고 홀 천장
 const DOOR_H = FL + 2.05;
 const _sv = new THREE.Vector3(), _sp = new THREE.Vector3();
 const BLDG = { x0: -12, z0: -16, x1: 12, z1: 0 };
+// 놓인 것의 형상(잔해 조각·낙엽 뭉치·마당 흰 점 묶음, 2026-12-03): 놓인 것은 종류마다 틀 하나(상자, 원기둥, 텍스처 창 하나)에서 찍혀 나와
+//  판정 크기에서 같은 것의 되풀이로 읽혔다. 아래 둘은 레벨의 놓인 것이 함께 쓰는 형상이다.
+// 깨진 덩어리: 크기에 맞춘 국소 좌표(-1~1)에서 평면 두세 개로 모서리를 쳐내 깨진 면을 만들고(밑면을 향한 평면은 없어 바닥에 앉는다),
+//  잡음으로 덩어리마다 다른 울퉁불퉁함을 준다. 부스러기 더미(drift)와 파손된 개구부 밑 조각(rubble)이 함께 쓴다.
+//  이전 더미 조각은 대부분 가장 긴 변이 10 cm 아래라 형상 도구를 건너뛰어 반듯한 상자였다('똑같은 회색 정육면체', A/B 128)
+function fragWarp(h, seed) {
+  const R = (k) => hash(seed, k, 313), cuts = [];
+  for (let i = 0, nc = 2 + Math.floor(R(0) * 2); i < nc; i++) {
+    // 옆으로 치는 평면이 대부분이다(위를 향한 평면이 많으면 덩어리가 납작한 판이 됐다). 조금 아래를 향하면 밑 모서리가 깎여 들린 실루엣이 된다
+    const az = R(1 + i) * 6.283, el = -0.15 + R(4 + i) * 0.95;
+    cuts.push([Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el), 0.45 + R(7 + i) * 0.4]);
+  }
+  const k3 = R(11) * 40;
+  return (x, y, z) => {
+    let u = x / h[0], v = y / h[1], w = z / h[2];
+    for (const [nx, ny, nz, d] of cuts) { const s = nx * u + ny * v + nz * w - d; if (s > 0) { u -= nx * s; v -= ny * s; w -= nz * s; } }
+    const k = 1 + 0.32 * (noise3(u * 1.2 + k3, v * 1.2, w * 1.2) - 0.5), kv = 1 + 0.4 * (noise3(u * 1.5, w * 1.5 + 3.1, k3) - 0.5);
+    return [u * k * h[0], v * kv * h[1], w * (2 - k) * h[2]];
+  };
+}
+// 바닥에 눕힌 판자: 길이를 따라 휘고(가운데가 뜨거나 처진다) 비틀리며 옆으로도 조금 굽는다. 매끈한 직육면체 막대로 읽혔다(A/B 127·129)
+function boardWarp(h, seed) {
+  const R = (k) => hash(seed, k, 571), bow = (R(0) - 0.35) * 0.03, tw = (R(1) - 0.5) * 0.3, side = (R(2) - 0.5) * 0.03;
+  return (x, y, z) => { const t = z / h[2]; return [x + side * t * t, y + bow * (1 - t * t) + tw * x * t, z]; };
+}
 // 재질 키 → 닳는 방식(wear.js의 WEAR). 여기에 없는 재질(땅, 고무, 종이 등)은 반듯한 상자 그대로 둔다
 const WEAR_KEYS = {
   block: 'masonry', concrete: 'masonry', jersey: 'masonry', plaster: 'plaster', ceiling: 'plaster',
@@ -285,7 +310,7 @@ export class Level {
     // 버려진 양동이: 햇빛에 바랜 주황, 회청, 흰 플라스틱(쌓임 지도의 먼지와 때를 함께 받는다)
     M('bucketA', { color: 0x8c5e3e, roughness: 0.85 }, { grime: 1 });
     M('bucketB', { color: 0x4b5660, roughness: 0.85 }, { grime: 1 });
-    M('bucketC', { color: 0x8f8c84, roughness: 0.9 }, { grime: 1 });
+    M('bucketC', { color: 0x74716a, roughness: 0.9 }, { grime: 1 });   // 흰 플라스틱도 바래고 때가 앉아 회색이다(0x8f8c84는 어두운 구석에서 새하얗게 남았다, A/B 129)
     this.mats.chain = bcMaterial({ map: t.chainlink, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.6, color: 0x9a9a96 }, { grime: 0 });
     // 관의 휘도는 하늘 밝기에 묶는다(기준: 하늘 2.5배일 때 3.5). 실제 형광등 관은 흐린 하늘보다 밝다. 방을 밝히는 빛은 점광원이 따로 맡는다
     this.mats.tube = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xeef3ff, emissiveIntensity: 3.5 * skyGain / 2.5 });
@@ -324,11 +349,12 @@ export class Level {
   }
   collider(min, max, mat = 'concrete') { this.boxes.push({ min, max, mat }); }
   // 회전된 상자: 시각은 정확히, 충돌은 감싸는 AABB
-  obox(matKey, center, size, rotY, { tile = 2, collide = true, mat = 'metal', rotX = 0, rotZ = 0, round = 0 } = {}) {
+  // frag: 깨진 덩어리로 만든다(씨앗). board: 휜 판자로 만든다(씨앗). shade: 덩어리 전체의 밝기 차이(형상 도구의 aWear)
+  obox(matKey, center, size, rotY, { tile = 2, collide = true, mat = 'metal', rotX = 0, rotZ = 0, round = 0, frag = 0, board = 0, shade = 0 } = {}) {
     const m = new THREE.Matrix4().compose(new THREE.Vector3(...center), new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, rotY, rotZ)), new THREE.Vector3(1, 1, 1));
     const h = size.map(s => s / 2);
     this.occ.push({ m, h });
-    this.specs.push({ key: matKey, m, h, tile, round, uvo: matKey === 'ceiling' ? 0.3 : 0 });
+    this.specs.push({ key: matKey, m, h, tile, round, uvo: matKey === 'ceiling' ? 0.3 : 0, frag, board, shade });
     // 이전에는 둥근 상자의 꼭짓점 900개마다 난수를 두 번씩 썼다. 형상 도구로 바꾼 뒤에도 같은 횟수를 써서 그 뒤의 무작위 배치가 달라지지 않게 한다
     if (round > 0) for (let i = 0; i < 1800; i++) this.rng();
     if (collide) {
@@ -344,6 +370,34 @@ export class Level {
     this.add(matKey, g);
     this.occ.push({ m: cm, h: [r * 0.85, h / 2, r * 0.85] });
     if (collide) { const bb = new THREE.Box3().setFromBufferAttribute(g.attributes.position); this.boxes.push({ min: bb.min.toArray(), max: bb.max.toArray(), mat, rot: true }); }
+  }
+  // 플라스틱 양동이(잔해 조각 묶음, 2026-12-03): 아래가 좁은 통, 안쪽 벽과 바닥, 위 테두리 턱, 손잡이 고리, 한두 군데 찌그러짐.
+  //  이전에는 테두리 없는 12각 원기둥이라 어두운 구석에서 '새하얀 기본 도형'으로 읽혔다(A/B 129). 높이 0.36 m, 위 지름 0.32 m. 자리와 충돌은 cyl과 같다
+  pail(matKey, center, seed, { collide = true, rotX = 0, rotZ = 0 } = {}) {
+    const R = (k) => hash(seed, k, 433), H = 0.36, y0 = -H / 2;
+    const prof = [[0.001, 0], [0.122, 0], [0.13, 0.008], [0.147, 0.32], [0.153, 0.326], [0.162, 0.33], [0.163, 0.358], [0.155, 0.36], [0.147, 0.352], [0.141, 0.33], [0.123, 0.016], [0.001, 0.016]]
+      .map(([r, y]) => new THREE.Vector2(r, y + y0));
+    const g = new THREE.LatheGeometry(prof, 18);
+    // 찌그러짐: 통 벽이 한두 군데 안으로 눌려 있다(테두리는 덜 눌린다)
+    const dents = [0, 1].slice(0, 1 + (R(0) < 0.5 ? 1 : 0)).map((i) => [R(1 + i) * 6.283, y0 + 0.08 + R(3 + i) * 0.2, 0.015 + R(5 + i) * 0.03]);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), rr = Math.hypot(x, z); if (rr < 0.01) continue;
+      const a = Math.atan2(z, x); let d = 0;
+      for (const [a0, yc, amt] of dents) { let da = Math.abs(a - a0); da = Math.min(da, 6.283 - da); d += amt * Math.exp(-(da * da) / 0.12 - ((y - yc) * (y - yc)) / 0.006) * (y > y0 + 0.33 ? 0.3 : 1); }
+      const k = Math.max(0.6, 1 - d / rr); p.setXYZ(i, x * k, y, z * k);
+    }
+    g.computeVertexNormals();
+    // 손잡이: 테두리 귀에 걸린 철사 고리. 한쪽으로 넘어가 있다
+    const hd = new THREE.TorusGeometry(0.158, 0.0035, 4, 14, Math.PI);
+    hd.rotateY(Math.PI / 2); hd.rotateZ((0.3 + R(8) * 1.0) * (R(9) < 0.5 ? 1 : -1));   // 두 귀를 잇는 축(z)으로 넘어간다 hd.translate(0, y0 + 0.345, 0);
+    const m = mergeGeometries([g.toNonIndexed(), hd.toNonIndexed()]);
+    const ry = R(10) * 6.283;
+    const cm = new THREE.Matrix4().compose(new THREE.Vector3(...center), new THREE.Quaternion().setFromEuler(new THREE.Euler(rotX, ry, rotZ)), new THREE.Vector3(1, 1, 1));
+    m.applyMatrix4(cm);
+    this.add(matKey, m);
+    this.occ.push({ m: cm, h: [0.15 * 0.85, H / 2, 0.15 * 0.85] });
+    if (collide) { const bb = new THREE.Box3().setFromBufferAttribute(m.attributes.position); this.boxes.push({ min: bb.min.toArray(), max: bb.max.toArray(), mat: 'plastic', rot: true }); }
   }
 
   // z 방향에 수직인 벽(x로 뻗음). openings: {c, w, b, t}
@@ -982,23 +1036,32 @@ export class Level {
     for (let x = -12; x < 12; x += st) for (let z = -16; z < 0; z += st) {
       const px = x + (r() - 0.5) * st, pz = z + (r() - 0.5) * st;
       if (!this.insideBuilding(px, pz)) continue;
-      let p = 0;
+      let p = 0, pn = 0, pt = 0;
       for (const o of ops) {
         const d = Math.hypot(px - o.x, pz - o.z);
         // 바람에 실려 온 잎(짧고 진하다)과, 신발에 묻어 들어와 문을 지나 복도와 방 안쪽까지 퍼진 잎(길고 옅다. 문으로 다니므로 벽에 막히지 않는다)
-        if (d < o.L * 3) p += o.s * Math.exp(-d / o.L) * (cross(o.x, o.z, px, pz) ? 0.12 : 1);
+        const cr = d < o.L * 3 && cross(o.x, o.z, px, pz);
+        if (d < o.L * 3) p += o.s * Math.exp(-d / o.L) * (cr ? 0.12 : 1);
         if (o.L > 2) p += 0.6 * o.s * Math.exp(-d / 11);
+        // 문 바로 안쪽(1.5 m 남짓)에는 바람이 부채꼴로 잎을 깐다. 벽이 없어도 트인 바닥에 남는다.
+        //  두껍게 쌓인 판(빽빽한 칸)은 문턱 바로 안(pt, 0.6 m 남짓)까지만 간다. 그 너머는 낱잎이 흩어진 성긴 판이다
+        if (o.L > 2 && !cr) { pn += o.s * Math.exp(-d / 1.5); pt += o.s * Math.exp(-d / 0.6); }
       }
       if (p < 0.03) continue;
       // 바닥을 굴러 다니던 잎은 밑동과 구석에 멈춘다(쌓임 지도의 E). 트인 바닥 가운데는 드물다(레벨 표면의 낡음, 2026-11-29. 이전 0.35 + 1.1·wf로는
       //  신발에 묻어 들어온 잎이 방 한가운데까지 같은 크기의 판으로 고르게 흩어졌다)
       const ac = this.accAt(px, pz), wf = Math.max(near(px, pz), Math.min(1, ac.e / 0.5));
-      p = Math.min(1, p) * (0.18 + 1.5 * wf);
+      // 트인 바닥 0.18, 문 바로 안쪽(바람 부채꼴 pn)은 0.45까지. 트인 바닥의 판은 늘 성긴 칸이다(p < 0.35).
+      //  잔해 조각 묶음(2026-12-03)에서 트인 바닥을 0.1로 줄여 봤다. 방 한가운데의 '같은 크기 덩어리'는 줄었지만 문 앞 쓰러진 몸 둘레(A/B 136, 28)와
+      //  가까이 본 사무실 바닥(A/B 138, 13)이 '깨끗한 타일'로 읽혀 되돌렸다. 같은 덩어리 인상은 수가 아니라 판의 모양(낙엽 텍스처 8칸, 판마다 칸·크기·색조)으로 없앤다
+      p = Math.min(1, p) * (0.18 + 0.27 * Math.min(1, pn) + 1.5 * wf);
       if (r() > Math.min(0.9, p)) continue;
       const y = this.groundHeight(px, pz, FL, 0, 0.1);
       if (Math.abs(y - FL) > 0.05) continue;
-      const dense = r() < (p - 0.35) * 1.3;
-      T.leafPatch(px, y, pz, dense ? 0.4 + r() * 0.3 : 0.28 + r() * 0.3, r() < 0.4, dense);
+      // 빽빽한 판은 잎이 멈춰 쌓이는 자리(밑동·구석 wf, 문턱 pt)에만. 트인 바닥 한가운데의 두꺼운 판은
+      //  '바닥에 찍힌 판이 줄지어 반복'으로 읽혔다(A/B 139: 03 복도 한가운데, 07 문 앞 방바닥, 13 사무실 바닥). 난수는 예전처럼 한 번 쓴다
+      const dense = r() < (p - 0.35) * 1.3 * Math.min(1, 2 * (wf + Math.min(1, pt)));
+      T.leafPatch(px, y, pz, dense ? 0.4 + r() * 0.3 : 0.28 + r() * 0.3, r() < 0.4, dense, null, wf + Math.min(1, pt) < 0.3);
     }
   }
 
@@ -1037,7 +1100,7 @@ export class Level {
         if (!free(x, z, y0, rad)) continue;
         if (BLOCK.has(kind) && inPass(x, z)) continue;
         if (r() > w(this.accAt(x, z))) continue;
-        const p = fn(x, z, y0); log.push({ kind, x: p ? p[0] : x, z: p ? p[1] : z, y: y0 }); n++;   // 옮겨 놓은 것은 옮긴 자리를 돌려준다
+        const p = fn(x, z, y0); if (p !== false) log.push({ kind, x: p ? p[0] : x, z: p ? p[1] : z, y: y0 }); n++;   // 옮겨 놓은 것은 옮긴 자리를 돌려준다(false는 놓지 않은 것)
       }
     };
     const yard = [-22.5, -18.5, 22.5, 28.5], inside = [-11.6, -15.6, 11.6, -0.4];
@@ -1068,15 +1131,23 @@ export class Level {
           }
         }
       }
+      // 눕힌 판재는 밑동까지 밀린다. 2.5 m 안에 벽이 없거나 밀린 자리에 놓을 수 없으면 놓지 않는다. 이전에는 밑동 1.5 m 밖과
+      //  밀린 자리가 막힌 판재가 트인 바닥 한가운데에 남아, 사격 장면 전경에서 '끝이 주황색인 매끈한 긴 막대'로 읽혔다(A/B 127·129).
+      //  난수는 예전과 같은 횟수를 쓴다(놓지 않을 때도 둥근 상자가 쓰던 만큼 버린다). 그래야 뒤의 배치가 바뀌지 않는다
       const L = 1.2 + r() * 1.8, ang = Math.atan2(g[0], g[1]) + Math.PI / 2 + (r() - 0.5) * 0.3;
-      let sl = a.d < 1.5 && r() < 0.75 ? Math.max(0, a.d - w / 2 - 0.05) : 0, bx = x + g[0] * sl, bz = z + g[1] * sl;
+      if (a.d < 1.5) r();
+      const sl = Math.max(0, a.d - w / 2 - 0.05), bx = x + g[0] * sl, bz = z + g[1] * sl;
       const ux = Math.sin(ang) * L / 2, uz = Math.cos(ang) * L / 2;
-      if (this.accAt(bx + ux, bz + uz).o || this.accAt(bx - ux, bz - uz).o) { bx = x; bz = z; }
-      this.obox(key, [bx, y + 0.012, bz], [w, 0.022, L], ang, { tile: 1.2, collide: false, rotZ: (r() - 0.5) * 0.06, round: 0.006 });
+      const rz = (r() - 0.5) * 0.06;
+      if (a.d >= 2.5 || this.accAt(bx + ux, bz + uz).o || this.accAt(bx - ux, bz - uz).o) { for (let i = 0; i < 1800; i++) r(); return false; }
+      // 바닥에 오래 놓인 판자는 먼지와 물때를 쓴다. 맨 나무색이면 총구 화염에 노란 띠로 떠올랐다(p3, 20-fire-pistol)
+      const bh = (k) => hash(Math.round(bx * 1000), Math.round(bz * 1000), k);
+      this.obox(key, [bx, y + 0.012, bz], [w, 0.022, L], ang, { tile: 1.2, collide: false, rotZ: rz, round: 0.006, board: 1 + Math.floor(bh(8) * 1e6), shade: -0.2 - 0.3 * bh(9) });
       return [bx, bz];
     };
     // 양동이: 바래고 때 묻은 플라스틱(주황, 회청, 흰색). 깨끗한 원색 고깔·드럼 재질은 판정 크기에서 '새 게임 소품'으로 읽혔다(A/B 126 판정 셋의 공통 격차)
-    const bucket = (x, z, y) => { const fall = r() < 0.4, k = r(); this.cyl(k < 0.4 ? 'bucketA' : k < 0.75 ? 'bucketB' : 'bucketC', [x, y + (fall ? 0.14 : 0.18), z], 0.15, 0.36, { r2: 0.13, seg: 12, collide: !fall, mat: 'plastic', rotX: fall ? Math.PI / 2 : 0, rotZ: fall ? r() * 6 : 0 }); };
+    // 형상은 pail(테두리 턱, 손잡이, 찌그러짐)이다. 난수는 예전과 같은 횟수를 쓴다
+    const bucket = (x, z, y) => { const fall = r() < 0.4, k = r(); this.pail(k < 0.4 ? 'bucketA' : k < 0.75 ? 'bucketB' : 'bucketC', [x, y + (fall ? 0.155 : 0.18), z], 1 + Math.floor(hash(Math.round(x * 1000), Math.round(z * 1000), 9) * 1e6), { collide: !fall, rotX: fall ? Math.PI / 2 : 0, rotZ: fall ? r() * 6 : 0 }); };
     const sandbag = (x, z, y) => { for (let i = 0; i < 3 + Math.floor(r() * 4); i++) { const g = new THREE.SphereGeometry(0.3, 8, 6); g.scale(1, 0.32, 0.55); g.rotateY(r() * 6); g.translate(x + (r() - 0.5) * 0.8, y + 0.08 + Math.floor(i / 3) * 0.16, z + (r() - 0.5) * 0.5); this.add('fabricChair', g); } this.boxes.push({ min: [x - 0.55, y, z - 0.4], max: [x + 0.55, y + 0.35, z + 0.4], mat: 'cloth' }); };
     const mound = (x, z, y) => { const s = 0.8 + r() * 1.4; const g = new THREE.SphereGeometry(s, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const k = 0.8 + r() * 0.35; p.setXYZ(i, p.getX(i) * k, p.getY(i) * 0.32 * k, p.getZ(i) * k); } g.computeVertexNormals(); g.translate(x, y - 0.03, z); this.add('gravel', g); };
     const tarp = (x, z, y) => { const g = new THREE.PlaneGeometry(1.4 + r(), 1.0 + r(), 8, 6); const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.abs(Math.sin(p.getX(i) * 4 + p.getY(i) * 3)) * 0.08 + r() * 0.03); g.rotateX(-Math.PI / 2); g.rotateY(r() * 6); g.translate(x, y + 0.02, z); this.add('drumBlue', g); };
@@ -1102,7 +1173,9 @@ export class Level {
         const hs = stick ? [s * 0.35 + 0.008, Math.max(0.006, s * 0.18), s * (2.5 + 3 * r())]
           : plate ? [s * (1.2 + r()), Math.max(0.004, s * 0.12), s * (0.8 + r())] : [s * (0.8 + 0.6 * r()), s * (0.5 + 0.5 * r()), s * (0.7 + 0.6 * r())];
         const tilt = stick ? 0.15 : plate ? 0.25 : 0.8;
-        this.obox(keys[kk], [px, y + hs[1] * 0.45, pz], hs, r() * 6, { collide: false, tile: 0.6, rotX: (r() - 0.5) * tilt, rotZ: (r() - 0.5) * tilt });
+        // 조각마다 깨진 덩어리 형상과 밝기(젖은 것, 마른 것, 먼지 앉은 것)가 다르다. 난수 흐름을 바꾸지 않게 자리로 만든 해시를 쓴다
+        const hx = Math.round(px * 1000), hz = Math.round(pz * 1000);
+        this.obox(keys[kk], [px, y + hs[1] * 0.45, pz], hs, r() * 6, { collide: false, tile: 0.6, rotX: (r() - 0.5) * tilt, rotZ: (r() - 0.5) * tilt, frag: 1 + Math.floor(hash(hx, hz, 5) * 1e6), shade: -0.3 + 0.5 * hash(hx, hz, 6) });
       }
       return [bx, bz];
     };
@@ -1117,7 +1190,7 @@ export class Level {
         const ang = Math.atan2(g[0], g[1]) + Math.PI / 2 + (r() - 0.5) * 1.8, Lb = 0.5 + r() * 1.3;
         const ux = Math.sin(ang) * Lb / 2, uz = Math.cos(ang) * Lb / 2;
         if (this.accAt(px + ux, pz + uz).o || this.accAt(px - ux, pz - uz).o) continue;
-        this.obox(r() < 0.6 ? 'pallet' : 'plywoodB', [px, y + 0.014 + i * 0.02, pz], [0.07 + r() * 0.16, 0.02, Lb], ang, { tile: 1.2, collide: false, rotX: (r() - 0.5) * 0.1, rotZ: (r() - 0.5) * 0.1 });
+        this.obox(r() < 0.6 ? 'pallet' : 'plywoodB', [px, y + 0.014 + i * 0.02, pz], [0.07 + r() * 0.16, 0.02, Lb], ang, { tile: 1.2, collide: false, rotX: (r() - 0.5) * 0.1, rotZ: (r() - 0.5) * 0.1, board: 1 + Math.floor(hash(Math.round(px * 1000), Math.round(pz * 1000), 10) * 1e6) });
       }
       return [bx, bz];
     };
@@ -1570,6 +1643,13 @@ export class Level {
         const fg = tool.fillet(s, inside ? { hMax: 0.09, tile: 3, dark: 0.8 } : { hMax: 0.2, tile: 3, dark: 0.45 });
         if (fg) this.add(inside ? 'concrete' : 'gravel', fg, false);
       }
+      // 놓인 조각: 크기와 상관없이 깨진 덩어리로 만든다(품질 낮음은 반듯한 상자). 이전에는 10 cm 아래 조각이 형상 도구를 건너뛰었다
+      if (s.frag) {
+        if (low) { this.add(s.key, plain, false); continue; }
+        const t0 = tool.tris, kind = WEAR_KEYS[s.key] === 'wood' ? 'wood' : WEAR_KEYS[s.key] === 'plaster' ? 'plaster' : 'masonry';
+        this.add(s.key, tool.build({ ...s, lite: true, warp: fragWarp(s.h, s.frag) }, WEAR[kind]), false);
+        stat.frag = (stat.frag || 0) + tool.tris - t0; continue;
+      }
       const w = this.wearKind(s);
       // 품질 낮음: 작은 것과 얇은 것은 반듯한 상자 그대로 두고, 나머지도 모서리만 깎는다(이 빠짐, 면의 굴곡 없음). 땅의 굴곡은 남긴다
       if (!w || (low && w.lite)) { this.add(s.key, plain, false); continue; }
@@ -1585,6 +1665,8 @@ export class Level {
           else if (hx > 0.12) piece.warp = (x, y, z) => [x * (1.14 - 0.34 * (y / hy * 0.5 + 0.5)), y, z];
         }
         // 선반 위의 종이 상자처럼 돌려 놓은 무른 상자도 눌려 있다
+        // 바닥에 눕힌 판자는 휘고 비틀린다. 휨이 보이도록 길이 방향을 나눈다(lite는 한 칸이다)
+        if (s.board && !low && piece.m) { piece.warp = boardWarp(piece.h, s.board); piece.lite = false; }
         if (w.kind === 'soft' && !piece.warp && !w.lite && piece.m) { const e = piece.m.elements, sd = Math.round(e[12] * 131 + e[13] * 71 + e[14] * 37); piece.warp = crushWarp(piece.h, (n) => hash(sd, n, 9)); }
         const wg = tool.build(piece, WEAR[w.kind]); this.add(s.key, wg, false);
         const wa = wg.attributes.aWear.array, wk = wg.attributes.aCore.array; let wn = 0, wc = 0; for (let i = 0; i < wa.length; i++) { if (Math.abs(wa[i]) > 0.2) wn++; if (wk[i] > 10) wc++; }
@@ -1623,9 +1705,8 @@ export class Level {
         const plate = r(4) < 0.45;   // 회벽 조각(얇고 넓다) 또는 블록 부스러기
         const hh = plate ? [0.03 + r(5) * 0.06, 0.004 + r(6) * 0.004, 0.025 + r(7) * 0.05] : [0.015 + r(5) * 0.04, 0.012 + r(6) * 0.022, 0.015 + r(7) * 0.035];
         const m = new THREE.Matrix4().compose(new THREE.Vector3(p[0], y0 + hh[1] * 0.8, p[2]), new THREE.Quaternion().setFromEuler(new THREE.Euler((r(8) - 0.5) * (plate ? 0.15 : 0.6), r(9) * 6.28, (r(10) - 0.5) * (plate ? 0.15 : 0.6))), new THREE.Vector3(1, 1, 1));
-        const k3 = (sd & 1023) * 0.13;
-        const jit = (x, y, zz) => { const k = 1 + 0.45 * (noise3(x * 28 + k3, y * 28, zz * 28) - 0.5); return [x * k, y * (1 + 0.6 * (noise3(x * 22, zz * 22 + 3.1, k3) - 0.5)), zz * (2 - k)]; };
-        this.add(plate ? 'plaster' : 'concrete', tool.build({ key: plate ? 'plaster' : 'concrete', m, h: hh, tile: 0.6, lite: true, warp: jit }, plate ? WEAR.plaster : WEAR.masonry), false);
+        // 깨진 덩어리 형상은 부스러기 더미의 조각과 같은 도구(fragWarp)로 만든다
+        this.add(plate ? 'plaster' : 'concrete', tool.build({ key: plate ? 'plaster' : 'concrete', m, h: hh, tile: 0.6, lite: true, warp: fragWarp(hh, sd * 7 + i), shade: -0.45 * r(11) }, plate ? WEAR.plaster : WEAR.masonry), false);
       }
     }
   }
