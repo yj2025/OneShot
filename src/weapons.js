@@ -256,7 +256,7 @@ function wearTexture(base, seed) {
 //    벨크로 고리 천(조임 띠)                         3.75%  섬유    결 반사
 //  면·폴리 립스탑 소매(짙은 올리브)                   4.5%   섬유    결 반사
 // 무광 마감은 광택도가 낮아 거칠기가 0.6~0.7이다. 0.5 안팎으로 두면 렌즈 앞의 총 윗면 전체가 앞쪽 형광등을 비스듬히 비춰 옅은 회색으로 떴다.
-// 면 혼방 소매는 미세면 정반사 없이 섬유의 결 반사(sheen)만 둔다(Filament의 천 모델). 결 반사 색은 반사율과 같은 색상에 세기 2배다:
+// 면 혼방 소매는 미세면 정반사 없이 섬유의 결 반사(sheen)만 둔다(Filament의 천 모델). 결 반사 색은 반사율과 같은 색상이다(세기는 처음 2배, 지금 1.2배. 아래 fiber):
 // 염색한 섬유는 빛이 섬유를 지나 나오므로 결 반사도 염료 색을 띤다. 그 모델의 기본값(반사율의 제곱근)은 채널 비를 좁혀 채도를 반으로 줄이고
 // 세기가 확산의 4~5배라, 소매가 비스듬한 면마다 빛의 색(푸른 하늘, 형광등)을 띠어 '올리브색을 잃은 푸르스름한 흰색'으로 읽혔다(A/B 43, 실내 세션)
 // 천에 거친 정반사(거칠기 0.65~0.8)를 함께 두면 장갑이 옅은 회색 스웨이드처럼, 소매가 옅은 세이지색으로 떴다
@@ -266,7 +266,9 @@ const PHYS = { envMapIntensity: 1, specularIntensity: 1 };
 const GLOVE_HEX = '#302f2c';
 // 닳는 모서리(materials.js markEdges): 피막이 벗겨져 드러나는 금속의 반사율(강철 0.55, 알루미늄 0.9)과 손에 닳은 자리의 거칠기
 const STEEL = [0.55, 0.55, 0.55], ALU = [0.88, 0.89, 0.9];
-const fiber = (hex) => ({ envMapIntensity: 1, specularIntensity: 0, sheen: 1, sheenColor: new THREE.Color(hex).multiplyScalar(2), sheenRoughness: 0.6 });
+// 결 반사 세기를 반사율의 2배에서 1.2배로 낮췄다(2026-12-05 손바닥 받침). 손을 돌리자 손등 천과 소매가 가슴 카메라에 스치는 각으로 보여
+// 검사 (l) ③(천 전체 실효 반사율 ≤ 표의 1.3배)이 손등 천 1.39·소매 1.33으로 넘었다. 1.2배에서 1.17·1.27(out/dev/grip3/sheen.mjs)
+const fiber = (hex) => ({ envMapIntensity: 1, specularIntensity: 0, sheen: 1, sheenColor: new THREE.Color(hex).multiplyScalar(1.2), sheenRoughness: 0.6 });
 export function buildMaterials() {
   // 금속 부품은 어두운 회색, 핸드가드와 개머리판과 탄창은 탄색이다. 부품마다 색이 달라야 판정 시트 크기에서 총으로 읽힌다(검은 단색으로 바꿨을 때 "형태가 읽히지 않는 덩어리"로 보였다)
   const blk = wearTexture('#353533', 3), tan = wearTexture('#4c4942', 7), stl = wearTexture('#3c3d3b', 11);
