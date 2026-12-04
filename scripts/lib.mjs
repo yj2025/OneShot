@@ -14,6 +14,45 @@ export const DIST = process.env.BC_DIST ? path.resolve(process.env.BC_DIST) : pa
 
 export function ensureDir(p) { fs.mkdirSync(p, { recursive: true }); return p; }
 
+// 다른 게임과 GPU 부하(2026-12-04 작업 방식 점검). 같은 PC에서 게임(League of Legends, TFT, Hearthstone)이 돌면 로딩과 프레임 시간이
+// 고르게 1.5배쯤 늘어 (로1)과 교전 성능이 실패했고, 그때마다 약 1시간짜리 전체 check를 다시 돌렸다(Ctrl 묶음 네 번, 다가옴 묶음 한 번).
+// 알려진 게임은 이름(tasklist)으로, 모르는 게임은 GPU 사용(nvidia-smi pmon, 이 검사의 크롬 말고 SM 20% 이상)으로 본다.
+// 런처와 겹쳐 그리기(NexonPlug 1~6%, Epic의 EOSOverlayRenderer-Win64-Shipping)는 늘 떠 있고 이것들이 있을 때도 check가 통과했으므로 세지 않는다. League는 SM 7%로도 결과를 흔들어 이름으로 잡는다.
+const GAME_RE = /^(League of Legends\.exe|TFTClient.*\.exe|Hearthstone\.exe|VALORANT.*\.exe)$/i;
+export function otherLoad() {
+  const games = [];
+  try {
+    const out = execSync('tasklist /FO CSV /NH', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000 });
+    for (const line of out.split(/\r?\n/)) { const name = line.split('","')[0].replace(/^"/, ''); if (GAME_RE.test(name) && !games.includes(name)) games.push(name); }
+  } catch (e) { /* tasklist가 없는 OS에서는 이름으로 보지 않는다 */ }
+  let gpu = [];
+  try {
+    const out = execSync('nvidia-smi pmon -c 1 -s u', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000 });
+    gpu = out.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('#')).map((l) => l.trim().split(/\s+/))
+      .filter((c) => c.length >= 10 && c[3] !== '-' && +c[3] >= 20 && !/chrom|headless/i.test(c.slice(9).join(' ')))
+      .map((c) => ({ name: c.slice(9).join(' '), sm: +c[3] }));
+  } catch (e) { /* nvidia-smi가 없으면 GPU로는 보지 않는다 */ }
+  return { games, gpu, busy: games.length > 0 || gpu.length > 0, text: [...games, ...gpu.map((p) => `${p.name} GPU ${p.sm}%`)].join(', ') };
+}
+// 시간을 재는 작업(check의 (로1), perf) 앞에서 부른다. 다른 게임이 quietS초 동안 보이지 않을 때까지 기다린다(최대 BC_QUIET_MAX_S초, 기본 1시간).
+// BC_QUIET=0이면 기다리지 않는다. 기다려도 조용해지지 않으면 그대로 재고 그 사실을 남긴다
+export async function waitQuiet(label, { quietS = 60 } = {}) {
+  const maxS = +(process.env.BC_QUIET_MAX_S || 3600);
+  let l = otherLoad();
+  if (!l.busy || process.env.BC_QUIET === '0') return l;
+  console.log(`${label}: 다른 게임이나 GPU 부하가 있다(${l.text}). ${quietS}초 동안 없을 때까지 기다린다(최대 ${Math.round(maxS / 60)}분, BC_QUIET=0이면 기다리지 않음)`);
+  const t0 = Date.now(); let quietSince = 0, note = t0;
+  while ((Date.now() - t0) / 1000 < maxS) {
+    await sleep(10000);
+    l = otherLoad();
+    if (l.busy) quietSince = 0; else if (!quietSince) quietSince = Date.now();
+    if (quietSince && (Date.now() - quietSince) / 1000 >= quietS) { console.log(`${label}: 조용해짐(${((Date.now() - t0) / 60000).toFixed(0)}분 기다림)`); return l; }
+    if (Date.now() - note > 300000) { note = Date.now(); console.log(`  … ${label} 기다리는 중: ${l.text || '조용함, 확인 중'}`); }
+  }
+  console.log(`${label}: ${Math.round(maxS / 60)}분 기다려도 조용해지지 않아 그대로 잰다(${l.text}). 시간을 재는 값에 기기 부하가 들어간다`);
+  return l;
+}
+
 export function build({ quiet = true } = {}) {
   execSync('npx vite build', { cwd: ROOT, stdio: quiet ? 'pipe' : 'inherit' });
 }

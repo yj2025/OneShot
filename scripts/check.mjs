@@ -1,14 +1,19 @@
 // npm run check: 빌드, 단일 파일, 외부 요청, 자동 플레이 완주(교전→전원 제압→판 종료→재시작), 콘솔 오류, 한글 입력 이동
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, build, launch, openGame, clickStart, makeMouse, makeAutoPilot, sleep } from './lib.mjs';
+import { ROOT, build, launch, openGame, clickStart, makeMouse, makeAutoPilot, sleep, waitQuiet } from './lib.mjs';
 
 const W = 1280, H = 720;
-const results = [];
-function rec(name, ok, detail = '') { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`); }
+const results = [], skipped = [];
+// 걸린 시간: 앞 기록에서 이 기록까지(대략 그 검사가 걸린 시간). 끝에 오래 걸린 순으로 적는다(2026-12-04 작업 방식 점검: 전체 check 한 번이 55~60분이었다)
+const T0 = Date.now(); let lastT = T0;
+function rec(name, ok, detail = '') { const t = Date.now(); results.push({ name, ok, detail, secs: (t - lastT) / 1000 }); lastT = t; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`); }
+function skip(name, detail) { lastT = Date.now(); skipped.push(name); console.log(`SKIP  ${name} — ${detail}`); }
 
 let browser;
 async function main() {
+  // 전체 check는 다른 게임이 없을 때 시작한다((로1) 앞에서 한 번 더 본다). 게임이 돌던 때의 전체 check는 (로1)에서 실패해 통째로 다시 돌렸다
+  if (!process.env.CHECK_ONLY) await waitQuiet('check');
   // 1. 빌드. 얼려 둔 다른 빌드(BC_DIST)로 검사 하나만 돌릴 때(CHECK_ONLY)는 빌드하지 않는다. 촬영이 도는 동안 dist를 지우지 않게 한다(2026-11-25)
   if (process.env.BC_DIST && process.env.CHECK_ONLY) console.log(`빌드 건너뜀: ${process.env.BC_DIST}`);
   else try {
@@ -1215,6 +1220,15 @@ async function main() {
   //  셋 다 사람이 끄지 않아도(검사가 끄는 상한 300초) 0이 아닌 코드로 끝나고, 기다리던 호출을 알리는 '멈춤' 줄이 있고, 남은 브라우저 프로세스가 없어야 한다
   //  CHECK_ONLY=guard 이면 이 검사만 돈다
   async function guardChecks() {
+    // 도구 검사는 도구(guard.mjs, lib.mjs, shots.mjs)가 마지막으로 셋 다 통과했을 때와 같으면 건너뛴다. 셋이 5분쯤 걸리고(일부러 멈춘 페이지를 기다린다)
+    // 게임만 바꾼 묶음에서도 매번 돌았다(2026-12-04 작업 방식 점검). BC_GUARD=1이면 늘 돈다
+    const { createHash } = await import('node:crypto');
+    const toolHash = createHash('sha1').update(['guard.mjs', 'lib.mjs', 'shots.mjs'].map((f) => fs.readFileSync(path.join(ROOT, 'scripts', f), 'utf8').replace(/\r\n/g, '\n')).join('\0')).digest('hex').slice(0, 12);
+    const passFile = path.join(ROOT, 'out', 'guard-pass.json');
+    const last = fs.existsSync(passFile) ? JSON.parse(fs.readFileSync(passFile, 'utf8')) : null;
+    const names = ['(멈1) shots가 대답 없는 페이지에서 저절로 끝나고 멈춘 곳을 알린다', '(멈2) check가 대답 없는 페이지에서 저절로 끝나고 멈춘 곳을 알린다', '(멈3) 페이지가 바쁜 반복으로 멈춰도 shots가 저절로 끝난다'];
+    if (last && last.hash === toolHash && process.env.BC_GUARD !== '1') { for (const n of names) skip(n, `도구 파일이 ${last.at}에 통과했을 때와 같다(${toolHash}). BC_GUARD=1이면 돈다`); return; }
+    const n0 = results.length;
     const { spawn, execSync, execFileSync } = await import('node:child_process');
     const LIMIT = 300, AFTER = 12;
     const dist = fs.readFileSync(path.join(ROOT, 'dist', 'index.html'), 'utf8');
@@ -1254,6 +1268,7 @@ async function main() {
     await trial('(멈1) shots가 대답 없는 페이지에서 저절로 끝나고 멈춘 곳을 알린다', ['scripts/shots.mjs', '--nobuild'], { BC_DIST: promise, BC_SHOTS_DIR: path.join(hdir, 'shots') });
     await trial('(멈2) check가 대답 없는 페이지에서 저절로 끝나고 멈춘 곳을 알린다', ['scripts/check.mjs'], { BC_DIST: promise, CHECK_ONLY: 'motion' });
     await trial('(멈3) 페이지가 바쁜 반복으로 멈춰도 shots가 저절로 끝난다', ['scripts/shots.mjs', '--nobuild'], { BC_DIST: busy, BC_SHOTS_DIR: path.join(hdir, 'shots') });
+    if (results.slice(n0).every((r) => r.ok)) fs.writeFileSync(passFile, JSON.stringify({ hash: toolHash, at: new Date().toLocaleString('sv-SE').slice(0, 16) }));
   }
   // (벽1)(벽2) 바깥벽 겉면에는 바깥벽만 드러나고, 놓인 것은 막힌 것을 뚫지 않는다(규칙성과 반듯함, 2026-11-26).
   //  critic 59가 '벽 아랫단에 같은 간격으로 이어진 점선 같은 검은 자국'으로 본 것은 실내 낙엽 카드가 바깥벽을 뚫고 나온 것이었다(실내 바닥 높이 0.71 m).
@@ -1268,6 +1283,7 @@ async function main() {
   //  (로2) 로딩 화면이 떠 있는 동안 화면 갱신(requestAnimationFrame)이 2초 넘게 멈추지 않는다(고치기 전: 셰이더 준비 13.4초, 건물과 마당 짓기 7.6초)
   //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 로딩 시간). CHECK_ONLY=load 이면 이 검사만 돈다
   async function loadChecks() {
+    const quiet = await waitQuiet('(로1)');
     const L2 = await launch({ width: W, height: H });
     await L2.context.addInitScript(() => {
       // 멈춤은 페이지를 연 순간(0)부터 잰다. 마지막 멈춤(메뉴가 뜨기 직전)도 넣으려고 멈춤을 먼저 적고 준비 여부를 본다
@@ -1292,7 +1308,7 @@ async function main() {
     await L2.browser.close();
     const sec = (ms) => (ms / 1000).toFixed(1);
     rec('(로1) 페이지를 열고 메뉴가 뜨기까지 20초 이하', r.ld.readyAt <= 20000,
-      `${sec(r.ld.readyAt)}초(셰이더 프로그램 ${r.programs}개, 렌더러 ${L2.renderer}), 단계별 ms ${JSON.stringify(r.stages)}`);
+      `${sec(r.ld.readyAt)}초(셰이더 프로그램 ${r.programs}개, 렌더러 ${L2.renderer}, 다른 게임·GPU 부하 ${quiet.busy ? quiet.text : '없음'}), 단계별 ms ${JSON.stringify(r.stages)}`);
     rec('(로2) 로딩 화면이 2초 넘게 멈추지 않는다', r.ld.maxGap <= 2000,
       `가장 긴 멈춤 ${sec(r.ld.maxGap)}초('${r.ld.atMsg}'), 1초 넘는 멈춤 ${r.ld.gaps.length}번${r.ld.gaps.length ? ' [' + r.ld.gaps.map((x) => `${sec(x[1])}초 '${x[2]}'`).join(', ') + ']' : ''}, 화면 갱신 ${r.ld.frames}번`);
   }
@@ -1914,7 +1930,8 @@ async function main() {
     if (s.phase === 'won') break;
     if (Date.now() - lastLog > 15000) {
       lastLog = Date.now();
-      console.log(`  … ${((Date.now() - t0) / 1000).toFixed(0)}s 제압 ${s.kills}/${s.bots.length} 발사 ${s.stats.shotsFired} 명중 ${s.stats.hits} 피격 ${s.stats.playerHits} 사망 ${s.stats.deaths}`);
+      // 남은 봇의 자리와 상태, 플레이어 자리도 적는다. 마지막 봇을 몇 분 못 찾은 판(2026-12-04, 432초)을 기록이 없어 다시 돌려도 가르지 못했다
+      console.log(`  … ${((Date.now() - t0) / 1000).toFixed(0)}s 제압 ${s.kills}/${s.bots.length} 발사 ${s.stats.shotsFired} 명중 ${s.stats.hits} 피격 ${s.stats.playerHits} 사망 ${s.stats.deaths} 플레이어 ${s.player.x.toFixed(1)},${s.player.z.toFixed(1)} 남은 봇 ${JSON.stringify(s.bots.filter((b) => b.alive).map((b) => [+b.x.toFixed(1), +b.z.toFixed(1), b.state]))}`);
     }
     await sleep(30);
   }
@@ -1939,6 +1956,8 @@ async function main() {
 main().catch(e => rec('예외', false, String(e.stack || e).slice(0, 500))).finally(async () => {
   if (browser) await browser.close();
   const failed = results.filter(r => !r.ok);
-  console.log(`\n결과: ${results.length - failed.length}/${results.length} 통과${failed.length ? ' — 실패: ' + failed.map(f => f.name).join(', ') : ''}`);
+  const slowest = results.slice().sort((a, b) => b.secs - a.secs).slice(0, 8);
+  console.log(`\n걸린 시간 ${((Date.now() - T0) / 60000).toFixed(1)}분. 오래 걸린 검사: ${slowest.map((r) => `${r.name.slice(0, 18)} ${r.secs.toFixed(0)}초`).join(', ')}`);
+  console.log(`결과: ${results.length - failed.length}/${results.length} 통과${skipped.length ? `, 건너뜀 ${skipped.length}` : ''}${failed.length ? ' — 실패: ' + failed.map(f => f.name).join(', ') : ''}`);
   process.exit(failed.length ? 1 : 0);
 });

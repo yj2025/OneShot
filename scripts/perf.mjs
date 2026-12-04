@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { OUT, ensureDir, build, launch, openGame, clickStart, makeMouse, makeAutoPilot, sleep } from './lib.mjs';
+import { OUT, ensureDir, build, launch, openGame, clickStart, makeMouse, makeAutoPilot, sleep, waitQuiet } from './lib.mjs';
 
 // 측정하는 동안 GPU를 쓰는 다른 프로세스(nvidia-smi pmon). 다른 3D 게임이 켜져 있으면 GPU를 나눠 써서 장면 패스가 몇 프레임씩 두 배로 늘고,
 // 그 튐이 p95 언저리에 걸려 같은 빌드가 13~17 ms를 오간다(2026-11-24, League of Legends가 SM 7%를 쓰는 동안). 결과에 함께 적어 기기 탓과 게임 탓을 가른다
@@ -20,6 +20,7 @@ const gpuLoad = () => {
 const W = 1920, H = 1080;
 const TARGET = { gpu: '데스크톱 RTX 5060 Ti', resolution: '1920x1080', fps: 60, frameMs: 16.7 };
 if (!process.argv.includes('--nobuild')) build();
+const quiet = await waitQuiet('perf');
 const L = await launch({ width: W, height: H });
 console.log(`렌더러: ${L.renderer} (${L.mode})`);
 const loadBefore = gpuLoad();
@@ -85,7 +86,16 @@ for (const seed of ['7', '21']) {
   const mean = ft.reduce((a, b) => a + b, 0) / ft.length, over33 = ft.filter((x) => x > 33.4).length;
   const c = { seed, frames: ft.length, seconds: +r.seconds.toFixed(1), phase: s.phase, kills: s.kills, deaths: s.stats.deaths, meanMs: +mean.toFixed(2), p99Ms: +q(0.99).toFixed(2), worstMs: +ft[ft.length - 1].toFixed(2), over33, over33Pct: +(over33 / ft.length * 100).toFixed(3) };
   c.ok = c.p99Ms <= TARGET.frameMs && c.over33Pct <= 0.1;
+  // 느린 프레임(25 ms 넘는 것 가운데 느린 순 10개)을 그 프레임의 CPU 쪽 기록과 함께 남긴다(2026-12-04 작업 방식 점검).
+  // 전에는 프레임 시간만 남아, 튀는 값이 나오면 원인을 볼 수 없어 같은 측정을 다시 돌렸다. 갱신·제출이 작은데 프레임이 길면 JS 밖(GPU, 브라우저, 기기)이다
+  { const fr = r.frames, cp = r.cpu; let acc = 0; const at = fr.map((x) => (acc += x));
+    c.slow = fr.map((x, i) => [x, i]).filter(([x]) => x > 25).sort((a, b) => b[0] - a[0]).slice(0, 10).map(([x, i]) => {
+      const k = cp[i] || [], pv = cp[i - 1] || k, js = (k[0] || 0) + (k[3] || 0);
+      return { ms: +x.toFixed(1), atS: +(at[i] / 1000).toFixed(1), updateMs: +(k[0] || 0).toFixed(1), botMs: +(k[1] || 0).toFixed(1), planMs: +(k[2] || 0).toFixed(1), submitMs: +(k[3] || 0).toFixed(1),
+        programs: [pv[4], k[4]], textures: [pv[6], k[6]], shots: k[12], deaths: k[10], phase: k[13], pos: [k[16], k[17]], inside: k[19], particles: k[20], outsideJs: js < x * 0.3 };
+    }); }
   combat.push(c);
+  for (const v of c.slow.slice(0, 3)) console.log(`    느린 프레임 ${v.ms} ms @${v.atS} s: 갱신 ${v.updateMs}(봇 ${v.botMs}, 길 ${v.planMs}) 제출 ${v.submitMs} ms${v.outsideJs ? ' → 대부분 JS 밖(GPU·브라우저·기기)' : ''}, 셰이더 ${v.programs[0]}→${v.programs[1]}, 텍스처 ${v.textures[0]}→${v.textures[1]}, ${v.phase} 발사 ${v.shots} 자리 ${v.pos}`);
   console.log(`  교전 시드 ${seed}: ${c.seconds} s, 평균 ${c.meanMs} ms, p99 ${c.p99Ms} ms, 최악 ${c.worstMs} ms, 33 ms 넘음 ${over33}/${ft.length} (${c.over33Pct}%), ${s.phase} 제압 ${s.kills} 사망 ${s.stats.deaths} → ${c.ok ? '통과' : '미달'}`);
   await page.close();
 }
@@ -93,7 +103,7 @@ const loadAfter = gpuLoad();
 const others = [...new Set([...(loadBefore || []), ...(loadAfter || [])].map((p) => p.name))];
 const res = {
   renderer: L.renderer, browserMode: L.mode, software: L.software,
-  otherGpuLoad: loadBefore === null ? null : { before: loadBefore, after: loadAfter || [] },
+  otherGpuLoad: loadBefore === null ? null : { before: loadBefore, after: loadAfter || [] }, waitedFor: quiet.text || null,
   note: L.software ? '소프트웨어 렌더러에서 잰 값 — 참고용' : '실제 GPU에서 잰 값(vsync 해제). 목표 기기(데스크톱 RTX 5060 Ti)가 아닌 GPU에서 쟀다면 추정치다.',
   resolution: `${W}x${H}`, target: TARGET, runs, combat,
   meetsTarget: runs[0].p95Ms <= TARGET.frameMs && runs[0].scope.onP95Ms <= TARGET.frameMs && runs[0].iron.adsP95Ms <= TARGET.frameMs && combat.every((c) => c.ok),
