@@ -12,14 +12,38 @@ const UP = V(0, 1, 0);
 // 관절 번호
 const J = { pelvis: 0, chest: 1, head: 2, shL: 3, elL: 4, haL: 5, shR: 6, elR: 7, haR: 8, hipL: 9, knL: 10, ftL: 11, hipR: 12, knR: 13, ftR: 14 };
 const EDGES = [[0, 1], [1, 2], [1, 3], [1, 6], [3, 6], [3, 4], [4, 5], [6, 7], [7, 8], [0, 9], [0, 12], [9, 12], [9, 10], [10, 11], [12, 13], [13, 14], [3, 9], [6, 12], [3, 12], [6, 9], [2, 3], [2, 6]];
-// 옷 색(sRGB). 천 맵(fabric.js)은 선형 평균을 이 색에 맞춘다. 선형 반사율로 셔츠 10~15%, 바지 9~12%, 조끼 6~9%다.
-// 이전에는 평균 반사율 0.1짜리 천 텍스처에 색을 곱해 셔츠가 2~3%였다. 그늘과 역광에서 사람만 검은 판이 된 까닭이다(15라운드)
-const OUTFITS = [
-  { shirt: '#57594c', pants: '#4e5045', vest: '#47493a', helmet: 0x504c3e },
-  { shirt: '#535861', pants: '#474c53', vest: '#3b3f45', helmet: 0x3e4146 },
-  { shirt: '#665f4e', pants: '#5b5545', vest: '#524b3e', helmet: 0x575042 },
-  { shirt: '#51554b', pants: '#474a42', vest: '#3f423b', helmet: 0x44463f },
+// 옷차림 표(봇의 옷 색 묶음, 2026-12-04). 색은 실제 피복 색의 근삿값(sRGB)이다. 천 맵(fabric.js)은 선형 평균을 이 색에 맞춘다.
+// 예전 OUTFITS는 봇마다 한 색상(올리브 또는 회청)에서 셔츠·바지·조끼·헬멧의 반사율이 4.9~11.6%로 1.5~2배뿐이었고, 배낭은 조끼 색,
+// 장갑·부츠·띠는 네 봇이 같은 어두운 회색이었다. 그래서 몸을 거리장으로 다시 지은 뒤에도 '단색의 매끈한 마네킹'으로 읽혔다(A/B 73~76, 110, 145~149, critic 74).
+// 실제 장비는 옷마다 색상이 다르고(레인저 그린, 코요테, 카키, 검정) 반사율이 3~35%로 벌어진다. 훈련장이라 네 사람이 서로 다른 옷을 입는다.
+// 그 전 이력: 평균 반사율 0.1짜리 천 텍스처에 색을 곱해 셔츠가 2~3%였을 때는 그늘과 역광에서 사람만 검은 판이 됐다(15라운드)
+// 채도: 실제 코요테(채도 약 50%)와 카키를 그대로 쓰면 화면에서 주황·노랑 장난감처럼 떴다(첫 촬영 k1). 카메라가 흐린 날의 색을 더 죽이는 몫까지
+// 옷 색에 넣어, 색상은 실제를 따르고 채도는 기준선의 올리브 옷(15~20%)과 같은 25% 이하로 둔다. 밝기는 실제처럼 옷마다 벌린다(선형 반사율 3~20%).
+// 윗옷에는 살색에 가까운 베이지를 쓰지 않는다(역광에서 맨 어깨로 읽혔다, k1의 26-close-bot-doorway)
+const C = {
+  ranger: '#4f5344', olive: '#585845', coyote: '#6b6150', coyoteDk: '#544c40', khaki: '#7c7464', tan: '#7a7262',
+  black: '#2d2d2c', blackDk: '#262422', wolf: '#6b6c69', navy: '#353a44', charcoal: '#3a3a39',
+};
+// 위장 무늬(특정 상표의 무늬가 아니다): 바탕 위에 10~20 cm 얼룩 셋과 3~6 cm 잔 얼룩을 차례로 덮는다(body.js paintBody, 잡음 n1·n2·n3).
+// 잡음의 분포(out/dev/bots2/noiseq.mjs): n1 0.40 아래 약 25%, 0.59 위 약 25%, n2 0.61 위 약 23%, n3 0.70 위 약 12%
+// 숲 무늬의 선형 반사율: 짙은 얼룩 4%, 갈색 9%, 바탕 14%, 밝은 얼룩 19%
+const CAMO = {
+  wood: { base: '#6b6a54', layers: [['#5c5243', 0, 0.41, 0.39], ['#807b68', 0, 0.58, 0.6], ['#565a46', 1, 0.6, 0.62], ['#3a3a32', 2, 0.7, 0.72]] },
+  arid: { base: '#837a66', layers: [['#6e6050', 0, 0.41, 0.39], ['#999180', 0, 0.58, 0.6], ['#6a6a56', 1, 0.6, 0.62], ['#4e4639', 2, 0.71, 0.73]] },
+};
+// 봇마다 옷차림: 윗옷, 바지, 조끼(판 조끼와 탄창 주머니), 주머니(배낭, 덤프 주머니), 헬멧, 장갑, 부츠, 띠(조끼 허리 띠·어깨끈), 보호대(무릎), 얼굴 가리개
+const KITS = [
+  { shirt: CAMO.wood, pants: CAMO.wood, vest: C.coyote, pouch: C.coyote, helmet: C.tan, glove: C.black, boot: C.coyote, strap: C.coyoteDk, pad: C.black, face: C.coyoteDk },
+  { shirt: C.wolf, pants: C.navy, vest: C.black, pouch: C.ranger, helmet: C.black, glove: C.black, boot: C.blackDk, strap: C.black, pad: C.black, face: C.black },
+  { shirt: C.charcoal, pants: C.khaki, vest: C.ranger, pouch: C.coyote, helmet: C.ranger, glove: C.coyote, boot: C.tan, strap: C.ranger, pad: C.ranger, face: C.charcoal },
+  { shirt: C.olive, pants: CAMO.arid, vest: C.coyote, pouch: C.ranger, helmet: C.tan, glove: C.black, boot: C.coyote, strap: C.coyoteDk, pad: C.coyote, face: C.black },
 ];
+const _lin = (h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };   // three의 Color는 sRGB 문자열을 선형으로 읽는다
+// 옷 하나 → 재질 바탕색(문자열)과 paintBody의 칠(선형)
+function garment(g) {
+  if (typeof g === 'string') return { hex: g, paint: null };
+  return { hex: g.base, paint: { base: _lin(g.base), layers: g.layers.map(([t, fi, lo, hi]) => ({ tone: _lin(t), f: fi, lo, hi })) } };
+}
 
 function limbMesh(mat, r0, r1, seg = 10) {
   const g = new THREE.CylinderGeometry(r1, r0, 1, seg, seg > 6 ? 10 : 1); g.translate(0, 0.5, 0);
@@ -49,29 +73,33 @@ export class Bot {
     this.rng = rng;
     // 동작의 난수(2단계 ②): 게임 공용 난수(플레이어 탄 퍼짐과 같은 열)를 더 쓰지 않도록 봇마다 따로 둔다
     { let a = (0x9e3779b9 ^ (idx * 7919 + 13)) >>> 0; this.mr = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-    const o = OUTFITS[idx % OUTFITS.length];
+    const kit = KITS[idx % KITS.length];
     this.height = 0.97 + rng() * 0.06; // 키 비율
     // 몸: 거리장으로 지은 옷 입은 사람 하나를 뼈 11개에 스키닝한다(body.js). 재질은 영역마다 하나(셔츠, 바지, 조끼, 장갑, 부츠, 얼굴 가리개, 띠, 보호대).
-    // 장갑, 부츠, 띠는 반사율 4~8%(이전 1~2%)로 올렸다. 그늘과 역광에서 몸 전체가 한 덩어리의 검은 판이 되지 않게 하려는 것이다
+    // 영역마다 옷차림 표(KITS)의 색이고, 위장 무늬는 봇마다 정점 색으로 칠한다(paintBody)
     // 몸 메시의 UV는 0.25 m가 1이다. 천 맵 한 장(4 cm)이 실제 치수가 되게 반복한다
     const fab = (c, rough, grime, seed) => { const F = fabricMaps(c, { kind: 'ripstop', seed }); for (const tx of [F.map, F.normalMap]) tx.repeat.set(6.25, 6.25); return bcMaterial({ map: F.map, normalMap: F.normalMap, roughness: rough, envMapIntensity: 0.5, vertexColors: true }, { grime }); };
-    const plain = (c, rough, grime) => bcMaterial({ color: c, roughness: rough, vertexColors: true }, { grime });
+    const plain = (c, rough, grime) => bcMaterial({ color: new THREE.Color(c), roughness: rough, vertexColors: true }, { grime });
+    const G = Object.fromEntries(['shirt', 'pants', 'vest'].map((k) => [k, garment(kit[k])]));
     const M = {
-      shirt: fab(o.shirt, 0.95, 0.3, idx * 4 + 1), pants: fab(o.pants, 1, 0.5, idx * 4 + 2),
-      vest: fab(o.vest, 0.88, 0.3, idx * 4 + 3), glove: plain(0x45433d, 0.85, 0), boot: plain(0x332e28, 0.75, 0.4),
-      face: fab('#34332f', 1, 0, idx * 4 + 4), strap: plain(0x3a3b36, 0.9, 0.2), pad: plain(0x3e3e38, 0.65, 0.3),
-      helmet: (() => { const F = fabricMaps('#' + new THREE.Color(o.helmet).getHexString(), { kind: 'ripstop', seed: idx * 4 + 9 }); for (const tx of [F.map, F.normalMap]) tx.repeat.set(5, 5); return bcMaterial({ map: F.map, normalMap: F.normalMap, roughness: 0.92, envMapIntensity: 0.2 }, { grime: 0.2 }); })(),
+      shirt: fab(G.shirt.hex, 0.95, 0.3, idx * 4 + 1), pants: fab(G.pants.hex, 1, 0.5, idx * 4 + 2),
+      vest: fab(G.vest.hex, 0.88, 0.3, idx * 4 + 3), glove: plain(kit.glove, 0.85, 0), boot: plain(kit.boot, 0.75, 0.4),
+      face: fab(kit.face, 1, 0, idx * 4 + 4), strap: plain(kit.strap, 0.9, 0.2), pad: plain(kit.pad, 0.65, 0.3),
+      helmet: (() => { const F = fabricMaps(kit.helmet, { kind: 'ripstop', seed: idx * 4 + 9 }); for (const tx of [F.map, F.normalMap]) tx.repeat.set(5, 5); return bcMaterial({ map: F.map, normalMap: F.normalMap, roughness: 0.92, envMapIntensity: 0.2 }, { grime: 0.2 }); })(),
       lens: bcMaterial({ color: 0x0b0c0d, roughness: 0.12, metalness: 0.4 }, { grime: 0 }),
       dark: bcMaterial({ color: 0x2a2a27, roughness: 0.9 }, { grime: 0 }),
       gun: bcMaterial({ color: 0x1f2020, roughness: 0.5, metalness: 0.5 }, { grime: 0 }),
-      pouch: bcMaterial({ color: new THREE.Color(o.vest), roughness: 1 }, { grime: 0.3 }),
+      // 배낭과 덤프 주머니: 단색 둥근 상자는 매끈한 플라스틱으로 읽혀 천 맵을 입힌다(상자 면마다 UV 0~1, 한 면 약 0.25 m)
+      pouch: (() => { const F = fabricMaps(kit.pouch, { kind: 'ripstop', seed: idx * 4 + 7 }); for (const tx of [F.map, F.normalMap]) tx.repeat.set(6, 6); return bcMaterial({ map: F.map, normalMap: F.normalMap, roughness: 1, envMapIntensity: 0.5 }, { grime: 0.3 }); })(),
       strapS: bcMaterial({ color: 0x2c2d29, roughness: 0.9 }, { grime: 0 }),
     };
+    // 몸의 정점 색: 위장 무늬 영역은 무늬 톤, 나머지는 바탕색. 둘 다 먼지를 섞는다(body.js paintBody)
+    this.paint = Object.fromEntries(['shirt', 'pants', 'vest', 'glove', 'boot', 'face', 'strap', 'pad'].map((k) => [k, G[k] ? (G[k].paint || { base: _lin(G[k].hex), layers: [] }) : { base: _lin(kit[k]), layers: [] }]));
     this.M = M;
     const grp = new THREE.Group();
     this.group = grp;
     const box = (mat, sx, sy, sz) => new THREE.Mesh(new RoundedBoxGeometry(sx, sy, sz, 3, Math.min(sx, sy, sz) * 0.32), mat);
-    this.body = createBody(M);
+    this.body = createBody(M, this.paint);
     grp.add(this.body.mesh);
     this.parts = { head: new THREE.Group(), sling: limbMesh(M.strapS, 0.012, 0.012, 4) };
     // 머리: 헬멧 + 고글(얼굴 가리개와 목은 몸 메시에 있다)

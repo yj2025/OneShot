@@ -286,7 +286,7 @@ function* bodySteps(h) {
   let nr; while (!(nr = nets.next()).done) yield* pause();
   const { pos, nrm, index } = nr.value;
   const nv = pos.length / 3;
-  const skinIndex = new Uint16Array(nv * 4), skinWeight = new Float32Array(nv * 4), color = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), region = new Uint8Array(nv);
+  const skinIndex = new Uint16Array(nv * 4), skinWeight = new Float32Array(nv * 4), color = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), region = new Uint8Array(nv), camo = new Float32Array(nv * 3), dustW = new Float32Array(nv);
   const p = V(0, 0, 0), n = V(0, 0, 0);
   for (let v = 0; v < nv; v++) {
     if (v % 15000 === 14999) yield* pause();
@@ -301,30 +301,30 @@ function* bodySteps(h) {
     c *= 0.93 + 0.14 * vnoise(p.x * 9, p.y * 9, p.z * 9);
     const rgb = [c, c, c];
     const mul = (k, a) => { rgb[0] *= 1 + (k[0] - 1) * a; rgb[1] *= 1 + (k[1] - 1) * a; rgb[2] *= 1 + (k[2] - 1) * a; };
-    const cloth = part.region === R.shirt || part.region === R.pants;
-    if (cloth) {
-      // 위장 얼룩: 셔츠와 바지에 10~20 cm 크기의 세 가지 톤. 색은 옷 색에 곱하는 배율이라 네 봇의 옷 색마다 다른 무늬가 된다.
-      // 한 가지 색의 매끈한 천은 가까이서 '칠한 마네킹'으로 읽힌다(2단계 ① 중간 관찰)
-      const q = 6.5, o = part.region === R.pants ? 11 : 0;
-      const n1 = vnoise(p.x * q + o, p.y * q, p.z * q) * 0.7 + vnoise(p.x * q * 2.3, p.y * q * 2.3 + o, p.z * q * 2.3) * 0.3;
-      const n2 = vnoise(p.x * q * 1.3 + 40, p.y * q * 1.3, p.z * q * 1.3 + o) * 0.75 + vnoise(p.x * 19, p.y * 19 + 40, p.z * 19) * 0.25;
-      mul([0.56, 0.52, 0.45], ss(0.38, 0.34, n1));      // 짙은 갈색 얼룩
-      mul([1.24, 1.22, 1.1], ss(0.62, 0.66, n1));     // 밝은 바탕
-      mul([0.78, 0.9, 0.72], ss(0.6, 0.64, n2));       // 녹색 얼룩
+    // 위장 무늬의 잡음(봇의 옷 색 묶음, 2026-12-04): 10~20 cm 얼룩 둘(n1, n2)과 3~6 cm 잔 얼룩(n3). 색은 여기서 칠하지 않는다.
+    // 이 메시는 네 봇이 나눠 쓰므로, 무늬를 정점 색에 구우면 봇마다 옷을 바꿀 수 없었다. 봇마다 자기 옷차림 표로 칠한다(paintBody, bots.js KITS).
+    // 예전에는 옷 색에 곱하는 배율(0.56~1.24)이라 어두운 올리브 바탕에서 얼룩이 몇 %p뿐이었다(A/B 145~149 '단색의 매끈한 마네킹')
+    {
+      const q = 6.5, o = part.region * 11;
+      camo[v * 3] = vnoise(p.x * q + o, p.y * q, p.z * q) * 0.7 + vnoise(p.x * q * 2.3, p.y * q * 2.3 + o, p.z * q * 2.3) * 0.3;
+      camo[v * 3 + 1] = vnoise(p.x * q * 1.3 + 40, p.y * q * 1.3, p.z * q * 1.3 + o) * 0.75 + vnoise(p.x * 19, p.y * 19 + 40, p.z * 19) * 0.25;
+      camo[v * 3 + 2] = vnoise(p.x * 15 + 70, p.y * 15, p.z * 15 + o);
     }
-    // 바랜 자리: 무릎 앞, 팔꿈치, 엉덩이(닳고 먼지가 낀다). 먼지는 밝은 흙색이다
-    const dust = [1.16, 1.1, 0.96];
+    // 바랜 자리: 무릎 앞, 팔꿈치, 엉덩이(닳고 먼지가 낀다). 먼지는 옷 위에 덮이는 밝은 흙색이다(paintBody가 옷 색과 섞는다).
+    // 예전에는 옷 색에 곱하는 배율(1.16배)이라 검은 부츠나 남색 바지에서는 보이지 않았다
+    let dw = 0;
+    const mulDust = (a) => { dw = 1 - (1 - dw) * (1 - a); };
     if (part.region === R.pants || part.region === R.pad) {
       for (const sx of [-1, 1]) {
         const dk = Math.hypot(p.x - 0.11 * sx, (p.y - 0.5) * 0.8, Math.min(0, p.z + 0.03) * 0.5);
-        if (p.z < 0.02) mul(dust, 0.6 * ss(0.11, 0.03, dk));
+        if (p.z < 0.02) mulDust(0.6 * ss(0.11, 0.03, dk));
       }
-      if (p.z > 0.06 && p.y > 0.8) mul(dust, 0.35 * ss(0.84, 0.95, p.y));
+      if (p.z > 0.06 && p.y > 0.8) mulDust(0.35 * ss(0.84, 0.95, p.y));
     }
     // 바짓단과 부츠: 아래로 갈수록 흙먼지
-    if (part.region === R.pants || part.region === R.boot) mul(dust, 0.7 * ss(0.42, 0.08, p.y));
+    if (part.region === R.pants || part.region === R.boot) mulDust(0.7 * ss(0.42, 0.08, p.y));
     if (part.region === R.shirt) {
-      for (const k of [4, 7]) { const e = BIND_J[k]; mul(dust, 0.4 * ss(0.07, 0.02, Math.hypot(p.x - e.x, p.y - e.y, p.z - e.z - 0.03))); }
+      for (const k of [4, 7]) { const e = BIND_J[k]; mulDust(0.4 * ss(0.07, 0.02, Math.hypot(p.x - e.x, p.y - e.y, p.z - e.z - 0.03))); }
     }
     // 바지 바깥 솔기: 다리 바깥쪽 세로 선(재봉 자리의 골)
     if (part.region === R.pants && p.y < 0.92) {
@@ -332,7 +332,7 @@ function* bodySteps(h) {
       const a = Math.abs(Math.atan2(az, ax));
       mul([0.78, 0.78, 0.78], ss(0.09, 0.03, a));
     }
-    color[v * 3] = rgb[0]; color[v * 3 + 1] = rgb[1]; color[v * 3 + 2] = rgb[2];
+    color[v * 3] = rgb[0]; color[v * 3 + 1] = rgb[1]; color[v * 3 + 2] = rgb[2]; dustW[v] = dw;
     const ax = Math.abs(n.x), ay = Math.abs(n.y);
     const S = 4;
     if (ay >= ax && ay >= Math.abs(n.z)) { uv[v * 2] = p.x * S; uv[v * 2 + 1] = p.z * S; }
@@ -363,14 +363,48 @@ function* bodySteps(h) {
   const bindLen = fr.map(f => f.len === null ? null : (f.len ?? f.y.length()));
   const bindMat = fr.map((f, i) => i === B.head ? new THREE.Matrix4().makeTranslation(BIND_J[2].x, BIND_J[2].y, BIND_J[2].z) : frameMatrix(f, bindLen[i], new THREE.Matrix4()));
   const inverses = bindMat.map(m => m.clone().invert());
-  return { geo, bindLen, inverses, tris: idx.length / 3, verts: nv, ms: ms + performance.now() - t0 };
+  // shade: 옷 색을 뺀 정점 그늘(틈 그늘, 잔 얼룩, 먼지, 솔기). camo: 위장 잡음 셋. region: 영역 번호. 봇마다 paintBody로 칠한다
+  return { geo, bindLen, inverses, tris: idx.length / 3, verts: nv, shade: color, camo, dust: dustW, region, ms: ms + performance.now() - t0 };
 }
 
-// 봇 하나의 몸: 재질 배열(REGIONS 차례)을 받아 SkinnedMesh를 만든다
-export function createBody(mats) {
+// 봇 하나의 정점 색: 나눠 쓰는 그늘(shade)에 영역마다 옷 무늬의 배율을 곱한다.
+//  paint[영역 이름] = { base: 재질 바탕색(선형), layers: [{ tone: 선형 색, f: 잡음 번호(0~2), lo, hi }] }. 층은 차례로 덮는다(smoothstep(lo, hi, 잡음)만큼).
+//  재질의 바탕 맵이 base 색이라, 정점 색은 톤 ÷ base 배율이다. 층이 없는 영역은 바탕색에 먼지만 섞는다.
+//  먼지(무릎, 팔꿈치, 바짓단, 부츠)는 마른 흙색(선형 약 15%)을 dust 무게 × DUST_K만큼 섞는다
+const DUST_LIN = [0.2, 0.16, 0.105], DUST_K = 0.55;
+export function paintBody(D, paint) {
+  const nv = D.region.length, out = new Float32Array(nv * 3), P = REGIONS.map((k) => paint[k] || null);
+  for (let v = 0; v < nv; v++) {
+    const pr = P[D.region[v]];
+    let r = 1, g = 1, b = 1;
+    if (pr) {
+      let c0 = pr.base[0], c1 = pr.base[1], c2 = pr.base[2];
+      for (const L of pr.layers || []) {
+        const w = ss(L.lo, L.hi, D.camo[v * 3 + L.f]);
+        if (w <= 0) continue;
+        c0 += (L.tone[0] - c0) * w; c1 += (L.tone[1] - c1) * w; c2 += (L.tone[2] - c2) * w;
+      }
+      const dw = D.dust[v] * DUST_K;
+      if (dw > 0) { c0 += (DUST_LIN[0] - c0) * dw; c1 += (DUST_LIN[1] - c1) * dw; c2 += (DUST_LIN[2] - c2) * dw; }
+      r = c0 / pr.base[0]; g = c1 / pr.base[1]; b = c2 / pr.base[2];
+    }
+    out[v * 3] = D.shade[v * 3] * r; out[v * 3 + 1] = D.shade[v * 3 + 1] * g; out[v * 3 + 2] = D.shade[v * 3 + 2] * b;
+  }
+  return out;
+}
+
+// 봇 하나의 몸: 재질 배열(REGIONS 차례)과 그 봇의 정점 색(paintBody)을 받아 SkinnedMesh를 만든다.
+// 위치, 노멀, UV, 스키닝, 색인은 네 봇이 같은 버퍼를 나눠 쓰고 정점 색만 봇마다 따로 둔다
+export function createBody(mats, paint = null) {
   const D = buildBody();
   const bones = BONES.map(() => { const b = new THREE.Bone(); b.matrixAutoUpdate = false; b.matrixWorldAutoUpdate = false; return b; });
-  const mesh = new THREE.SkinnedMesh(D.geo, REGIONS.map(k => mats[k]));
+  const geo = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal', 'uv', 'skinIndex', 'skinWeight']) geo.setAttribute(k, D.geo.getAttribute(k));
+  geo.setAttribute('color', paint ? new THREE.BufferAttribute(paintBody(D, paint), 3) : D.geo.getAttribute('color'));
+  geo.setIndex(D.geo.index);
+  for (const g of D.geo.groups) geo.addGroup(g.start, g.count, g.materialIndex);
+  geo.boundingSphere = D.geo.boundingSphere;
+  const mesh = new THREE.SkinnedMesh(geo, REGIONS.map(k => mats[k]));
   mesh.bind(new THREE.Skeleton(bones, D.inverses.map(m => m.clone())), new THREE.Matrix4());
   mesh.frustumCulled = false;
   const frames = [];
