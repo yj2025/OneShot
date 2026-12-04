@@ -627,6 +627,26 @@ async function main() {
       `8초 안의 첫 접촉 ${Y.earlyContact}/${Y.rounds}판(접촉 시각 ${Y.contactT.map((t) => t ?? '-').join('/')}초), 25초 동안 3 m 못 걸은 봇 ${Y.stuck}(가장 적게 걸은 봇 ${Y.walkedMin} m)`);
     rec('(y) ④ 같은 시드는 같은 배치', Y2.sig0 === Y.sig0, `${Y.sig0} / ${Y2.sig0}`);
   }
+  // 다가오는 봇(2026-12-03, 사용자 플레이 '봇이 너무 빨리 다가온다. 넷이서 동시에 다가오는 느낌'): 시드 21로 판을 8번 새로 시작해, 출발 자리에 선 플레이어가
+  //  4초 뒤 발밑에 세 발을 쏘고 그 자리에 머문다(체력은 채운다). 1.2초 넘게 계속 보인 봇은 하나씩 쏘아 쓰러뜨린다(0.8초 간격, 그 총성도 봇들이 듣는다).
+  //  봇마다 총성 뒤 처음으로 플레이어를 보거나 8 m 안에 든 시각을 '닿음'으로 적는다(src/aiaudit.js approach).
+  //  (다1) 한꺼번에 오지 않는다: 8판 모두 아무 10초 창 안에 닿은 봇이 2명 이하
+  //  (다2) 빠르게 오지 않는다: 판마다 플레이어 쪽으로 가는(조사·수색) 봇의 걸음 빠르기 평균 2.0 m/s 이하, 총성 뒤 첫 닿음의 중앙값 10초 이상
+  //  (다3) 경계한 봇이 멈춰 서지 않는다: 총성이나 동료의 소리를 듣고 경계한 봇이 90초 안에 모두 닿는다
+  //  고치기 전 빌드에서 (다1)(다2)가 실패하는 것을 먼저 확인했다(PROGRESS.md 2026-12-03). CHECK_ONLY=approach 이면 이 검사만 돈다
+  async function approachChecks() {
+    const g = await openGame(L.context, 'test=1&clock=manual&seed=21');
+    await clickStart(g.page);
+    const D = [];
+    for (let k = 0; k < 8; k++) D.push((await g.page.evaluate(() => window.__bc.ai('approach', { rounds: 1 }))).detail[0]);
+    extraErrors.push(...g.errors); extraExternal.push(...g.external); await g.page.close();
+    const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+    const bunch = D.map((o) => o.bunch), speed = D.map((o) => o.speed), firstMed = med(D.map((o) => o.first ?? 999)), stall = D.reduce((s, o) => s + o.stall, 0);
+    const arr = D.map((o) => o.arrive.map((a) => a ?? '-').join('/')).join(' | ');
+    rec('(다1) 총성 뒤 봇들이 한꺼번에 닿지 않는다(아무 10초 창 안에 2명 이하, 8판 모두)', bunch.every((b) => b <= 2), `판별 최대 ${bunch.join(',')} / 닿은 시각(초) ${arr}`);
+    rec('(다2) 봇이 빠르게 닿지 않는다(다가오는 걸음 판마다 2.0 m/s 이하, 첫 닿음 중앙값 10초 이상)', speed.every((v) => v <= 2.0) && firstMed >= 10, `걸음 ${speed.join(', ')} m/s / 첫 닿음 ${D.map((o) => o.first ?? '-').join(', ')}초(중앙 ${firstMed})`);
+    rec('(다3) 경계한 봇이 멈춰 서지 않는다(90초 안에 모두 닿음)', stall === 0, `경계하고 오지 않은 봇 ${stall} / 판별 ${D.map((o) => o.stall).join(',')}`);
+  }
   // (z) 보면서 다가오는 봇(3단계 ②): 엄폐에서 이미 플레이어를 본 채 우회하러 나선 봇(상태 investigate, seeing 참)을 문간과 방 안 여섯 곳에서
   //  플레이어 0.5~1.2 m(가까움)와 6~9 m(멂) 옆에 두면, 2초 안에 교전으로 바꾸거나 쏜다. 자동 플레이가 문간에서 마지막 봇과 0.5 m에 붙어 선 채
   //  9분 동안 아무도 쏘지 않은 교착(2026-11-19)을 잡는다. 처음 만든 (z)는 경계만 한 봇(live)을 둬서 고치기 전 빌드에서도 통과했다. 그 뒤
@@ -1421,6 +1441,7 @@ async function main() {
   if (process.env.CHECK_ONLY === 'feedback') { await feedbackChecks(); return; }
   if (process.env.CHECK_ONLY === 'contact') { await contactChecks(); return; }
   if (process.env.CHECK_ONLY === 'layout') { await layoutChecks(); return; }
+  if (process.env.CHECK_ONLY === 'approach') { await approachChecks(); return; }
   if (process.env.CHECK_ONLY === 'arms') { await armChecks(); return; }
   if (process.env.CHECK_ONLY === 'grip') { await gripChecks(); return; }
   // (자1) 팔뚝이 총을 따라 앞으로 뻗는다(파지법 묶음, 2026-11-29. 외부 플레이어 피드백 '총기 파지법이 아직도 어색하고 이상하다', 사용자가 '손과 팔의 자세'로 좁힘).
@@ -1765,7 +1786,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await slowChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await loadChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await approachChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await slowChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await loadChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

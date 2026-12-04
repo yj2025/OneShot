@@ -137,6 +137,7 @@ export class Bot {
     this.reaction = 0; this.lastSeen = -99; this.lastKnown = null; this.seeing = false;
     this.burstLeft = 0; this.shotCool = 0; this.aimErr = 0.1;
     this.searchFrom = null; this.searchN = 0; this.searchSince = 0;
+    this.contact = false;   // 이 판에서 플레이어를 본 적이 있다(맞붙었던 봇의 추격은 차례 없이 간다, squad.js)
     this.coverUntil = 0; this.suppressed = 0; this.supp = 0; this.suppFelt = 0; this.coverTry = 0; this.coverPt = null;
     this.lookYaw = this.yaw; this.thinkT = r() * 0.15;
     this.stepAcc = 0; this.hitFlinch = 0; this.flinchDir = V(0, 0, 0);
@@ -444,7 +445,7 @@ export class Bot {
   }
 
   die(dir, point, part) {
-    this.alive = false; this.state = 'dead';
+    this.alive = false; this.state = 'dead'; this.g.squad?.release(this);
     const P = this.J.map(p => p.clone());
     const vel = this.J.map((p, i) => p.clone().sub(this.prevJ[i]).divideScalar(Math.max(this.g.lastDt, 1 / 120)).multiplyScalar(0.6));
     // 피격 임펄스: 맞은 곳에 가까운 관절일수록 크게
@@ -583,7 +584,8 @@ export class Bot {
     return this.g.level.lineClear(eye, torso);
   }
 
-  hear(pos, loud, now) {
+  // fromBot: 동료의 총성이나 외침(플레이어가 직접 낸 소리가 아니다). 가까워도 차례 없이 곧장 가지 않는다(squad.js)
+  hear(pos, loud, now, fromBot = false) {
     if (!this.alive) return;
     if (this.dormant) {
       // 정지 상태여도 총성에는 움찔하고 소리 쪽으로 몸을 돌린다
@@ -600,11 +602,16 @@ export class Bot {
     const range = loud * (inSame ? 1 : 0.6);
     if (d > range) return;
     this.alerted = true;
-    if (this.state === 'patrol' || this.state === 'investigate' || this.state === 'search') {
+    if (this.state === 'patrol' || this.state === 'investigate' || this.state === 'search' || this.state === 'alert') {
       const r = this.rng;
       const err = d * 0.12;
       this.lastKnown = pos.clone().add(V((r() - 0.5) * err, 0, (r() - 0.5) * err));
-      if (this.state !== 'investigate') { this.state = 'investigate'; this.timer = 0.3 + r() * 0.8; this.path = null; }
+      // 가까운 소리(바로 뒤의 발소리)와 맞붙었던 플레이어의 소리, 이미 다가갈 차례를 받은 봇은 곧장 간다.
+      // 멀리서 소리로만 알아챈 봇은 제자리에서 경계하고(alert) 분대에 차례를 청한다(squad.js). 전에는 들은 봇이 모두 곧장 와서 한꺼번에 닿았다
+      const sq = this.g.squad;
+      if ((d < DIFF.squad.closeD && !fromBot) || this.contact || sq.has(this)) {
+        if (this.state !== 'investigate') { this.state = 'investigate'; this.timer = 0.3 + r() * 0.8; this.path = null; }
+      } else if (this.state !== 'alert' && this.state !== 'investigate' && this.state !== 'search') { this.state = 'alert'; this.timer = sq.decide(this) + d * 0.04; this.path = null; this.lookYaw = Math.atan2(-(pos.x - this.pos.x), -(pos.z - this.pos.z)); }
     }
   }
 
@@ -707,7 +714,7 @@ export class Bot {
       this.thinkT = 0.1 + r() * 0.06;
       const see = this.canSee(now);
       if (see) {
-        this.lastKnown = p.pos.clone(); this.lastSeen = now;
+        this.lastKnown = p.pos.clone(); this.lastSeen = now; this.contact = true; g.squad.release(this);
         if (!this.seeing) {
           this.seeing = true;
           // 사람 같은 반응 시간 편차
@@ -716,7 +723,7 @@ export class Bot {
           this.aimErr = DIFF.aim.start + r() * DIFF.aim.startSpread + (p.sprinting ? DIFF.aim.sprint : 0);
           this.alerted = true;
           if (this.state !== 'tocover' && this.state !== 'cover' && this.state !== 'startled') { this.state = 'engage'; this.path = null; this.burstLeft = 0; this.shotCool = this.reaction; }
-          for (const b of g.bots) if (b !== this && b.alive) b.hear(p.pos, 18, now);
+          for (const b of g.bots) if (b !== this && b.alive) b.hear(p.pos, 18, now, true);
         }
         // 이미 보고 있는 채 엄폐에서 나와 우회(investigate)하거나 수색하는 봇: 보던 것을 놓치지 않았으니 가까워지거나 길이 끝나면 교전한다.
         // 전에는 '처음 볼 때'만 교전으로 바꿔서, 엄폐 중에 본 플레이어에게 우회해 걸어가 0.6 m 옆에 선 채 쏘지 않았다(3단계 ②, 검사 (z))
@@ -765,6 +772,18 @@ export class Bot {
         else { faceYaw = this.lookYaw + Math.sin(now * 0.4 + this.idx * 2) * 0.6; }
         break;
       }
+      // 경계(squad.js): 멀리서 소리로만 알아챈 봇이 제자리에서 소리 쪽을 살핀다. 몸을 조금 낮추고 총을 들고, 고개를 좌우로 천천히 돌린다.
+      //  결정 시간이 지나면 분대에 다가갈 차례를 청하고, 받으면 조사(소리 난 쪽으로 감)로 넘어간다. 못 받으면 조금 뒤 다시 청한다
+      case 'alert': {
+        raise = 0.8; wantCrouch = 0.3;
+        faceYaw = this.lookYaw + Math.sin(now * 0.45 + this.idx * 1.7) * 0.45;
+        this.timer -= dt;
+        if (this.timer <= 0) {
+          if (g.squad.request(this, now)) { this.state = 'investigate'; this.timer = 0.2; this.path = null; }
+          else this.timer = g.squad.retry();
+        }
+        break;
+      }
       case 'investigate': {
         raise = 0.6;
         this.timer -= dt;
@@ -775,7 +794,12 @@ export class Bot {
           const ok = s && this.planTo(V(s.x, s.y, s.z), this.role === 'flank', true);
           this.timer = ok ? 99 : 51;
         }
-        if (this.path) { moveTarget = true; wantSpeed = this.role === 'flank' ? 3.3 : 2.2; }
+        if (this.path) {
+          // 사람이 경계하며 다가가는 빠르기(DIFF.squad.speed). 목표 가까이에서는 더 늦춘다. 전에는 2.2 m/s(우회 3.3)로 곧장 와서 총성 뒤 10초 남짓에 닿았다
+          const SP = DIFF.squad.speed, lk = this.lastKnown;
+          moveTarget = true; wantSpeed = this.role === 'flank' ? SP.flank : this.contact ? SP.chase : SP.probe;
+          if (lk && Math.hypot(lk.x - this.pos.x, lk.z - this.pos.z) < SP.slowD) wantSpeed = Math.min(wantSpeed, SP.slow);
+        }
         else if (this.timer > 50) { this.state = 'search'; this.timer = 3 + r() * 4; }
         break;
       }

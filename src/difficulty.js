@@ -28,4 +28,10 @@ export const DIFF = {
   botDamage: { head: 100, torso: 55, torsoSpread: 8, limb: 34, limbSpread: 4 },
   // 놓친 플레이어 찾기: 수색을 시작하고 after초가 지나거나 tries번째 수색이 넘으면 플레이어 둘레 rMin~rMax m로 몰아간다
   hunt: { after: 18, tries: 3, rMin: 2, rMax: 6 },
+  // 분대(squad.js, 2026-12-03): 멀리서(closeD m 밖) 소리로만 알아챈 봇은 제자리에서 경계하다가 decide초 뒤 다가갈 차례를 청한다(못 받으면 retry초 뒤 다시).
+  // 동시에 다가가는 봇은 press명까지, 차례 사이에 gap + 난수×gapSpread초. 차례는 플레이어를 보거나 쓰러지면, 또는 leash초 뒤 돌아온다.
+  // 다가가는 빠르기(m/s): 소리 쪽으로 probe, 우회 역할 flank, 맞붙었던 플레이어를 쫓을 때 chase, 목표 slowD m 안에서는 slow를 넘지 않는다.
+  // 전에는 들은 봇이 모두 0.3~1.1초 뒤 2.2 m/s(우회 3.3)로 곧장 와서, 총성 한 번에 셋 넷이 10초 안에 몰려 닿았다(aiaudit approach, check (다1)(다2))
+  squad: { closeD: 10, decide: { flank: [1.5, 4], hold: [6, 12] }, retry: [1, 2], press: 2, gap: 9, gapSpread: 6, leash: 45,
+    speed: { probe: 1.5, flank: 2.0, chase: 1.9, slow: 1.2, slowD: 8 } },
 };

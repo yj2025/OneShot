@@ -6,6 +6,7 @@ import { GpuTimer } from './gputime.js';
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
 import { DIFF } from './difficulty.js';
+import { Squad } from './squad.js';
 import { buildTextures } from './textures.js';
 import { Level, FL } from './level.js';
 import { FX } from './fx.js';
@@ -229,6 +230,7 @@ class Game {
       await frame();
     }
     this.bots = bots; lap('bots');
+    this.squad = new Squad(this);
     { const t0 = performance.now(); prepareLayout(this.level); this.layoutPrepMs = performance.now() - t0; } lap('layout');
     this.round = -1;
     this.post = new Post(this.renderer); this.post.gt = this.gt;
@@ -452,6 +454,7 @@ class Game {
     const defs = lay ? lay.bots : this.fixedLayout;
     this.bots.forEach((b, i) => { const d = defs[i]; b.spawnDef = d.spawn; b.patrolNodes = d.patrol; b.role = d.role; });
     for (const b of this.bots) b.reset();
+    this.squad.reset();
     this.vm.reset();
     this.threatSince = null; this.threat = false; this.threatT = 0;
     this.playTime = 0; this.stats.kills = 0; this.wonAt = null; this.deadAt = null; this.deadFade = 0;
@@ -574,7 +577,7 @@ class Game {
     this.fx.muzzleFlash(m, dir, 'rifle', 'bot', null, occ ? 0.15 : 1);
     const B = MIX.botRifle, d = this.sound.play('rifle', { pos: m, listener: L, gain: B.gain, zone: this.level.zoneAt(m.x, m.z), occluded: occ, send: B.send });
     if (d !== undefined && d < B.agcNear) { this.sound.duck(0.35, 1.0); this.sound.agc(B.agc + (1 - B.agc) * d / B.agcNear, B.agcRecover); }
-    for (const b of this.bots) if (b !== bot) b.hear(m, 30, this.time);
+    for (const b of this.bots) if (b !== bot) b.hear(m, 30, this.time, true);
   }
 
   listener() { return { pos: this.camera.position, yaw: this.player.bodyYaw }; }

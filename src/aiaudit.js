@@ -240,6 +240,68 @@ export const AIAUDIT = {
       sig0: out[0]?.sig, detail: out.map((o) => ({ start: o.start, bots: o.bots.map((b) => [b.x, b.z, b.role, b.area, b.seen ? 'SEEN' : '', b.patrol.filter((q) => q.seen).length]), contactT: o.contactT, walked: o.walked })),
     };
   },
+  // 다가오는 봇(2026-12-03 '봇이 넷이서 한꺼번에 빨리 다가옴'): 판을 rounds번 새로 시작해, 출발 자리에 선 플레이어가 pre초 뒤 발밑에 세 발을 쏘고
+  // 그 자리에 머문다(맞아도 쓰러지지 않게 체력을 채운다). respond초 넘게 계속 보인 봇은 플레이어가 한 번에 하나씩 쏘아 쓰러뜨린다(총성도 낸다. 0이면 응사하지 않는다). 봇마다 총성 뒤 처음으로 플레이어를 보거나 near m 안에 든 시각(닿음)을 적는다.
+  //  bunch: 아무 win초 창 안에 닿은 봇의 최대 수. maxSee: 1.5초 안에 플레이어를 본 봇의 최대 동시 수. hits30: 총성 뒤 30초 안에 맞은 수.
+  //  speed: 플레이어 쪽으로 가는(조사·수색·우회) 봇의 평균 걸음 빠르기(m/s, 움직이는 프레임만)
+  approach(g, { rounds = 8, pre = 4, sim = 90, near = 8, win = 10, respond = 1.2, gap = 0.8, trace = 0 } = {}) {
+    const out = [];
+    for (let k = 0; k < rounds; k++) {
+      g.reset(); g.phase = 'playing';
+      const p = g.player;
+      for (let f = 0; f < pre * 60; f++) { p.hp = 100; g.tick(1 / 60); }
+      const fwd = V(-Math.sin(p.aimYaw), 0, -Math.cos(p.aimYaw));
+      const from = V(p.pos.x, p.pos.y + 1.3, p.pos.z), dir = fwd.clone().multiplyScalar(0.8).add(V(0, -1, 0)).normalize();
+      for (let s = 0; s < 3; s++) { g.notifyBots(from, from, dir, 1.7, g.time); for (let f = 0; f < 6; f++) { p.hp = 100; g.tick(1 / 60); } }
+      const t0 = g.time, hits0 = g.stats.playerHits;
+      const arrive = g.bots.map(() => null), lastSee = g.bots.map(() => -1e9);
+      let maxSee = 0, hits30 = null, spd = 0, spdN = 0, nextKill = 0, clearT = null;
+      const seeFor = g.bots.map(() => 0), tr = [];
+      const N = Math.round(sim * 60);
+      for (let f = 1; f <= N; f++) {
+        p.hp = 100; g.tick(1 / 60);
+        const t = g.time - t0;
+        let see = 0;
+        g.bots.forEach((b, i) => {
+          if (!b.alive) return;
+          const d = Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
+          if (b.seeing) lastSee[i] = t;
+          if (arrive[i] === null && (b.seeing || d < near)) arrive[i] = +t.toFixed(1);
+          if (t - lastSee[i] < 1.5) see++;
+          seeFor[i] = b.seeing ? seeFor[i] + 1 / 60 : 0;
+          // 응사: 오래 보인 봇부터 하나씩. 총성은 실제 사격처럼 봇들에게 들린다
+          if (respond > 0 && seeFor[i] > respond && t >= nextKill) {
+            const c = b.chest, eye = V(p.pos.x, p.pos.y + 1.3, p.pos.z), dir = c.clone().sub(eye).normalize();
+            g.notifyBots(eye, eye, dir, c.distanceTo(eye), g.time);
+            if (b.alive) b.damage('torso', dir, c, g.time); if (b.alive) b.damage('torso', dir, c, g.time);
+            nextKill = t + gap;
+          }
+          if ((b.state === 'investigate' || b.state === 'search') && b.speed > 0.3) { spd += b.speed; spdN++; }
+        });
+        maxSee = Math.max(maxSee, see);
+        if (trace && f % Math.round(trace * 60) === 0) tr.push(+t.toFixed(0) + ' ' + g.bots.map((b) => b.alive ? `${b.state}${g.squad?.has(b) ? '*' : ''}@${Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z).toFixed(0)}${b.lastKnown ? '>' + Math.hypot(b.lastKnown.x - p.pos.x, b.lastKnown.z - p.pos.z).toFixed(0) : ''}` : 'x').join(' '));
+        if (clearT === null && g.bots.every((b) => !b.alive)) { clearT = +t.toFixed(1); break; }
+        if (hits30 === null && t >= 30) hits30 = g.stats.playerHits - hits0;
+      }
+      const at = arrive.filter((a) => a !== null).sort((a, b) => a - b);
+      let bunch = 0;
+      for (let i = 0; i < at.length; i++) { let n = 0; for (let j = i; j < at.length && at[j] - at[i] < win; j++) n++; bunch = Math.max(bunch, n); }
+      const stall = g.bots.filter((b, i) => b.alerted && b.alive && arrive[i] === null).length;
+      out.push({ arrive, stall, first: at.length ? at[0] : null, reached: at.length, bunch, maxSee, hits30: hits30 ?? g.stats.playerHits - hits0, clearT, speed: spdN ? +(spd / spdN).toFixed(2) : 0,
+        gaps: at.slice(1).map((a, i) => +(a - at[i]).toFixed(1)), tr, start: [+p.pos.x.toFixed(1), +p.pos.z.toFixed(1)], roles: g.bots.map((b) => b.role) });
+    }
+    const med = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+    const firsts = out.map((o) => o.first).filter((v) => v !== null);
+    return {
+      rounds: out.length, near, win,
+      bunchMax: Math.max(...out.map((o) => o.bunch)), bunchMed: med(out.map((o) => o.bunch)), bunch3: out.filter((o) => o.bunch >= 3).length,
+      seeMax: Math.max(...out.map((o) => o.maxSee)), see3: out.filter((o) => o.maxSee >= 3).length,
+      firstMed: med(firsts), firstMin: firsts.length ? Math.min(...firsts) : null,
+      reachedMin: Math.min(...out.map((o) => o.reached)), stall: out.reduce((s, o) => s + o.stall, 0), hits30Med: med(out.map((o) => o.hits30)),
+      speedMed: med(out.map((o) => o.speed)), clearMed: med(out.map((o) => o.clearT ?? 999)), cleared: out.filter((o) => o.clearT !== null).length,
+      detail: out,
+    };
+  },
   // 교전 표(3단계 ④): 봇 하나와 '사람 기준 플레이어'를 수동 시계로 맞붙여 승률과 시간을 잰다. 게임의 사격, 반동, 피격 시선 튐, 봇 판단을 그대로 거친다.
   // 사람 기준 플레이어(조작은 실제 입력 경로인 마우스 이동량과 왼쪽 버튼으로만 한다)
   //  - 알아챔: 봇이 화면 안(시선에서 0.8 rad)에 트여 보이거나, 봇이 쏘거나, 맞으면 알아챈다. 그 뒤 반응 시간 0.25~0.45 s(사람의 선택 반응 시간)
