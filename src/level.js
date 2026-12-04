@@ -239,6 +239,7 @@ export class Level {
     this.quality = quality;
     this.group = new THREE.Group();
     this.boxes = [];          // 충돌·사격용 AABB {min:[..], max:[..], mat, cover}
+    this.hills = [];          // 디딜 수 있는 흙더미의 높이 함수 {x, z, R2, f(x, z)} (groundHeight가 상자와 함께 본다)
     this.buckets = new Map(); // 재질 키 → geometry[]
     this.mats = {};
     this.lights = [];
@@ -329,6 +330,42 @@ export class Level {
 
   // ---- 기본 도형 ----
   add(matKey, geo, caster = true) { cleanGeo(geo); if (!this.buckets.has(matKey)) this.buckets.set(matKey, []); this.buckets.get(matKey).push(geo); if (caster) this.casterGeos.push({ key: matKey, geo }); }
+  // 흙더미(흙더미·차양 묶음, 2026-12-05): 높이 함수 f(x, z) 하나를 그림과 디딤이 함께 쓴다. 그림은 가운데에서 바깥으로 나가는 고리 격자이고
+  //  (꼭짓점을 이웃 삼각형이 나눠 써서 이음매가 없다), 디딤은 hills에 넣어 groundHeight가 본다(사람과 봇이 걸어 오르고, 탄피가 그 위에 멈춘다).
+  //  바닥 윤곽은 방향마다 반지름이 0.75~1.1배로 고르지 않고 한쪽으로 1~1.6배 길쭉하다. 가장자리는 땅에 묻히듯 기울기 0으로 잦아들고 꼭대기는 둥글다.
+  //  높이는 크기의 0.26~0.38배(0.21~0.84 m). 혹(20~60 cm)과 자잘한 굴곡(5~10 cm)은 월드 좌표 잡음이다. UV는 마당 땅과 같은 위에서 내려 비춘 좌표다
+  hill(cx, y0, cz, s, seed) {
+    const R = (k) => hash(seed, k, 977);
+    const H = s * (0.26 + 0.12 * R(0)), ang = R(1) * Math.PI, el = 1 + R(2) * 0.6, ca = Math.cos(ang), sa = Math.sin(ang);
+    const ph = [R(3) * 6.283, R(4) * 6.283, R(5) * 6.283], ox = R(6) * 50, oz = R(7) * 50;
+    const rim = (th) => s * (0.88 + 0.1 * Math.sin(2 * th + ph[0]) + 0.07 * Math.sin(3 * th + ph[1]) + 0.04 * Math.sin(5 * th + ph[2]));
+    const base = y0 - 0.03;
+    const f = (wx, wz) => {
+      const dx = wx - cx, dz = wz - cz, u = (dx * ca + dz * sa) / el, v = -dx * sa + dz * ca;
+      const rho = Math.hypot(u, v) / rim(Math.atan2(v, u)); if (rho >= 1) return base;
+      const k = 1 - rho * rho;
+      const lump = (noise3(wx * 1.7 + ox, 0.5, wz * 1.7 + oz) - 0.5) * 0.45 + (noise3(wx * 6 + oz, 1.5, wz * 6 + ox) - 0.5) * 0.16;
+      return base + H * Math.pow(k, 1.35) * (1 + lump * Math.min(1, k * 2));
+    };
+    const NR = 10, NA = 36, pos = [cx, f(cx, cz), cz], uv = [cx / 3, cz / 3], idx = [];
+    for (let i = 1; i <= NR; i++) {
+      const rr = Math.pow(i / NR, 0.85);
+      for (let j = 0; j < NA; j++) {
+        const th = j / NA * Math.PI * 2, rm = rim(th) * rr * (i === NR ? 1.01 : 1), u = Math.cos(th) * rm * el, v = Math.sin(th) * rm;
+        const wx = cx + u * ca - v * sa, wz = cz + u * sa + v * ca;
+        pos.push(wx, i === NR ? base : f(wx, wz), wz); uv.push(wx / 3, wz / 3);
+      }
+    }
+    const at = (i, j) => (i === 0 ? 0 : 1 + (i - 1) * NA + (j % NA));
+    for (let j = 0; j < NA; j++) idx.push(0, at(1, j + 1), at(1, j));
+    for (let i = 1; i < NR; i++) for (let j = 0; j < NA; j++) { const a = at(i, j), b = at(i, j + 1), c = at(i + 1, j), d = at(i + 1, j + 1); idx.push(a, b, d, a, d, c); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    g.computeVertexNormals();
+    this.add('gravel', g);
+    const Rm = s * 1.1 * el + 0.05;
+    this.hills.push({ x: cx, z: cz, R2: Rm * Rm, f });
+  }
   box(matKey, min, max, { tile = 2, collide = true, mat = 'concrete', cover = false, visual = true } = {}) {
     this.tuck(matKey, min, max);
     if (visual) { this.specs.push({ key: matKey, min: [...min], max: [...max], tile }); this.occ.push({ min: [...min], max: [...max] }); }
@@ -358,9 +395,18 @@ export class Level {
     // 이전에는 둥근 상자의 꼭짓점 900개마다 난수를 두 번씩 썼다. 형상 도구로 바꾼 뒤에도 같은 횟수를 써서 그 뒤의 무작위 배치가 달라지지 않게 한다
     if (round > 0) for (let i = 0; i < 1800; i++) this.rng();
     if (collide) {
-      const bb = new THREE.Box3().setFromBufferAttribute(boxGeometry([-h[0], -h[1], -h[2]], h, tile, m).attributes.position);
-      // rot: 기울거나 돌아간 상자. 충돌 상자(축에 나란한 경계 상자)가 실제 윗면보다 넓다
-      this.boxes.push({ min: bb.min.toArray(), max: bb.max.toArray(), mat, rot: Math.abs(Math.sin(2 * rotY)) > 0.02 || rotX !== 0 || rotZ !== 0 });
+      // 기울어진 얇은 판(지붕, 경사판): 감싸는 상자 하나는 판의 낮은 끝부터 높은 끝까지를 통째로 막는다. 그래서 차양 같은 판은 충돌을 끈 채 그림만 두었고
+      //  몸이 지붕을 지나갔다(흙더미·차양 묶음, 2026-12-05). 판을 기울기 방향으로 0.25 m 띠로 잘라 띠마다 감싸는 상자를 둔다(띠 하나의 두께는 판 두께 + 띠 폭 × 기울기)
+      const ax = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)].map((v, i) => ({ i: i * 2, dy: Math.abs(v.applyMatrix4(new THREE.Matrix4().extractRotation(m)).y) }));
+      const sl = ax[0].dy > ax[1].dy ? ax[0] : ax[1], thin = Math.min(...h) === h[1] && h[1] < 0.08;
+      const n = thin && (rotX !== 0 || rotZ !== 0) && sl.dy > 0.03 ? Math.ceil(size[sl.i] / 0.25) : 1;
+      for (let k = 0; k < n; k++) {
+        const lo = [-h[0], -h[1], -h[2]], hi = [...h];
+        if (n > 1) { lo[sl.i] = -h[sl.i] + size[sl.i] * k / n; hi[sl.i] = -h[sl.i] + size[sl.i] * (k + 1) / n; }
+        const bb = new THREE.Box3().setFromBufferAttribute(boxGeometry(lo, hi, tile, m).attributes.position);
+        // rot: 기울거나 돌아간 상자. 충돌 상자(축에 나란한 경계 상자)가 실제 윗면보다 넓다
+        this.boxes.push({ min: bb.min.toArray(), max: bb.max.toArray(), mat, rot: Math.abs(Math.sin(2 * rotY)) > 0.02 || rotX !== 0 || rotZ !== 0 });
+      }
     }
   }
   cyl(matKey, center, r, h, { seg = 14, collide = true, mat = 'metal', rotX = 0, rotZ = 0, r2 } = {}) {
@@ -927,7 +973,7 @@ export class Level {
     this.boxes.push({ min: [-5.35, FL + 0.9, 0.02], max: [-3.85, FL + 2.1, 0.08], mat: 'fence', thin: true });
     { const g = new THREE.PlaneGeometry(1.3, 1.0, 6, 4); const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * 7 + p.getY(i) * 3) * 0.04); g.translate(2.2, FL + 1.45, 0.04); const m = new THREE.Mesh(g, this.mats.sheet); this.group.add(m); }
     // 서쪽 옆 차양(골판 지붕이 기울어진 헛간)
-    this.obox('roofMetal', [-14.0, 2.55, -10.5], [4.2, 0.05, 6.4], 0, { collide: false, tile: 2.4, rotZ: 0.18 });
+    this.obox('roofMetal', [-14.0, 2.55, -10.5], [4.2, 0.05, 6.4], 0, { tile: 2.4, rotZ: 0.18 });   // 기울기 방향 띠로 막는다(obox). 낮은 처마 2.2 m는 손으로 오를 높이(2.0 m)보다 높다
     for (const z of [-13.5, -10.5, -7.5]) this.cyl('metalDark', [-15.9, 1.1, z], 0.05, 2.2, { seg: 8, mat: 'metal' });
     this.palletStack(-14.5, 0, -12.6, 3, 0.4);
     this.cyl('drumBlue', [-15.2, 0.45, -8.4], 0.29, 0.9, { mat: 'metal' });
@@ -1149,7 +1195,10 @@ export class Level {
     // 형상은 pail(테두리 턱, 손잡이, 찌그러짐)이다. 난수는 예전과 같은 횟수를 쓴다
     const bucket = (x, z, y) => { const fall = r() < 0.4, k = r(); this.pail(k < 0.4 ? 'bucketA' : k < 0.75 ? 'bucketB' : 'bucketC', [x, y + (fall ? 0.155 : 0.18), z], 1 + Math.floor(hash(Math.round(x * 1000), Math.round(z * 1000), 9) * 1e6), { collide: !fall, rotX: fall ? Math.PI / 2 : 0, rotZ: fall ? r() * 6 : 0 }); };
     const sandbag = (x, z, y) => { for (let i = 0; i < 3 + Math.floor(r() * 4); i++) { const g = new THREE.SphereGeometry(0.3, 8, 6); g.scale(1, 0.32, 0.55); g.rotateY(r() * 6); g.translate(x + (r() - 0.5) * 0.8, y + 0.08 + Math.floor(i / 3) * 0.16, z + (r() - 0.5) * 0.5); this.add('fabricChair', g); } this.boxes.push({ min: [x - 0.55, y, z - 0.4], max: [x + 0.55, y + 0.35, z + 0.4], mat: 'cloth' }); };
-    const mound = (x, z, y) => { const s = 0.8 + r() * 1.4; const g = new THREE.SphereGeometry(s, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const k = 0.8 + r() * 0.35; p.setXYZ(i, p.getX(i) * k, p.getY(i) * 0.32 * k, p.getZ(i) * k); } g.computeVertexNormals(); g.translate(x, y - 0.03, z); this.add('gravel', g); };
+    // 흙더미: 쏟아 부은 흙과 자갈(hill). 이전에는 반구를 납작하게 눌러 꼭짓점마다 난수로 흔들어, 구의 이음매(경도 0°와 360°, 꼭대기의 겹친 점)가
+    //  따로 움직여 꼭대기에서 퍼지는 검은 틈이 났고, 구의 UV라 자갈 무늬가 꼭대기로 모이며 늘어났다. 충돌도 없어 몸이 통과했다(사용자 플레이 2026-12-05).
+    //  난수는 예전과 같은 횟수(크기 1 + 꼭짓점 91)를 써서 뒤의 배치가 바뀌지 않게 한다
+    const mound = (x, z, y) => { const s = 0.8 + r() * 1.4; for (let i = 0; i < 91; i++) r(); this.hill(x, y, z, s, 1 + Math.floor(hash(Math.round(x * 1000), Math.round(z * 1000), 21) * 1e6)); };
     const tarp = (x, z, y) => { const g = new THREE.PlaneGeometry(1.4 + r(), 1.0 + r(), 8, 6); const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.abs(Math.sin(p.getX(i) * 4 + p.getY(i) * 3)) * 0.08 + r() * 0.03); g.rotateX(-Math.PI / 2); g.rotateY(r() * 6); g.translate(x, y + 0.02, z); this.add('drumBlue', g); };
     const rebar = (x, z, y) => { for (let i = 0; i < 4; i++) this.cyl('metalDark', [x + (r() - 0.5) * 0.3, y + 0.02, z + (r() - 0.5) * 0.3], 0.008, 1.5 + r() * 2, { collide: false, seg: 4, rotX: Math.PI / 2, rotZ: r() * 0.3 }); };
     const can = (x, z, y) => this.cyl('metalGalv', [x, y + 0.035, z], 0.033, 0.12, { collide: false, seg: 8, rotX: Math.PI / 2, rotZ: r() * 6 });
@@ -1638,7 +1687,8 @@ export class Level {
         continue;
       }
       // 벽과 기둥의 밑동: 바닥과 만나는 선을 따라 흙과 먼지가 쌓여 있다(건물 안은 먼지, 밖은 흙과 자갈)
-      if (!s.m && (s.key === 'plaster' || s.key === 'block' || s.key === 'concrete') && s.max[1] - s.min[1] >= 0.8 && Math.abs((s.min[0] + s.max[0]) / 2) < 27) {
+      //  땅(0 m 아래)이나 실내 바닥(FL)에 선 상자만이다. 이전에는 문과 창 위의 벽(상인방)에도 붙어 문 높이 공중에 흙 턱이 떠 있었다(검사 (충1), 2026-12-05)
+      if (!s.m && (s.key === 'plaster' || s.key === 'block' || s.key === 'concrete') && s.max[1] - s.min[1] >= 0.8 && Math.abs((s.min[0] + s.max[0]) / 2) < 27 && (s.min[1] < 0.05 || Math.abs(s.min[1] - FL) < 0.05)) {
         const inside = this.insideBuilding((s.min[0] + s.max[0]) / 2, (s.min[2] + s.max[2]) / 2) && s.min[1] > 0.3;
         const fg = tool.fillet(s, inside ? { hMax: 0.09, tile: 3, dark: 0.8 } : { hMax: 0.2, tile: 3, dark: 0.45 });
         if (fg) this.add(inside ? 'concrete' : 'gravel', fg, false);
@@ -1764,7 +1814,22 @@ export class Level {
         if (inX && inZ) best = top;
       }
     }
+    for (const h of this.hills) {
+      const dx = x - h.x, dz = z - h.z; if (dx * dx + dz * dz > h.R2) continue;
+      const top = h.f(x, z); if (top <= y + stepUp && top > best) best = top;
+    }
     return best;
+  }
+
+  // 머리 위 천장: 발 높이 y의 몸(반경 r)이 서 있는 자리에서, 허리(y + 0.5) 위에 아랫면이 있는 상자 가운데 가장 낮은 아랫면(없으면 Infinity)
+  ceilingHeight(x, z, y, r = 0.3) {
+    let c = Infinity;
+    for (const b of this.boxes) {
+      if (b.thin || b.min[1] <= y + 0.5 || b.min[1] >= c) continue;
+      const cx = Math.max(b.min[0], Math.min(x, b.max[0])), cz = Math.max(b.min[2], Math.min(z, b.max[2]));
+      if ((x - cx) * (x - cx) + (z - cz) * (z - cz) < r * r) c = b.min[1];
+    }
+    return c;
   }
 
   // 원기둥(반경 r, 발 높이 y, 키 h)을 상자들 밖으로 밀어낸다

@@ -332,8 +332,11 @@ async function main() {
   //  이전 빌드는 핸드가드 윗면을 위에서 덮어 쥐었고(손등이 위, 손가락이 윗면을 넘어 오른쪽 옆으로), 손목이 왼쪽 어깨 관절에서 0.72~0.76 m였다(docs/grip-research.md).
   //  소총 낮춤·쏘기 다섯 장면(검사 (p)와 같은 자리)에서
   //   (받1) 왼손목(소매 끝 점, __bc.vmArms()의 reach)이 실제 왼쪽 어깨 관절에서 0.65 m 안이다. 사람 팔(위팔 0.31 + 팔뚝 0.27 m)에 어깨를 앞으로 내미는 몫을 조금 더한 거리다
-  //   (받2) __bc.vmHands()의 왼손(총 좌표)에서 ① 손등이 위를 보지 않는다(손등 방향의 높이 성분 0.71 이하, 수평에서 45° 이하)
-  //         ② 손바닥 가운데가 핸드가드 왼쪽 옆에 있다(x −0.025 이하, 높이가 핸드가드 아랫면 0.037과 윗면 0.107 사이)
+  //   (받2) __bc.vmHands()의 왼손(총 좌표)에서 ① 손바닥이 위를 본다(손등 방향의 높이 성분 −0.71 이하, 아래에서 45° 안)
+  //         ② 손바닥 가운데가 핸드가드 아랫면(높이 0.037) 아래 8 mm 안쪽까지에 있고 핸드가드 폭(x ±0.035)과 길이(z −0.54~−0.23) 안에 있다
+  //         2026-12-05 사용자 지시('총열 덮개를 왼손이 아래에서 받쳐 주듯이 잡아야 한다', 사진: 손바닥이 핸드가드 밑을 받친 사수)로 전통식(손바닥 받침)으로 바꿨다.
+  //         그 전의 (받2)는 엄지 걸침 쥐기(손바닥이 핸드가드 왼쪽 옆, 손등이 바깥 위)를 요구했다(2026-11-24 조사, docs/grip-research.md). 바꾼 (받2)가
+  //         고치기 전 빌드(옆 쥐기)에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2026-12-05)
   //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=grip 이면 이 검사만 돈다
   async function gripChecks() {
     const CASES = [['소총 낮춤 마당', 0, 0], ['소총 낮춤 복도', 2, 0], ['소총 쏘기 방', 7, 1], ['소총 쏘기 마당', 0, 1], ['소총 쏘기 홀', 3, 1]];
@@ -356,13 +359,13 @@ async function main() {
       if (h && h.butt) butts.push(h.butt);
       if (!h || h.weapon !== 'rifle') { b2.push(`${name} 손 자세를 읽지 못함`); continue; }
       const hl = h.L; backY.push(hl.back[1]); palms.push(hl.palm);
-      if (hl.back[1] > 0.71) b2.push(`${name} 손등 높이 성분 ${hl.back[1]}`);
-      if (hl.palm[0] > -0.025 || hl.palm[1] < 0.037 || hl.palm[1] > 0.107) b2.push(`${name} 손바닥 가운데 ${hl.palm.join(',')}`);
+      if (hl.back[1] > -0.71) b2.push(`${name} 손등 높이 성분 ${hl.back[1]}`);
+      if (hl.palm[1] > 0.045 || hl.palm[1] < 0.029 || Math.abs(hl.palm[0]) > 0.035 || hl.palm[2] < -0.54 || hl.palm[2] > -0.23) b2.push(`${name} 손바닥 가운데 ${hl.palm.join(',')}`);
     }
     const rg = (v) => (v.length ? `${Math.min(...v).toFixed(3)}~${Math.max(...v).toFixed(3)}` : '잴 수 없음');
     rec('(받1) 소총 받침손이 실제 어깨에서 닿는 자리에 있다', !b1.length, `왼쪽 어깨~왼손목 ${rg(reach)} m (0.65 이하)${b1.length ? ` 벗어남: ${b1.join('; ')}` : ''}`);
-    rec('(받2) 소총 받침손이 핸드가드 옆을 쥔다(손등이 위를 보지 않는다)', !b2.length,
-      `손등 높이 성분 ${rg(backY)} (0.71 이하), 손바닥 가운데 x ${rg(palms.map((p) => p[0]))} y ${rg(palms.map((p) => p[1]))}${b2.length ? ` 벗어남: ${b2.slice(0, 3).join('; ')}` : ''}`);
+    rec('(받2) 소총 받침손이 핸드가드를 아래에서 받친다(손바닥이 위를 본다)', !b2.length,
+      `손등 높이 성분 ${rg(backY)} (−0.71 이하), 손바닥 가운데 x ${rg(palms.map((p) => p[0]))} y ${rg(palms.map((p) => p[1]))}${b2.length ? ` 벗어남: ${b2.slice(0, 3).join('; ')}` : ''}`);
     rec('(받3) 소총 받침팔 팔꿈치가 손목보다 낮다', !b3.length,
       `팔꿈치−손목 높이 ${rg(elbowUp)} m (0 미만), 개머리판 끝(재기만 함) x ${rg(butts.map((p) => p[0]))} y ${rg(butts.map((p) => p[1]))} z ${rg(butts.map((p) => p[2]))}${b3.length ? ` 벗어남: ${b3.slice(0, 3).join('; ')}` : ''}`);
     // (받4) 소총 받침손 장갑이 가슴 카메라에서 보인다(받침손 묶음, 2026-11-28). 이전 빌드의 왼손은 손가락이 앞 아래 27°를 향해 시선과 20° 안으로
@@ -1448,11 +1451,121 @@ async function main() {
     }
     rec('(음5) 설정의 소리 크기가 마지막 이득을 바꾸고 저장된다(25% → 0.0625, 0% → 0, 다시 열어 60% → 0.36, 저장 없으면 100% → 1)', ok, notes.join(' / '));
   }
+  // (충1)(충2) 보이는 물체에 몸이 들어가지 않는다(흙더미·차양 묶음, 2026-12-05. 사용자 플레이 '천막 지붕 위로 파쿠르하면 몸이 지붕을 통과한다',
+  //  '흙더미에 몸이 통과되고 올라서도 높이 차이가 없다'). 움직임은 충돌 상자로 막고 탄과 그림은 보이는 형상을 쓰는데, 충돌을 보이는 형상과 따로 손으로 두어
+  //  기울어진 판(차양)과 상자가 아닌 형상(흙더미)은 충돌 없이 그림만 남았다.
+  //  (충1) 마당과 건물 안을 0.2 m 칸으로 나눠, 칸마다 보이는 형상(탄이 쓰는 BVH)의 가장 높은 면과 그 아래의 가장 높은 충돌 면을 견준다.
+  //   보이는 면이 0.25~2.35 m 높고(선 몸 1.75 m와 뛴 높이 0.66 m가 10 cm 넘게 지나는 높이) 그 면 바로 아래를 차지한 충돌 상자가 15 cm 안에 없으면 그 칸은 몸이 보이는 물체 안으로 들어가는 칸이다. 이웃한 칸을 묶어 0.3 m² 넘는 묶음이 없어야 한다.
+  //   전선, 형광등 관, 간판은 몸에 걸리지 않는 얇은 것이라 그 아래를 다시 본다. 나무 껍질은 2 m 위(가지)를 뺀다
+  //  (충2) 실제 움직임: ① 가장 높은 흙더미를 가운데로 걸어 넘는 동안 발이 보이는 땅보다 0.12 m 넘게 묻히지 않는다
+  //   ② 차양의 낮은 쪽 밑에서 길게 뛰어도 ③ 드럼통을 넘거나 오른 뒤 그 위에서 뛰어도 머리(발 + 몸 높이)가 보이는 지붕 아랫면을 3 cm 넘게 넘지 않는다.
+  //   파쿠르 중에는 몸을 웅크려 경로를 따르므로 머리를 가슴 카메라 + 0.38 m(선 자세의 카메라와 정수리 차)로 잰다
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md). CHECK_ONLY=solid 이면 이 검사만 돈다
+  async function solidChecks() {
+    const g = await openGame(L.context, 'test=1&clock=manual&seed=11&view=1'); const P = g.page; await clickStart(P);
+    const r = await P.evaluate(() => {
+      const G = window.__bc.game(), lv = G.level, V = () => G.camera.position.clone();
+      const FL = 0.7, CA = FL + 2.8, S = 0.2, SKIP = new Set(['rubber', 'tubeDead', 'sign']);
+      const o = V(), d = V().set(0, -1, 0), out = [], T = 0.15;
+      // 보이는 면 바로 아래(0.02~0.25 m)를 차지한 충돌 상자가 15 cm 안에 있으면 몸은 그 면에 닿기 전에 막힌다(몸 반경 0.28 m). 벽 위, 문틀, 깎인 모서리가 여기에 든다
+      const near = (x, z, y0, y1) => lv.boxes.some((b) => !b.thin && x > b.min[0] - T && x < b.max[0] + T && z > b.min[2] - T && z < b.max[2] + T && b.min[1] < y1 && b.max[1] > y0);
+      for (const [x0, z0, x1, z1, inside] of [[-22.5, -18.5, 22.5, 28.5, false], [-11.9, -15.9, 11.9, -0.1, true]]) {
+        const nx = Math.round((x1 - x0) / S), nz = Math.round((z1 - z0) / S), info = new Array(nx * nz).fill(null), seen = new Uint8Array(nx * nz);
+        for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+          const x = x0 + (i + 0.5) * S, z = z0 + (j + 0.5) * S;
+          if (lv.insideBuilding(x, z) !== inside) continue;
+          o.set(x, inside ? CA - 0.12 : 3.4, z);
+          let h = lv.trace.ray(o, d, 5);
+          for (let k = 0; h && SKIP.has(h.key) && k < 4; k++) { o.y = h.point.y - 0.01; h = lv.trace.ray(o, d, 5); }
+          if (!h) continue;
+          const yv = h.point.y, col = lv.groundHeight(x, z, yv, 0, 0.3), gap = yv - col;
+          if (h.key === 'treeBark' && gap > 2.0) continue;
+          if (gap > 0.25 && gap < 2.35 && !near(x, z, yv - 0.25, yv - 0.02)) info[i * nz + j] = [x, z, yv, gap, h.key];
+        }
+        for (let k = 0; k < nx * nz; k++) {
+          if (!info[k] || seen[k]) continue;
+          const st = [k], mem = []; seen[k] = 1;
+          while (st.length) { const c = st.pop(); mem.push(info[c]); const i = Math.floor(c / nz), j = c % nz;
+            for (const [a, b] of [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]]) { if (a < 0 || b < 0 || a >= nx || b >= nz) continue; const q = a * nz + b; if (info[q] && !seen[q]) { seen[q] = 1; st.push(q); } } }
+          const keys = {}; for (const m of mem) keys[m[4]] = (keys[m[4]] || 0) + 1;
+          out.push({ area: +(mem.length * S * S).toFixed(2), x: +(mem.reduce((s, m) => s + m[0], 0) / mem.length).toFixed(1), z: +(mem.reduce((s, m) => s + m[1], 0) / mem.length).toFixed(1),
+            top: +Math.max(...mem.map((m) => m[2])).toFixed(2), gap: +Math.max(...mem.map((m) => m[3])).toFixed(2), key: Object.entries(keys).sort((a, b) => b[1] - a[1])[0][0] });
+        }
+      }
+      return out.sort((a, b) => b.area - a.area);
+    });
+    const big = r.filter((c) => c.area >= 0.3);
+    const fmtC = (c) => `${c.key} (${c.x}, ${c.z}) ${c.area} m² 위 ${c.top} m 틈 ${c.gap} m`;
+    rec('(충1) 보이는 단단한 물체 안으로 몸이 들어가는 곳이 없다(0.3 m² 넘는 묶음 0개)', big.length === 0,
+      `${big.length}개${big.length ? ': ' + big.slice(0, 40).map(fmtC).join('; ') : ''} / 0.3 m² 아래 작은 묶음 ${r.length - big.length}개${r.length > big.length ? '(가장 큰 것 ' + fmtC(r[big.length]) + ')' : ''}`);
+    extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close();
+
+    // (충2) 실제 움직임
+    const run = async (setup, drive) => {
+      const q = await openGame(L.context, 'test=1&clock=manual&seed=11&view=1'); const Q = q.page; await clickStart(Q);
+      await Q.evaluate(() => window.__bc.step(10));
+      const s0 = await Q.evaluate(setup);
+      await Q.evaluate(() => window.__bc.step(20));
+      const probe = () => Q.evaluate(() => {
+        const G = window.__bc.game(), lv = G.level, p = G.player, o = G.camera.position.clone();
+        o.set(p.pos.x, p.pos.y + 1.0, p.pos.z); const dn = lv.trace.ray(o, o.clone().set(0, -1, 0), 3);
+        o.set(p.pos.x, p.pos.y + 0.6, p.pos.z); const up = lv.trace.ray(o, o.clone().set(0, 1, 0), 4);
+        return { x: p.pos.x, y: p.pos.y, z: p.pos.z, head: p.pk ? G.camera.position.y + 0.38 : p.pos.y + 1.75 - p.crouch * 0.5, vis: dn ? dn.point.y : null, ceil: up ? up.point.y : null, ck: up ? up.key : null, pk: p.pk ? p.pk.plan.kind : null, cam: G.camera.position.y, cr: p.crouch };
+      });
+      const tr = []; const step = async (n) => { for (let i = 0; i < n; i++) { await Q.evaluate(() => window.__bc.step(1)); tr.push(await probe()); } };
+      await drive(Q, step, s0);
+      extraErrors.push(...q.errors); extraExternal.push(...q.external); await Q.close();
+      return { s0, tr };
+    };
+    const notes = []; let ok2 = true;
+    // ① 가장 높은 흙더미를 가운데로 걸어 넘는다(막는 것이 없는 방향을 고른다)
+    {
+      const res = await run(() => {
+        const G = window.__bc.game(), lv = G.level, o = G.camera.position.clone(), dn = o.clone().set(0, -1, 0);
+        const ms = (lv.looseLog || []).filter((m) => m.kind === 'mound').map((m) => { o.set(m.x, 3.4, m.z); const h = lv.trace.ray(o, dn, 5); return { ...m, top: h && h.key === 'gravel' ? h.point.y : 0 }; }).sort((a, b) => b.top - a.top);
+        for (const m of ms) for (let k = 0; k < 16; k++) {
+          const a = k / 16 * Math.PI * 2, ux = Math.cos(a), uz = Math.sin(a); let clear = true;
+          for (let t = -3.5; t <= 3.5 && clear; t += 0.25) { const q = o.clone().set(m.x + ux * t, 0, m.z + uz * t); lv.collide(q, 0.3, 0, 1.75, 0.42); clear = Math.hypot(q.x - m.x - ux * t, q.z - m.z - uz * t) < 1e-3 && !lv.insideBuilding(q.x, q.z); }
+          if (!clear) continue;
+          const sx = m.x - ux * 3.5, sz = m.z - uz * 3.5; window.__bc.place(sx, sz, Math.atan2(-ux, -uz), 0);
+          return { m: [+m.x.toFixed(2), +m.z.toFixed(2), +m.top.toFixed(2)], dir: [ux, uz] };
+        }
+        return null;
+      }, async (Q, step) => { await Q.keyboard.down('KeyW'); await step(170); await Q.keyboard.up('KeyW'); await step(10); });
+      if (!res.s0) { ok2 = false; notes.push('① 걸어 넘을 흙더미가 없다'); }
+      else {
+        const sunk = Math.max(...res.tr.map((p) => (p.vis !== null ? p.vis - p.y : 0))), maxY = Math.max(...res.tr.map((p) => p.y));
+        if (sunk > 0.12) ok2 = false;
+        notes.push(`① 흙더미 (${res.s0.m[0]}, ${res.s0.m[1]}) 보이는 꼭대기 ${res.s0.m[2]} m: 발의 가장 높은 자리 ${maxY.toFixed(2)} m, 보이는 땅보다 가장 깊이 묻힌 것 ${sunk.toFixed(2)} m(0.12 이하)`);
+      }
+    }
+    const worst = (tr) => tr.reduce((w, p) => { const v = p.ceil !== null && p.ceil > p.y + 0.6 ? p.head - p.ceil : -9; return v > w.v ? { v, p } : w; }, { v: -9, p: null });
+    const headOver = (tr) => worst(tr).v, at = (tr) => { const w = worst(tr).p; return w ? ` [가장 넘은 때 발 (${w.x.toFixed(2)}, ${w.y.toFixed(2)}, ${w.z.toFixed(2)}) 머리 ${w.head.toFixed(2)} 위 ${w.ck} ${w.ceil.toFixed(2)}, 카메라 ${w.cam.toFixed(2)}, 웅크림 ${w.cr.toFixed(2)}${w.pk ? ', 파쿠르 ' + w.pk + ' 중' : ''}]` : ''; };
+    // ② 차양 낮은 쪽(기둥 줄 안쪽 0.3 m) 밑에서 Space를 0.4초 눌러 뛴다. ②③은 몸을 땅에 놓는다(place는 가장 높은 디딜 곳이라 지붕 위에 놓는다)
+    {
+      const res = await run(() => { window.__bc.place(-15.85, -9.0, Math.PI / 2, 0); const p = window.__bc.game().player; p.pos.y = 0; p.groundY = 0; p.eyeSmooth = 0; return null; },
+        async (Q, step) => { await Q.keyboard.down('Space'); await step(24); await Q.keyboard.up('Space'); await step(70); });
+      const o = headOver(res.tr), top = Math.max(...res.tr.map((p) => p.y)); if (o > 0.03) ok2 = false;
+      notes.push(`② 차양 밑에서 뛰기: 발이 오른 높이 ${top.toFixed(2)} m, 머리가 지붕 아랫면을 넘은 것 ${o > -9 ? o.toFixed(2) : '지붕 없음'} m(0.03 이하)${at(res.tr)}`);
+    }
+    // ③ 차양 밑 드럼통(0.9 m)을 Space 두 번으로 넘거나 오르고, 그 위(또는 너머)에서 뛴다
+    {
+      const res = await run(() => { window.__bc.place(-15.2, -9.65, Math.PI, 0); const p = window.__bc.game().player; p.pos.y = 0; p.groundY = 0; p.eyeSmooth = 0; return null; },
+        async (Q, step) => {
+          await Q.keyboard.down('KeyW'); await step(14); await Q.keyboard.press('Space'); await step(8); await Q.keyboard.press('Space'); await step(90); await Q.keyboard.up('KeyW'); await step(20);
+          await Q.keyboard.down('Space'); await step(24); await Q.keyboard.up('Space'); await step(70);
+        });
+      const o = headOver(res.tr), kind = res.tr.map((p) => p.pk).find((k) => k) || '하지 않음', top = Math.max(...res.tr.map((p) => p.y)); if (o > 0.03) ok2 = false;
+      notes.push(`③ 드럼통 파쿠르(${kind})와 뛰기: 발이 오른 높이 ${top.toFixed(2)} m, 머리가 지붕 아랫면을 넘은 것 ${o > -9 ? o.toFixed(2) : '지붕 없음'} m(0.03 이하)${at(res.tr)}`);
+    }
+    rec('(충2) 흙더미를 걸어 넘으면 발이 그 위로 오르고, 차양 밑에서 뛰거나 드럼통에 올라도 머리가 지붕을 뚫지 않는다', ok2, notes.join(' / '));
+  }
   if (process.env.CHECK_ONLY === 'volume') { await volumeChecks(); return; }
   if (process.env.CHECK_ONLY === 'guard') { await guardChecks(); return; }
   if (process.env.CHECK_ONLY === 'seams') { await seamChecks(); return; }
   if (process.env.CHECK_ONLY === 'load') { await loadChecks(); return; }
   if (process.env.CHECK_ONLY === 'ai') { await aiChecks(); return; }
+  if (process.env.CHECK_ONLY === 'solid') { await solidChecks(); return; }
   if (process.env.CHECK_ONLY === 'difficulty') { await difficultyChecks(); return; }
   if (process.env.CHECK_ONLY === 'feedback') { await feedbackChecks(); return; }
   if (process.env.CHECK_ONLY === 'contact') { await contactChecks(); return; }
@@ -1802,7 +1915,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await approachChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await slowChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await loadChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await approachChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await slowChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await solidChecks(); await loadChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

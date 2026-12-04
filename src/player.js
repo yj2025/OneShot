@@ -189,6 +189,8 @@ export class Player {
     const mx = this.pos.x, mz = this.pos.z;
     // 공중에서는 무릎을 당겨 넘는 15 cm까지만 턱으로 친다(땅에서는 계단 한 단 0.42 m). 그래서 0.7~0.8 m 턱은 뛰어서 오를 수 없고 파쿠르로 넘는다
     const stepUp = this.onGround ? 0.42 : 0.15;
+    // 머리 위가 몸보다 낮으면(차양 밑의 드럼통 위, 흙더미 위) 그만큼 몸을 낮춘다. 이전에는 천장을 보지 않아 머리가 지붕 속으로 들어갔다(흙더미·차양 묶음, 2026-12-05)
+    { const room = L.ceilingHeight(this.pos.x, this.pos.z, this.pos.y, this.radius) - this.pos.y; if (room < 1.75) this.crouch = Math.max(this.crouch, Math.min(1, (1.75 - room) / 0.5 + 0.01)); }
     L.collide(this.pos, this.radius, this.pos.y, 1.75 - this.crouch * 0.5, stepUp);
     // 벽에 막히면 벽 쪽 속도만 없앤다(벽을 따라 미끄러진다). 밀려난 거리를 속도로 바꾸지 않는다.
     // 이전에는 실제 이동량을 속도로 삼아서, 상자 위에서 걸어 내려가다 두 상자 사이 틈(몸보다 좁다)에 떨어지면
@@ -208,6 +210,8 @@ export class Player {
       // 누르고 있는 동안(최대 0.17초) 다리가 더 민다
       if (this.jumpBoost > 0 && input.key('Space')) { this.vel.y += 12.7 * Math.min(dt, this.jumpBoost); this.jumpBoost -= dt; } else this.jumpBoost = 0;
       this.vel.y -= 9.8 * dt; this.pos.y += this.vel.y * dt; this.airTime += dt;
+      // 뛰어오르다 머리가 천장(지붕, 상인방, 선반 아랫면)에 닿으면 거기서 멈춘다. 이전에는 머리가 천장을 지나가고, 다음 프레임의 벽 밀어내기가 몸을 옆으로 튕겼다
+      if (this.vel.y > 0) { const bh = 1.75 - this.crouch * 0.5, c = L.ceilingHeight(this.pos.x, this.pos.z, this.pos.y - this.vel.y * dt, this.radius); if (this.pos.y + bh > c - 0.002) { this.pos.y = c - 0.002 - bh; this.vel.y = 0; this.jumpBoost = 0; } }
       if (this.pos.y <= gh) { if (this.airTime > 0.12) this.land(-this.vel.y); this.pos.y = gh; this.vel.y = 0; this.onGround = true; this.airTime = 0; this.jumpCD = Math.max(this.jumpCD, 0.25); }
       // 걸어서 턱을 내려설 때만 잠깐(0.08초) 딛고 있는 것으로 친다. 뛰어오르는 동안은 아니다
       else this.onGround = this.airTime < 0.08 && this.vel.y <= 0;

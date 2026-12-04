@@ -33,7 +33,7 @@ export class BulletTrace {
       if (ga.isInterleavedBufferAttribute || ga.itemSize !== 3) { pos = new Float32Array(ga.count * 3); for (let i = 0; i < ga.count; i++) { pos[i * 3] = ga.getX(i); pos[i * 3 + 1] = ga.getY(i); pos[i * 3 + 2] = ga.getZ(i); } }
       if (!o.matrixWorld.equals(I)) { pos = Float32Array.from(pos); const v = new THREE.Vector3(); for (let i = 0; i < pos.length; i += 3) { v.set(pos[i], pos[i + 1], pos[i + 2]).applyMatrix4(o.matrixWorld); pos[i] = v.x; pos[i + 1] = v.y; pos[i + 2] = v.z; } }
       const idx = o.geometry.index ? o.geometry.index.array : null;
-      src.push({ pos, idx, mat, n: idx ? idx.length / 3 : pos.length / 9, bark: o.name === 'treeBark' });
+      src.push({ pos, idx, mat, n: idx ? idx.length / 3 : pos.length / 9, bark: o.name === 'treeBark', key: o.name });
     });
     this.src = src;
     // 삼각형 목록과 경계
@@ -131,6 +131,6 @@ export class BulletTrace {
     }
     if (hitT < 0) return null;
     const nl = Math.hypot(nx, ny, nz) || 1, sg = nx * dx + ny * dy + nz * dz > 0 ? -1 / nl : 1 / nl;
-    return { dist: best, point: new THREE.Vector3(ox + dx * best, oy + dy * best, oz + dz * best), normal: new THREE.Vector3(nx * sg, ny * sg, nz * sg), mat: src[tS[hitT]].mat };
+    return { dist: best, point: new THREE.Vector3(ox + dx * best, oy + dy * best, oz + dz * best), normal: new THREE.Vector3(nx * sg, ny * sg, nz * sg), mat: src[tS[hitT]].mat, key: src[tS[hitT]].key };
   }
 }
