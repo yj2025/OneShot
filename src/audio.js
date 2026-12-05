@@ -67,22 +67,35 @@ function contact(r, o) {
 }
 
 // ---------- 소리 생성기 ----------
+// 총성의 성분 값. rifle_akm(7.62×39)과 rifle_scar(7.62×51)는 2026-12-05에 더했다: 탄이 무겁고 화약이 많을수록 폭발음의 음높이가 낮고 길며,
+//  저음 덩어리가 크다(조사: 7.62×51의 총구 에너지는 5.56의 약 1.8배, 7.62×39는 약 1.3배). 크랙은 탄두가 클수록 조금 넓다
+const SHOT = {
+  rifle: { len: 0.6, crack: 0.0022, f0: 190, f1: 48, ft: 0.07, blast: 0.6, bodyT: 0.05, bodyLp: 3200, body: 1.8, lowT: 0.12, low: 0.8, mech: 0.012 },
+  pistol: { len: 0.45, crack: 0.0016, f0: 230, f1: 62, ft: 0.05, blast: 0.4, bodyT: 0.035, bodyLp: 3800, body: 1.5, lowT: 0.08, low: 0.8, mech: 0.018 },
+  rifle_akm: { len: 0.66, crack: 0.0025, f0: 165, f1: 42, ft: 0.08, blast: 0.7, bodyT: 0.056, bodyLp: 2900, body: 1.8, lowT: 0.14, low: 1.0, mech: 0.014 },
+  rifle_scar: { len: 0.74, crack: 0.0028, f0: 145, f1: 37, ft: 0.095, blast: 0.82, bodyT: 0.062, bodyLp: 2650, body: 1.9, lowT: 0.17, low: 1.2, mech: 0.011 },
+};
 function gunshot(r, kind) {
-  const rifle = kind === 'rifle';
-  const len = rifle ? 0.6 : 0.45;
+  const S = SHOT[kind] || SHOT.rifle, len = S.len;
   const out = buf(len);
   // 초음속 크랙 + 화약 폭발음. 저음은 마이크 캡슐이 잘라 낸다(buildChain). 여기서는 총구 앞 공기의 소리를 만든다
-  const crack = onePoleHP(noiseBurst(r, 0.02, rifle ? 0.0022 : 0.0016), 1800);
+  const crack = onePoleHP(noiseBurst(r, 0.02, S.crack), 1800);
   addInto(out, crack, 0, 1.3);
-  const blast = sweep(len, rifle ? 190 : 230, rifle ? 48 : 62, rifle ? 0.07 : 0.05, 0.02);
-  addInto(out, blast, Math.floor(0.0008 * SR), rifle ? 0.6 : 0.4);
-  const body = onePoleLP(noiseBurst(r, len, rifle ? 0.05 : 0.035, 0.0008), rifle ? 3200 : 3800);
-  addInto(out, body, 0, rifle ? 1.8 : 1.5);
-  const low = onePoleLP(noiseBurst(r, len, rifle ? 0.12 : 0.08, 0.003), 260);
-  addInto(out, low, 0, 0.8);
+  const blast = sweep(len, S.f0, S.f1, S.ft, 0.02);
+  addInto(out, blast, Math.floor(0.0008 * SR), S.blast);
+  const body = onePoleLP(noiseBurst(r, len, S.bodyT, 0.0008), S.bodyLp);
+  addInto(out, body, 0, S.body);
+  const low = onePoleLP(noiseBurst(r, len, S.lowT, 0.003), 260);
+  addInto(out, low, 0, S.low);
   // 노리쇠·슬라이드 기계음
-  addInto(out, contact(r, { len: 0.06, click: 0.5, clickHp: 1200, freqs: [1900, 3400, 5200], taus: [0.008, 0.006, 0.004], amps: [0.2, 0.15, 0.1] }), Math.floor((rifle ? 0.012 : 0.018) * SR), 0.6);
+  addInto(out, contact(r, { len: 0.06, click: 0.5, clickHp: 1200, freqs: [1900, 3400, 5200], taus: [0.008, 0.006, 0.004], amps: [0.2, 0.15, 0.1] }), Math.floor(S.mech * SR), 0.6);
   return fade(normalize(softsat(out, 1.4), 0.95), 0.0002, 0.05);
+}
+// 맞은 철판의 울림(사격 연습장, 2026-12-05): 짧은 금속 딸깍임 뒤에 두꺼운 원판의 비조화 울림이 0.3~0.5초 남는다
+function steelRing(r) {
+  const j = () => 0.94 + r() * 0.12;
+  return contact(r, { len: 0.9, click: 0.9, clickMs: 0.2, clickHp: 2000, body: 0.3, bodyHz: 2400, bodyMs: 2,
+    freqs: [640 * j(), 1390 * j(), 2270 * j(), 3560 * j(), 5150 * j()], taus: [0.38, 0.3, 0.2, 0.12, 0.07], amps: [0.45, 0.4, 0.3, 0.2, 0.12] });
 }
 function footstep(r, mat) {
   let x;
@@ -299,6 +312,9 @@ export class Sound {
       ['snap', () => [0, 1, 2].map(() => snap(r))], ['bodyHit', () => [0, 1].map(() => bodyHit(r))], ['bodyFall', () => [0, 1, 2].map(() => bodyFall(r))],
       ['ambOut', () => [ambOutdoor(r)]], ['ambIn', () => [ambIndoor(r)]], ['wind', () => [windNoise(r)]],
       ...ZONES.map(z => ['ir_' + z, () => [makeIR(r, z)]]),
+      // 소총 두 종의 총성과 철판 울림(2026-12-05). 앞의 소리들이 같은 난수를 같은 순서로 쓰도록 끝에 둔다
+      ['rifle_akm', () => [0, 1, 2, 3].map(() => gunshot(r, 'rifle_akm'))], ['rifle_scar', () => [0, 1, 2, 3].map(() => gunshot(r, 'rifle_scar'))],
+      ['steel_ring', () => [0, 1, 2].map(() => steelRing(r))],
     ];
     let i = 0;
     for (const [k, fn] of steps) { B[k] = fn(); i++; onProgress?.(i / steps.length); await new Promise(res => setTimeout(res, 0)); }
@@ -386,6 +402,8 @@ export class Sound {
 
   // pos: 소리 위치(없으면 몸 가까이), zone: 소리가 울리는 공간
   play(name, { gain = 1, rate = 1, pos = null, listener = null, zone = null, occluded = false, send = null, delay = 0 } = {}) {
+    // 검사용 기록(마지막 200개의 이름): 연습장 철판이 울렸는지 (연2)가 본다
+    (this.played ||= []).push(name); if (this.played.length > 200) this.played.splice(0, 100);
     if (!this.ctx || !this.bank[name]) return;
     const ctx = this.ctx, t = ctx.currentTime + delay;
     const src = ctx.createBufferSource(); src.buffer = this.pick(name); src.playbackRate.value = rate * (0.97 + this.r() * 0.06);

@@ -16,6 +16,7 @@ export const CONTROLS = [
   { id: 'parkour', input: ['Space'], key: 'Space 두 번', text: '앞의 낮은 벽은 짚고 넘고, 창문과 높은 담은 올라 넘고, 상자와 하역장은 올라선다(0.35초 안에 두 번)' },
   { id: 'weapon', input: ['Digit1', 'Digit2'], key: '1 / 2', text: '소총 / 권총' },
   { id: 'wheel', input: ['mouse:wheel'], key: '마우스 휠', text: '다른 무기로 바꾸기' },
+  { id: 'buy', input: ['KeyB'], key: 'B', text: '무기 창 열기 / 닫기. 주무기를 C5 카빈, R47 소총, H17 전투소총 가운데서 고른다. 사격 연습에서는 언제나, 대전에서는 출발 자리에서 첫 발을 쏘기 전까지만 열린다' },
   { id: 'pause', input: ['Escape'], key: 'Esc', text: '일시정지(마우스 잠금이 풀린다)' },
 ];
 

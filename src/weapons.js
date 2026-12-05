@@ -8,28 +8,11 @@ import { buildScope, SCOPE } from './scope.js';
 import { buildIronSights } from './ironsight.js';
 import { bakeSelfOcclusion } from './selfocc.js';
 import { Carry } from './carry.js';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { rbox, part, cylPart, wearTexture } from './parts.js';
+import { buildAK, buildScar, rifleMaterials, rifleGrip } from './rifles.js';
 import { createHand, makeSkeleton, fitGrasp, rbox as gripBox, setPose, lerpPose, CUFF_PIVOT, ARM_R, FORE_LEN, RIDE_MAX, capsulesWorld } from './hands.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-
-const _rbCache = new Map();
-function rbox(sx, sy, sz) {
-  const k = `${sx},${sy},${sz}`;
-  if (!_rbCache.has(k)) { const r = Math.min(sx, sy, sz) * 0.22; _rbCache.set(k, markEdges(new RoundedBoxGeometry(sx, sy, sz, 2, r), r)); }
-  return _rbCache.get(k);
-}
-function part(group, mat, size, pos, rot = [0, 0, 0]) {
-  const m = new THREE.Mesh(rbox(...size), mat);
-  m.position.set(...pos); m.rotation.set(...rot);
-  group.add(m); return m;
-}
-function cylPart(group, mat, r, len, pos, axis = 'z', seg = 12, r2) {
-  const g = new THREE.CylinderGeometry(r2 ?? r, r, len, seg);
-  if (axis === 'z') g.rotateX(Math.PI / 2); else if (axis === 'x') g.rotateZ(Math.PI / 2);
-  markEdges(g, 0, axis === 'x' ? 0 : axis === 'z' ? 2 : 1);
-  const m = new THREE.Mesh(g, mat); m.position.set(...pos); group.add(m); return m;
-}
 
 // 소매(팔뚝): 팔꿈치(y 0)에서 손목(y 1)까지. 반지름은 실제 치수(m)이고 길이만 placeLimb가 늘린다.
 // 팔뚝 단면은 납작한 타원(가로가 넓다)이고 팔꿈치 쪽 3분의 1이 근육으로 부푼다. 소매는 팔보다 1.5~2 cm 헐겁다.
@@ -223,20 +206,6 @@ function placeLimb(m, a, b) {
 }
 
 // 총기 표면: 모서리 마모, 긁힘, 손때 (캔버스)
-function wearTexture(base, seed) {
-  const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
-  const x = c.getContext('2d');
-  x.fillStyle = base; x.fillRect(0, 0, S, S);
-  let a = seed * 9301 + 49297; const r = () => ((a = (a * 9301 + 49297) % 233280) / 233280);
-  for (let i = 0; i < 2600; i++) { const v = Math.floor(r() * 40); x.fillStyle = `rgba(${v},${v},${v},0.05)`; x.fillRect(r() * S, r() * S, 2 + r() * 6, 2 + r() * 6); }
-  x.strokeStyle = 'rgba(170,170,160,0.3)'; x.lineWidth = 0.7;
-  for (let i = 0; i < 90; i++) { const px = r() * S, py = r() * S, l = 3 + r() * 20, an = r() * 6.28; x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(an) * l, py + Math.sin(an) * l); x.stroke(); }
-  x.fillStyle = 'rgba(200,195,180,0.10)';
-  for (let i = 0; i < 40; i++) { x.beginPath(); x.arc(r() * S, r() * S, 4 + r() * 14, 0, 7); x.fill(); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(3, 3);
-  return t;
-}
-
 // 뷰모델 재질 표(총과 장갑 표면 세션, 2026-11-15). 실제 재질의 반사율(선형), 거칠기, 정반사를 그대로 쓴다.
 // 이전 값은 지적마다 눈으로 정했다(12라운드 '검은 덩어리', 16라운드 '회색 플라스틱', 형광등에 번들거림, A/B 35 '빛나는 구슬').
 // 그래서 반사율이 숯보다 낮은 1~3%였고, 반사는 실제의 5~30%였다. 밝은 곳에서도 총과 장갑이 실루엣만 남은 까닭이다.
@@ -348,7 +317,8 @@ function buildRifle(M) {
   part(g, M.polymer, [0.046, 0.094, 0.02], [0, 0.044, 0.294]);
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.072, -0.83); g.add(muzzle);
   const ejection = new THREE.Object3D(); ejection.position.set(0.03, 0.088, -0.05); g.add(ejection);
-  return { group: g, mag, muzzle, ejection, scope, iron, eyePoint: SCOPE.pupil.clone(),
+  return { name: 'C5', group: g, mag, muzzle, ejection, scope, iron, eyePoint: SCOPE.pupil.clone(),
+    charge: V(0, 0.11, 0.12), hg: { y0: 0.037, halfX: 0.035, z0: -0.54, z1: -0.23 },
     // 쥐는 자리(총 기준). 손등 방향, 손가락 방향, 손바닥 가운데가 닿는 점을 정하고 손가락은 닿을 때까지 오므린다(fitGrips)
     //  오른손: 권총손잡이를 오른쪽에서 감싼다. 손등은 바깥(오른쪽 조금 위), 손가락은 손잡이 앞면을 감아 왼쪽으로, 검지는 방아쇠, 엄지는 손잡이 윗부분 왼쪽
     //  왼손(2026-12-05부터): 전통식 손바닥 받침(docs/grip-research.md의 첫 쥐는 법). 손바닥이 핸드가드 아랫면을 받치고(손등이 아래, 바깥으로 조금 기움),
@@ -361,30 +331,17 @@ function buildRifle(M) {
     //  쥔 손이 소매에 가려 '소매가 둥근 마개로 끝난다'고 판정받았기 때문이다. 가슴 카메라는 총보다 위에서 핸드가드 쪽을 내려다보므로 앞으로 뻗은 손은
     //  시선과 거의 나란해 짧게 보인다(실제 가슴 카메라 영상도 같다). 탄창을 쥘 때는 손등이 바깥 아래를 보는 방향(reload)으로 돌린다
     //  2026-11-28(받침손 묶음): 손바닥 자리와 손등 방향은 두고 손을 손바닥 법선 둘레로 SUPPORT_SWIVEL만큼 돌려 손가락이 팔뚝을 따르게 했다(아래 swivelDir)
-    grip: (() => {
-      const pg = gripBox([0, -0.035, 0.035], [0.032, 0.105, 0.046], [-0.32, 0, 0], 0.007);
-      const lower = gripBox([0, 0.034, -0.07], [0.05, 0.06, 0.28], [0, 0, 0], 0.004);
-      const trig = gripBox([0, 0.0, -0.026], [0.06, 0.03, 0.012], [0.3, 0, 0], 0.003);
-      const hg = gripBox([0, 0.072, -0.385], [0.064, 0.07, 0.31], [0, 0, 0], 0.012);
-      return {
-        R: { back: V(1, 0.3, 0.12), dir: V(0, -0.315, -0.949), palm: V(0.0178, -0.0075, 0.026), boxes: [pg],
-          start: { f: [[0.1, -0.05, 0.1, 0.05], [0.1, 0, 0.1, 0.05], [0.1, 0.03, 0.1, 0.05], [0.1, 0.08, 0.1, 0.05]], t: [0.0, 0.25, 0.5, 0.1, 0.1] },
-          per: { 0: { boxes: [trig], max: [0.95, 1.3, 0.9] }, 4: { boxes: [pg, lower] } } },
-        // ads: 견착 조준에서는 손바닥 자리와 손등 방향은 그대로 두고 손가락 방향을 수평 가까이(숙임 27° → 6°) 돌린다. 숙인 채로 두면 손목과
-        //  장갑 소맷부리(손 축을 따라 7 cm)가 뒤 위로 솟아, 가늠자로 볼 때 조준선(총열 축 위 69 mm)을 가렸다(조준경 빼기와 가늠자 묶음, 2026-11-25)
-        //  손바닥 받침은 조준(ads)에서도 같은 손 방향이라 따로 두지 않는다(옆 쥐기는 조준에서 손가락을 수평 가까이 돌렸다)
-        //  손등은 아래 바깥(수평 아래 49°), 손바닥 가운데는 아랫면 왼쪽 절반(x −0.024)이다. 손등을 똑바로 아래로 두면 손목이 왼쪽 어깨에서 0.658 m로 멀어졌다(check (받1) 0.65)
-        L: { back: V(-0.65, -0.76, 0.0), dir: V(0.5, 0.1, -0.86), palm: V(-0.024, 0.034, -0.245), boxes: [hg], reload: { back: V(-0.85, -0.38, 0.05), dir: V(0.62, -0.32, -0.6) },
-          // fire: 견착(경계)과 조준에서 쥐는 자리(견착 파지법 묶음, 2026-12-01. 사용자 피드백 '왼손이 총열 덮개로 오거나 사진 3처럼'). 팔을 뻗어 덮개 뒤끝에서
-          //  10 cm 앞(뒤끝 자리보다 8.5 cm 앞)의 왼쪽 옆을 같은 손 방향으로 쥔다. 낮춤·달리기·재장전 시작은 위 palm(덮개 뒤끝)이다. 낮춘 자세는 총이 몸에서 멀어
-          //  앞 자리가 팔 밖(0.72 m)이라 자리 하나로는 둘 다 맞출 수 없었다. 두 자리는 총 자세와 같은 무게로 섞는다(update).
-          //  처음에는 덮개 옆 아래쪽(높이 0.05)을 쥐게 했는데, 가슴 카메라가 총보다 위에서 내려다보므로 장갑이 덮개에 가려 화면의 0.14%만 남았다((받4) 미달).
-          //  조준(ads)에도 이 자리를 쓰게 했더니 팔꿈치가 화면 왼쪽 아래로 들어와 소매 주름이 겹친 덩어리로 보였다(A/B 133의 17-aim-yard, 기준선 승). 조준은 뒤끝 자리 그대로다
-          fire: { palm: V(-0.024, 0.034, -0.33) },
-          // 손가락은 굽힌 채로 시작한다(가운데 마디 0.9). 곧게 펴서 시작하면 첫 마디가 아랫면에 닿자마자 굽히기를 멈춰 손가락이 핸드가드 밑으로 쟁반처럼 튀어나왔다
-          start: { f: [[0.15, -0.08, 0.9, 0.5], [0.15, -0.02, 0.9, 0.5], [0.15, 0.04, 0.9, 0.5], [0.15, 0.1, 0.9, 0.5]], t: [0.0, 0.2, 0.0, 0.0, 0.0] } },
-      };
-    })(),
+    // ads: 견착 조준에서는 손바닥 자리와 손등 방향은 그대로 두고 손가락 방향을 수평 가까이(숙임 27° → 6°) 돌린다. 숙인 채로 두면 손목과
+    //  장갑 소맷부리(손 축을 따라 7 cm)가 뒤 위로 솟아, 가늠자로 볼 때 조준선(총열 축 위 69 mm)을 가렸다(조준경 빼기와 가늠자 묶음, 2026-11-25)
+    //  손바닥 받침은 조준(ads)에서도 같은 손 방향이라 따로 두지 않는다(옆 쥐기는 조준에서 손가락을 수평 가까이 돌렸다)
+    //  손등은 아래 바깥(수평 아래 49°), 손바닥 가운데는 아랫면 왼쪽 절반(x −0.024)이다. 손등을 똑바로 아래로 두면 손목이 왼쪽 어깨에서 0.658 m로 멀어졌다(check (받1) 0.65)
+    // fire: 견착(경계)과 조준에서 쥐는 자리(견착 파지법 묶음, 2026-12-01. 사용자 피드백 '왼손이 총열 덮개로 오거나 사진 3처럼'). 팔을 뻗어 덮개 뒤끝에서
+    //  10 cm 앞(뒤끝 자리보다 8.5 cm 앞)의 왼쪽 옆을 같은 손 방향으로 쥔다. 낮춤·달리기·재장전 시작은 위 palm(덮개 뒤끝)이다. 낮춘 자세는 총이 몸에서 멀어
+    //  앞 자리가 팔 밖(0.72 m)이라 자리 하나로는 둘 다 맞출 수 없었다. 두 자리는 총 자세와 같은 무게로 섞는다(update).
+    //  처음에는 덮개 옆 아래쪽(높이 0.05)을 쥐게 했는데, 가슴 카메라가 총보다 위에서 내려다보므로 장갑이 덮개에 가려 화면의 0.14%만 남았다((받4) 미달).
+    //  조준(ads)에도 이 자리를 쓰게 했더니 팔꿈치가 화면 왼쪽 아래로 들어와 소매 주름이 겹친 덩어리로 보였다(A/B 133의 17-aim-yard, 기준선 승). 조준은 뒤끝 자리 그대로다
+    // 손가락은 굽힌 채로 시작한다(가운데 마디 0.9). 곧게 펴서 시작하면 첫 마디가 아랫면에 닿자마자 굽히기를 멈춰 손가락이 핸드가드 밑으로 쟁반처럼 튀어나왔다
+    grip: rifleGrip(gripBox([0, 0.072, -0.385], [0.064, 0.07, 0.31], [0, 0, 0], 0.012), V(-0.024, 0.034, -0.245), V(-0.024, 0.034, -0.33)),
     magPos: mag.position.clone() };
 }
 
@@ -440,6 +397,22 @@ function wristFrame(back, dir, palm) {
   return m.setPosition(palm.clone().sub(PALM.clone().applyMatrix4(m)));
 }
 // 무기마다 두 손의 자리와 쥔 자세를 처음 한 번 구한다(손가락을 손잡이 거리장에 닿을 때까지 오므린다)
+// 소총 하나의 자기 가림 굽기(selfocc.js). 조준기(4배 조준경 / 가늠자)마다 따로 굽는다. 굽기는 보이는지와 상관없이 그룹 안의 모든 메시를 쓰므로,
+//  쓰지 않는 조준기는 잠시 떼고 굽는다. 조준기 하나를 구울 때마다 멈춘다(불러오기 화면이 2초 넘게 멈추지 않게, 검사 (로2)). 바꿀 때(applyOptic)는 구운 값만 갈아 끼운다
+//  더한 두 소총(R47, H17)은 광선을 반(12개)만 쏜다
+function* bakeRifleOcc(R) {
+  R.occ = {}; const bo = R.name === 'C5' ? undefined : { rays: 12 };
+  if (!R.scope) {
+    bakeSelfOcclusion(R.group, bo);
+    const list = []; R.group.traverse((o) => { if (o.isMesh && o.geometry.attributes.aSelfOcc) list.push([o, o.geometry.attributes.aSelfOcc]); });
+    R.occ.iron = list; yield; return;
+  }
+  for (const [key, off] of [['iron', R.scope.group], ['scope', R.iron.group]]) {
+    R.group.remove(off); bakeSelfOcclusion(R.group, bo); R.group.add(off);
+    const list = []; R.group.traverse((o) => { if (o.isMesh && o.geometry.attributes.aSelfOcc && !(key === 'iron' ? R.scope.group : R.iron.group).getObjectById(o.id)) list.push([o, o.geometry.attributes.aSelfOcc]); });
+    R.occ[key] = list; yield;
+  }
+}
 function fitGrips(mdl) {
   const out = {};
   for (const side of ['R', 'L']) {
@@ -462,10 +435,19 @@ function fitGrips(mdl) {
 const PLANT = { f: [[0.1, -0.13, 0.12, 0.06], [0.08, -0.03, 0.12, 0.06], [0.08, 0.05, 0.12, 0.06], [0.12, 0.15, 0.14, 0.08]], t: [0.0, 0.55, 0.25, 0.1, 0.1] };
 const GRAB = { f: [[0.75, -0.04, 1.0, 0.6], [0.8, 0, 1.05, 0.6], [0.8, 0.03, 1.05, 0.6], [0.75, 0.08, 1.0, 0.6]], t: [0.25, 0.35, 0.55, 0.35, 0.35] };
 
+// 소총 세 종(2026-12-05 사용자 지시로 둘을 더함, 조사는 docs/rifle-research.md). 주무기 칸(WEAPONS.rifle)에 고른 것이 들어간다(Viewmodel.setPrimary).
+//  발사 간격은 분당 발사 속도(C5 680, R47 600, H17 575), 반동 배수는 탄의 자유 반동(5.56 약 3.5 J, 7.62×39 6~9 J, 7.62×51 13~20 J)을 화면이 견딜 만큼 줄인 순서,
+//  피해 배수는 총구 에너지(약 1,500 / 2,000 / 2,700 J)의 순서다. 재장전 빈 총 몫: R47은 노리쇠가 뒤에 멈추지 않아 장전 손잡이를 당기고, H17은 노리쇠 멈치를 누른다
+const RIFLE_BASE = { auto: true, kind: 'rifle', cant: 0.06,
+  // 조준 자세: 카메라(눈)가 조준경의 사출동공에 오도록 총을 놓는다 → 광축 높이 0.152 아래, 사출동공(z 0.28) 앞
+  hip: V(0.162, -0.232, -0.34), ads: V(0.0, -SCOPE.axisY, -(SCOPE.eyeZ + SCOPE.relief)), sprint: V(0.07, -0.28, -0.24) };
+export const RIFLES = {
+  carbine: { ...RIFLE_BASE, id: 'carbine', name: 'C5 카빈', cal: '5.56×45 mm', mag: 30, spareMags: 4, interval: 0.088, reload: 2.35, emptyExtra: 0.35, recoil: 1.0, damage: 1, spread: 0.0016, sound: 'rifle', loud: 1, mass: 3.4 },
+  akm: { ...RIFLE_BASE, id: 'akm', name: 'R47 소총', cal: '7.62×39 mm', mag: 30, spareMags: 4, interval: 0.1, reload: 2.7, emptyExtra: 0.6, recoil: 1.35, damage: 1.2, spread: 0.0022, sound: 'rifle_akm', loud: 1.08, mass: 3.3 },
+  scar: { ...RIFLE_BASE, id: 'scar', name: 'H17 전투소총', cal: '7.62×51 mm', mag: 20, spareMags: 5, interval: 0.104, reload: 2.4, emptyExtra: 0.3, recoil: 1.65, damage: 1.4, spread: 0.0014, sound: 'rifle_scar', loud: 1.15, mass: 3.8 },
+};
 const WEAPONS = {
-  rifle: { mag: 30, spareMags: 4, interval: 0.088, auto: true, reload: 2.35, recoil: 1.0, kind: 'rifle', damage: 1, spread: 0.0016,
-    // 조준 자세: 카메라(눈)가 조준경의 사출동공에 오도록 총을 놓는다 → 광축 높이 0.152 아래, 사출동공(z 0.28) 앞
-    hip: V(0.162, -0.232, -0.34), ads: V(0.0, -SCOPE.axisY, -(SCOPE.eyeZ + SCOPE.relief)), sprint: V(0.07, -0.28, -0.24), cant: 0.06 },
+  rifle: RIFLES.carbine,
   pistol: { mag: 15, spareMags: 3, interval: 0.13, auto: false, reload: 1.75, recoil: 0.8, kind: 'pistol', damage: 0.85, spread: 0.003,
     hip: V(0.09, -0.21, -0.32), ads: V(0.0, -0.085, -0.47), sprint: V(0.06, -0.28, -0.2), cant: 0.06 },
 };
@@ -532,6 +514,8 @@ const smooth01 = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * 
 // 화면 아래 절반을 덮는 형체 없는 덩어리', '어깨로 이어지지 않는 원통 끝의 작은 덩어리 손'). 이제 팔꿈치는 두 마디 길이가 정한다.
 // 가슴 카메라는 어깨 관절보다 8 cm 아래, 10 cm 앞이다(materials.js 몸 모형의 어깨 구와 같은 자리). 위팔 0.31 m, 팔뚝 0.27 m(재킷 포함)
 export const SHOULDER_J = { R: V(0.19, 0.08, 0.10), L: V(-0.19, 0.08, 0.10) };
+// 소총 받침팔이 닿는 거리(어깨~손목, m). 넘으면 총을 어깨 쪽으로 당긴다(update의 받침팔 길이 한계). check (받1)(무3)의 0.65 안이다
+const ARM_SOFT = 0.62, ARM_MAX = 0.645, ARM_PULL = 0.02;
 const UPPER = 0.31, FORE = FORE_LEN, REACH = (UPPER + FORE) * 0.985;
 // 소매가 말려 올라감(장갑 묶음, 2026-11-25): 팔을 앞으로 뻗을수록 소매 끝이 팔꿈치 쪽으로 물러나 장갑 소맷부리가 드러난다.
 // 소매 천은 어깨와 몸통에 걸려 있어, 손이 어깨에서 멀어지면 남는 길이가 줄어든다. 실제 어깨 관절(가상 어깨가 아니다)에서 손목까지가
@@ -699,6 +683,9 @@ export class Viewmodel {
     scene.add(this.root);
     const rifle = buildRifle(this.M);
     yield;
+    this.RM = rifleMaterials(this.M);
+    this.rifles = { carbine: rifle, akm: buildAK(this.M, this.RM), scar: buildScar(this.M, this.RM) };
+    this.primary = 'carbine'; this.pendingPrimary = null;
     this.models = { rifle, pistol: buildPistol(this.M) };
     yield;
     // 부품끼리 가린 간접광(selfocc.js). 불러올 때 한 번 굽는다
@@ -707,13 +694,9 @@ export class Viewmodel {
     let so = 0, so0 = performance.now();   // 굽는 시간(멈춘 동안은 뺀다)
     for (const k in this.models) if (k !== 'rifle') bakeSelfOcclusion(this.models[k].group);
     so += performance.now() - so0; yield; so0 = performance.now();
-    const R = this.models.rifle; R.occ = {};
-    for (const [key, off] of [['iron', R.scope.group], ['scope', R.iron.group]]) {
-      R.group.remove(off); bakeSelfOcclusion(R.group); R.group.add(off);
-      const list = []; R.group.traverse((o) => { if (o.isMesh && o.geometry.attributes.aSelfOcc && !(key === 'iron' ? R.scope.group : R.iron.group).getObjectById(o.id)) list.push([o, o.geometry.attributes.aSelfOcc]); });
-      R.occ[key] = list;
-      so += performance.now() - so0; yield; so0 = performance.now();
-    }
+    // 불러올 때는 주무기(C5 카빈)만 굽는다. 다른 두 소총은 메뉴에서 쉬는 동안(main.js prepIdle) 또는 고를 때(setPrimary) 굽고 손을 맞춘다(prepRifle).
+    //  셋을 모두 불러올 때 구웠더니 '총과 손 만드는 중'이 3.1초에서 6.5초로 늘어 메뉴까지 22.9초였다(검사 (로1) 20초, 2026-12-05)
+    for (const _ of bakeRifleOcc(rifle)) { so += performance.now() - so0; yield; so0 = performance.now(); }
     this.selfOccMs = so + performance.now() - so0;
     this.setOptic('scope');
     // root(카메라 = 몸) → leadPivot(어깨 쪽 축: 조준 앞섬과 관성) → gunHolder(총의 자세)
@@ -722,6 +705,7 @@ export class Viewmodel {
     this.gunHolder = new THREE.Group();
     this.leadPivot.add(this.gunHolder);
     for (const k in this.models) { this.gunHolder.add(this.models[k].group); this.models[k].group.visible = false; }
+    for (const R of Object.values(this.rifles)) if (!R.group.parent) { this.gunHolder.add(R.group); R.group.visible = false; }
     // 손: 거리장으로 지은 스키닝 메시(hands.js). 쥔 자세는 무기마다 손잡이에 맞춰 구한다
     this.gloveMat = this.M.glove;
     this.hR = createHand(this.gloveMat, false);
@@ -732,6 +716,7 @@ export class Viewmodel {
     this.handCapsW = new Float32Array(2 * HAND_CAPS * 8);
     this.gunHolder.add(this.handR, this.handL);
     for (const k in this.models) this.models[k].grips = fitGrips(this.models[k]);
+    rifle.ready = true;
     yield;
     this.gripOrig = null;
     // 소매 표면 층(장갑과 소매 표면 묶음, 2026-11-28): 소매마다 같은 주름 함수로 구운 세부 지도(fabric.js foldSurfaceMaps)를 가진 재질을 따로 둔다.
@@ -792,6 +777,7 @@ export class Viewmodel {
   get model() { return this.models[this.current]; }
 
   reset() {
+    if (this.pendingPrimary) this.applyPrimary();
     this.state.rifle = { ammo: WEAPONS.rifle.mag, spare: WEAPONS.rifle.spareMags };
     this.state.pistol = { ammo: WEAPONS.pistol.mag, spare: WEAPONS.pistol.spareMags };
     this.reload = null; this.switchTo = null; this.switchT = 0; this.setWeapon('rifle');
@@ -816,16 +802,56 @@ export class Viewmodel {
   }
   // 소총 조준기: 'scope'(4배 조준경, 기본) 또는 'iron'(조준경을 빼고 가늠자·가늠쇠). 설정에서 바꾼다(main.js)
   // 조준 자세(adsP)는 그 조준기의 눈점이 카메라 자리에 오도록 정한다. 볼 받침(update)도 같은 눈점을 쓴다
+  //  설정은 세 소총에 함께 걸린다. 레일이 없는 R47은 늘 가늠자다(this.optic은 지금 주무기의 조준기)
   setOptic(mode) {
-    const R = this.models.rifle, iron = mode === 'iron';
-    this.optic = iron ? 'iron' : 'scope';
-    R.scope.group.visible = !iron; R.iron.group.visible = iron;
+    this.opticPref = mode === 'iron' ? 'iron' : 'scope';
+    for (const R of Object.values(this.rifles)) if (R !== this.models.rifle) this.applyOptic(R, this.opticPref);
+    this.applyOptic(this.models.rifle, this.opticPref);   // 든 총을 마지막에(함께 쓰는 지오메트리의 자기 가림 값, applyPrimary)
+    this.optic = this.models.rifle.optic;
+  }
+  applyOptic(R, mode) {
+    const iron = mode === 'iron' || !R.scope;
+    R.optic = iron ? 'iron' : 'scope';
+    if (R.scope) R.scope.group.visible = !iron;
+    R.iron.group.visible = iron;
     R.eyePoint = (iron ? R.iron.eye : SCOPE.pupil).clone();
     R.adsP = R.eyePoint.clone().negate();
     // 볼 받침이 눈과 조준기의 어긋남을 얼마나 지우는지. 가늠자는 5 cm 앞의 구멍이라 1 mm 어긋나도 가늠쇠가 구멍 안에서 1.2° 움직인다.
     // 뺨을 개머리판에 붙인 채라 어긋남은 조준경(12%)보다 작게(6%) 남긴다. 가늠쇠가 구멍 가운데 둘레에서 조금 떠돈다
     R.weld = iron ? 0.94 : 0.88;
-    for (const [mesh, attr] of R.occ?.[this.optic] || []) mesh.geometry.setAttribute('aSelfOcc', attr);
+    for (const [mesh, attr] of R.occ?.[R.optic] || []) mesh.geometry.setAttribute('aSelfOcc', attr);
+  }
+  // 주무기 바꾸기(무기 창, main.js). 소총을 들고 있으면 총을 내렸다 올리는 동안 바꾼다(무기 바꾸기와 같은 동작). now면 바로 바꾼다(불러올 때)
+  //  바꾼 소총은 새 총이라 탄창이 가득 찬다
+  // 소총 하나를 쓸 수 있게 준비한다(자기 가림 굽기, 두 손 맞추기, 지금 조준기 설정). 이미 했으면 아무것도 하지 않는다. 걸린 ms를 돌려준다
+  prepRifle(R) {
+    if (!R || R.ready) return 0;
+    const t0 = performance.now();
+    for (const _ of bakeRifleOcc(R));
+    R.grips = fitGrips(R); R.ready = true;
+    this.applyOptic(R, this.opticPref);
+    const ms = performance.now() - t0; this.prepMs = (this.prepMs || 0) + ms;
+    return ms;
+  }
+  // 아직 준비하지 않은 소총 하나를 준비한다(main.js가 메뉴에서 쉬는 동안 부른다). 남은 것이 없으면 false
+  prepNext() { const R = Object.values(this.rifles).find((r) => !r.ready); if (!R) return false; this.prepRifle(R); return true; }
+  setPrimary(id, now = false) {
+    if (!this.rifles[id] || (id === this.primary && !this.pendingPrimary)) return false;
+    this.prepRifle(this.rifles[id]);
+    this.pendingPrimary = id;
+    if (this.current === 'rifle' && !now) { this.switchTo = 'rifle'; this.switchT = 0; this.reload = null; this.restoreMag(); }
+    else this.applyPrimary();
+    return true;
+  }
+  applyPrimary() {
+    const id = this.pendingPrimary; this.pendingPrimary = null; if (!id) return;
+    this.models.rifle.group.visible = false;
+    this.primary = id; this.models.rifle = this.rifles[id]; WEAPONS.rifle = RIFLES[id];
+    this.state.rifle = { ammo: RIFLES[id].mag, spare: RIFLES[id].spareMags };
+    // 같은 치수의 부품은 소총끼리 지오메트리를 함께 쓴다(parts.js rbox). 그 자기 가림 값은 마지막에 건 총의 것이라, 든 총의 값을 다시 건다
+    this.applyOptic(this.models.rifle, this.opticPref);
+    this.optic = this.models.rifle.optic;
+    if (this.current === 'rifle') this.setWeapon('rifle');
   }
   setWeapon(w) {
     this.current = w;
@@ -845,7 +871,7 @@ export class Viewmodel {
       tilt: (0.35 + r() * 0.3) * (r() < 0.5 ? 1 : 0.8), pitch: 0.25 + r() * 0.2, drop: 0.05 + r() * 0.05,
       out: 0.18 + r() * 0.08, reach: 0.42 + r() * 0.08, insert: 0.68 + r() * 0.06, slapped: false, outDone: false, charged: false, fumble: r() < 0.12 + this.stress * 0.15,
     };
-    if (this.reload.empty) this.reload.dur += 0.35;
+    if (this.reload.empty) this.reload.dur += this.def.emptyExtra ?? 0.35;
     this.events.push({ type: 'reloadStart', weapon: this.current });
     return true;
   }
@@ -892,7 +918,7 @@ export class Viewmodel {
       this.switchT += dt;
       const half = 0.28;
       if (this.switchT < half) switchDrop = this.switchT / half;
-      else { if (this.current !== this.switchTo) { this.setWeapon(this.switchTo); this.events.push({ type: 'switch' }); } switchDrop = Math.max(0, 1 - (this.switchT - half) / 0.32); if (this.switchT > half + 0.32) this.switchTo = null; }
+      else { if (this.pendingPrimary && this.switchTo === 'rifle') { this.applyPrimary(); this.events.push({ type: 'switch' }); } else if (this.current !== this.switchTo) { this.setWeapon(this.switchTo); this.events.push({ type: 'switch' }); } switchDrop = Math.max(0, 1 - (this.switchT - half) / 0.32); if (this.switchT > half + 0.32) this.switchTo = null; }
     }
 
     // 재장전 진행
@@ -928,7 +954,7 @@ export class Viewmodel {
         if (!R.slapped) { R.slapped = true; mdl.mag.visible = true; this.showHeldMag(mdl, false); this.events.push({ type: 'magIn', weapon: this.current }); this.carry.impulse(V(0, 0.08, -0.02), V(0.45, 0.05, 0.35)); }
       } else if (u >= R.insert + 0.1 && R.empty && u < 0.93) {
         const k = (u - R.insert - 0.1) / (0.93 - R.insert - 0.1);
-        const charge = this.current === 'rifle' ? V(0, 0.11, 0.12) : V(0, 0.06, -0.05);
+        const charge = this.current === 'rifle' ? (mdl.charge || V(0, 0.11, 0.12)).clone() : V(0, 0.06, -0.05);
         // 탄창을 밀어 넣은 자리에서 장전 손잡이로 갔다가 쥔 자리로 돌아온다
         if (k < 0.5) rl.handL = seated.clone().lerp(charge, Math.sin(k * Math.PI));
         else if (k < 0.7) rl.handL = charge.clone();
@@ -1057,6 +1083,7 @@ export class Viewmodel {
     this.fireW = gr.L.fire ? smooth01(this.alert) * (1 - this.sprint) : 0;
     if (this.fireW > 0.001) { const w = this.fireW; lp.lerp(gr.L.fire.p, w); lq.slerp(gr.L.fire.q, w); lpose = lerpPose(lpose, gr.L.fire.pose, w); }
     if (gr.L.ads && this.ads > 0.001) { const w = smooth01(this.ads); lp.lerp(gr.L.ads.p, w); lq.slerp(gr.L.ads.q, w); lpose = lerpPose(lpose, gr.L.ads.pose, w); }
+    const gripLp = lp.clone(), gripLq = lq.clone();   // 덮개를 쥔 손(재장전·짚기로 옮기기 전). 받침팔 길이 한계가 이 자리를 본다
     if (rl.handL) {
       const w = rl.handW ?? 1;
       lq.slerp(gr.L.rq, w);
@@ -1077,6 +1104,24 @@ export class Viewmodel {
     this.handL.position.copy(lp); this.handL.quaternion.copy(lq);
     setPose(this.hL.sk, lpose);
     this.root.updateMatrixWorld(true);
+    // 받침팔 길이 한계(소총 세 종 묶음, 2026-12-05): 소총은 받침손이 받쳐 들므로 흔들림·숨·걸음이 총을 앞으로 밀어도 왼팔이 닿는 데까지만 간다.
+    //  그 전에는 C5 카빈 낮춤에서 손목이 왼쪽 어깨에서 0.62~0.66 m를 오갔다(숨이 가쁜 쏜 직후가 멀다, check (무3) 0.657 · (받1) 0.65).
+    //  손목이 ARM_SOFT를 넘으면 넘은 만큼을 ARM_MAX 안으로 부드럽게 접어, 총 전체(손 포함)를 어깨 쪽으로 당긴다(많아야 ARM_PULL).
+    //  낮춤·견착으로 서서 든 자세에만 건다. 재장전·짚기·조준(가상 어깨)과, 총을 다른 자세로 옮기는 달리기·재장전 자세·넣기(파쿠르)·바꾸기에서는 풀린다.
+    //  처음에는 앞의 셋에서만 풀었더니 파쿠르로 총을 넣는 동안 크게 당겨 오른 손목이 102°로 꺾였다(check (소2) 기준 90°, 이전 70°)
+    this.armPull = 0;
+    if (this.current === 'rifle') {
+      const steady = 1 - Math.min(1, Math.max(this.sprint, hw, sw, drop));
+      const hold = steady * (1 - this.plantW) * (rl.handL ? 1 - (rl.handW ?? 1) : 1) * (1 - smooth01(this.ads * 1.5));
+      // 덮개를 쥔 손의 손목으로 잰다. 옮겨 가는 손(짚으러 가는 손, 탄창을 쥔 손)으로 재면 그 손이 멀어지는 만큼 총을 끌어당겨, 짚는 동안 오른 손목이 102°로 꺾였다(check (소2))
+      const d = this.root.worldToLocal(this.gunHolder.localToWorld(V(0, 0, this.cuffL ?? 0.042).applyQuaternion(gripLq).add(gripLp))).sub(SHOULDER_J.L), r = d.length();
+      if (hold > 0.001 && r > ARM_SOFT) {
+        const want = ARM_SOFT + (ARM_MAX - ARM_SOFT) * Math.tanh((r - ARM_SOFT) / (ARM_MAX - ARM_SOFT));
+        this.armPull = Math.min(ARM_PULL, (r - want) * hold);
+        this.gunHolder.position.addScaledVector(d.divideScalar(r).applyQuaternion(qLead.clone().invert()), -this.armPull);
+        this.root.updateMatrixWorld(true);
+      }
+    }
     capsulesWorld(this.hR.sk, this.handCapsW, 0); capsulesWorld(this.hL.sk, this.handCapsW, HAND_CAPS * 8);
     this.handLWorld = this.handL.localToWorld(PALM.clone());
     this.planted = !!(pk && pk.w > 0.9);

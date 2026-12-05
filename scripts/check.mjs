@@ -939,6 +939,19 @@ async function main() {
           g.errors.push(...q.errors); g.external.push(...q.external); await Q.close();
           return [!!kind && b.z < a.z - 1.2, `${kind || '하지 않음'}, 방벽 앞 z ${a.z.toFixed(2)} → ${b.z.toFixed(2)}`];
         },
+        // 무기 창(2026-12-05): 사격 연습에서 B로 열고 다시 B로 닫는다(대전에서는 출발 직후에만 열려 앞의 항목들이 움직이고 쏜 뒤라 따로 연다)
+        async buy() {
+          const q = await openGame(L.context, 'test=1&clock=manual&seed=11'); const Q = q.page;
+          const ok = await Q.waitForSelector('#btn-range', { state: 'visible', timeout: 60000 }).then(() => true).catch(() => false);
+          let a = false, b = true;
+          if (ok) {
+            await Q.click('#btn-range'); await Q.waitForFunction(() => window.__bc.state().phase === 'playing', null, { timeout: 15000 }).catch(() => {});
+            const s1 = (n) => Q.evaluate((k) => window.__bc.step(k), n), open = () => Q.evaluate(() => !!window.__bc.state().buyOpen);
+            await s1(10); await Q.keyboard.press('KeyB'); await s1(2); a = await open(); await Q.keyboard.press('KeyB'); await s1(2); b = await open();
+          }
+          g.errors.push(...q.errors); g.external.push(...q.external); await Q.close();
+          return [ok && a && !b, ok ? `B → ${a ? '열림' : '안 열림'}, 다시 B → ${b ? '열림' : '닫힘'}` : '사격 연습 버튼이 없다'];
+        },
         async weapon() { await P.keyboard.press('Digit2'); await step(70); const a = await st(); await P.keyboard.press('Digit1'); await step(70); const b = await st(); return [a.weapon === 'pistol' && b.weapon === 'rifle', `2 → ${a.weapon}, 1 → ${b.weapon}`]; },
         // 휠 사건은 보낸 뒤 한 화면 주기쯤 뒤에 들어온다. 들어온 것을 보고 시계를 넘긴다
         async wheel() {
@@ -971,6 +984,152 @@ async function main() {
     }
   }
   if (process.env.CHECK_ONLY === 'controls') { await controlsChecks(); return; }
+  // 2-13a. 사격 연습장, 소총 세 종, B키 무기 고르기(2026-12-05 사용자 지시 '연습모드용으로 사격 훈련장', 'AK47, FN-SCAR 두 종류 리서치해서 추가', '총기 변경은 발로란트의 B단축키').
+  //  게임 안 이름은 SPEC에 따라 새로 지었다(R47 = AKM 계열, H17 = SCAR-H 계열, docs/rifle-research.md)
+  //  (연1) 메뉴의 '사격 연습'으로 들어가면 봇이 보이지도 쏘지도 않고, 사격선(마당 남쪽)에 서고, 표적이 여섯 개 이상 있다. 40초 동안 판이 끝나지 않고 예비 탄창이 줄지 않는다
+  //  (연2) 표적을 맞히면 반응한다: 매단 철판은 흔들리고(0.05 rad 이상), 넘어지는 철판은 넘어갔다가 6초 안에 다시 서고, 종이 표적에는 구멍이 남는다. 맞을 때 금속 소리가 난다
+  //  (무1) B(event.code KeyB. 한글 상태의 'ㅠ'도)로 무기 창이 열리고, 소총을 고르면 주무기가 그 소총이 되며 탄창이 그 총의 것으로 찬다. 창이 열린 동안 쏘지 않는다.
+  //        B나 Esc로 닫힌다(Esc는 일시정지하지 않는다). 대전에서는 출발 직후 열리지만, 출발 자리에서 6 m 넘게 벗어나거나 첫 발을 쏜 뒤에는 열리지 않는다
+  //  (무2) 세 소총의 발사 간격·탄창·반동이 조사값의 순서(C5 < R47 ≤ H17의 간격, 반동 C5 < R47 < H17, 탄창 30·30·20)이고, 1초 연사의 발 수가 그 간격과 맞으며(±2발),
+  //        총구 점이 그 총의 형상 맨 앞(1.5 cm 안)과 총열 축(1 cm 안)에 있다
+  //  (무3) 새 소총에서도 받침손이 닿는 자리를 아래에서 받친다: 낮춤·쏘기에서 왼손목이 어깨에서 0.65 m 안, 손등 높이 성분 −0.71 이하, 손바닥 가운데가 그 총 덮개 아랫면 ±8 mm와 폭·길이 안
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2026-12-05 15:30). CHECK_ONLY=range 이면 이 검사만 돈다
+  async function rangeChecks() {
+    const RIF = ['carbine', 'akm', 'scar'];
+    // (연1)(연2)(무1) 연습장
+    {
+      const g = await openGame(L.context, 'test=1&clock=manual&seed=11'), P = g.page;
+      const step = (n) => P.evaluate((k) => window.__bc.step(k), n);
+      const st = () => P.evaluate(() => { const s = window.__bc.state(); return { ...s.player, phase: s.phase, mode: s.mode, buyOpen: s.buyOpen, primary: s.primary, spare: s.spare, shots: s.stats?.shotsFired, botShots: s.stats?.botShots }; });
+      const hasRange = await P.waitForSelector('#btn-range', { state: 'visible', timeout: 60000 }).then(() => true).catch(() => false);
+      let r1 = [], r1d = '연습 버튼(#btn-range)이 없다', r2d = '연습장에 들어가지 못함', r2 = ['연습장 없음'];
+      if (hasRange) {
+        await P.click('#btn-range');
+        await P.waitForFunction(() => window.__bc.state().phase === 'playing', null, { timeout: 15000 }).catch(() => {});
+        await step(30);
+        const a = await st(), R0 = await P.evaluate(() => (window.__bc.range ? window.__bc.range() : null));
+        const botsOn = await P.evaluate(() => window.__bc.game().bots.filter((b) => b.alive && !b.off).length);
+        await P.evaluate(() => window.__bc.vmTune({ alert: 1, carry: 0 }));
+        const spare0 = a.spare;
+        await P.mouse.down(); await step(150); await P.mouse.up(); await step(10);
+        await P.keyboard.press('KeyR'); await step(240);
+        await P.mouse.down(); await step(150); await P.mouse.up(); await P.keyboard.press('KeyR'); await step(240);
+        await step(1800);
+        const b = await st();
+        if (a.mode !== 'practice') r1.push(`모드 ${a.mode}`);
+        if (botsOn) r1.push(`살아 있는 봇 ${botsOn}`);
+        if (b.botShots) r1.push(`봇이 ${b.botShots}발 쏨`);
+        if (!R0 || R0.targets.length < 6) r1.push(`표적 ${R0 ? R0.targets.length : 0}개`);
+        if (!(a.z > 18)) r1.push(`선 자리 z ${a.z?.toFixed(1)}`);
+        if (b.phase !== 'playing') r1.push(`40초 뒤 ${b.phase}`);
+        if (!(b.shots > 20) || b.spare !== spare0) r1.push(`쏜 ${b.shots}발, 예비 ${spare0} → ${b.spare}`);
+        r1d = `모드 ${a.mode}, 봇 ${botsOn}, 표적 ${R0 ? R0.targets.length : 0}개(${R0 ? [...new Set(R0.targets.map((t) => t.kind))].join('·') : ''}), 선 자리 (${a.x?.toFixed(1)}, ${a.z?.toFixed(1)}), 쏜 ${b.shots}발, 예비 탄창 ${spare0} → ${b.spare}, 40초 뒤 ${b.phase}`;
+        // (연2) 표적마다 겨눠 한 발씩 쏜다. 겨누기는 총구에서 표적으로(총이 카메라보다 아래 오른쪽에 있다)
+        if (R0 && R0.targets.length) {
+          r2 = [];
+          const aimAt = async (p) => { for (let i = 0; i < 4; i++) { await P.evaluate((q) => window.__bc.aimAt(q), p); await step(20); } };
+          const shoot = async () => { await P.mouse.down(); await step(2); await P.mouse.up(); await step(4); };
+          const out = [];
+          for (const kind of ['steel', 'popper', 'paper']) {
+            const t = R0.targets.find((x) => x.kind === kind);
+            if (!t) { r2.push(`${kind} 없음`); continue; }
+            await aimAt(t.aim);
+            const s0 = await P.evaluate(() => window.__bc.game().sound.played?.length || 0);
+            await shoot(); let maxA = 0, down = false;
+            for (let i = 0; i < 30; i++) { await step(2); const q = (await P.evaluate(() => window.__bc.range()))?.targets.find((x) => x.id === t.id); maxA = Math.max(maxA, Math.abs(q?.angle || 0)); down = down || !!q?.down; }
+            const q1 = (await P.evaluate(() => window.__bc.range())).targets.find((x) => x.id === t.id);
+            const ring = await P.evaluate((n) => (window.__bc.game().sound.played || []).slice(n).some((k) => /steel|ring|metal/.test(k)), s0);
+            if (kind === 'steel') { if (!(q1.hits > 0 && maxA > 0.05 && ring)) r2.push(`철판 맞음 ${q1.hits}, 흔들림 ${maxA.toFixed(3)} rad, 금속 소리 ${ring}`); out.push(`철판 맞음 ${q1.hits}·흔들림 ${maxA.toFixed(2)} rad·소리 ${ring}`); }
+            if (kind === 'popper') {
+              await step(360); const q2 = (await P.evaluate(() => window.__bc.range())).targets.find((x) => x.id === t.id);
+              if (!(q1.hits > 0 && down && !q2.down)) r2.push(`넘어지는 철판 맞음 ${q1.hits}, 넘어감 ${down}, 6초 뒤 ${q2.down ? '누움' : '섬'}`);
+              out.push(`넘어지는 철판 맞음 ${q1.hits}·넘어감 ${down}·6초 뒤 ${q2.down ? '누움' : '다시 섬'}`);
+            }
+            if (kind === 'paper') { if (!(q1.holes > 0)) r2.push(`종이 구멍 ${q1.holes}`); out.push(`종이 구멍 ${q1.holes}`); }
+          }
+          r2d = out.join(', ');
+        }
+      }
+      rec('(연1) 사격 연습: 봇 없이 사격선에 서고, 표적이 있고, 판이 끝나지 않고 탄창이 줄지 않는다', hasRange && !r1.length, r1d + (r1.length ? ` / 벗어남: ${r1.join('; ')}` : ''));
+      rec('(연2) 표적을 맞히면 철판은 흔들리고 소리가 나며, 넘어지는 철판은 다시 서고, 종이에는 구멍이 남는다', !r2.length, r2d + (r2.length ? ` / 벗어남: ${r2.join('; ')}` : ''));
+      // (무1) 무기 창
+      const m1 = [], o1 = [];
+      const isOpen = () => P.evaluate(() => !!document.getElementById('buy')?.classList.contains('on') && !!window.__bc.state().buyOpen);
+      if (hasRange) {
+        await P.keyboard.press('KeyB'); await step(2); const op = await isOpen(); o1.push(`B → ${op ? '열림' : '안 열림'}`); if (!op) m1.push('B로 열리지 않음');
+        const sh0 = (await st()).shots; await P.mouse.down({ button: 'left' }); await step(30); await P.mouse.up(); const sh1 = (await st()).shots;
+        if (sh1 !== sh0) m1.push(`창이 열린 동안 ${sh1 - sh0}발 나감`);
+        for (const id of ['akm', 'scar', 'carbine']) {
+          const el = await P.$(`#buy [data-gun="${id}"]`);
+          if (!el) { m1.push(`${id} 항목 없음`); continue; }
+          if (!(await isOpen())) { await P.keyboard.press('KeyB'); await step(2); }
+          await el.click(); await step(80);
+          const s = await st(), spec = await P.evaluate((k) => window.__bc.rifles?.()[k], id);
+          o1.push(`${id} 고름 → ${s.primary}, 탄 ${s.ammo}`);
+          if (s.primary !== id || s.weapon !== 'rifle' || !spec || s.ammo < spec.mag) m1.push(`${id}: 주무기 ${s.primary}, 손에 ${s.weapon}, 탄 ${s.ammo}`);
+        }
+        await P.keyboard.press('KeyB'); await step(2); await P.keyboard.press('Escape'); await step(2);
+        const esc = await st(); if ((await isOpen()) || esc.phase !== 'playing') m1.push(`Esc 뒤 창 ${await isOpen()}, ${esc.phase}`); o1.push(`Esc → 창 닫힘 ${!(await isOpen())}, ${esc.phase}`);
+        await P.evaluate(() => { for (const type of ['keydown', 'keyup']) window.dispatchEvent(new KeyboardEvent(type, { key: 'ㅠ', code: 'KeyB', bubbles: true })); }); await step(2);
+        const ko = await isOpen(); o1.push(`ㅠ(KeyB) → ${ko ? '열림' : '안 열림'}`); if (!ko) m1.push('한글 상태 B로 열리지 않음');
+        await P.keyboard.press('KeyB'); await step(2);
+      }
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close();
+      // 대전: 출발 직후에만
+      const h = await openGame(L.context, 'test=1&clock=manual&seed=11'), Q = h.page; await clickStart(Q);
+      const stepQ = (n) => Q.evaluate((k) => window.__bc.step(k), n);
+      const openQ = () => Q.evaluate(() => !!document.getElementById('buy')?.classList.contains('on'));
+      await stepQ(10); await Q.keyboard.press('KeyB'); await stepQ(2); const atSpawn = await openQ(); await Q.keyboard.press('KeyB'); await stepQ(2);
+      const sp = await Q.evaluate(() => window.__bc.state().player);
+      await Q.evaluate((p) => window.__bc.place(p.x + 7, p.z - 3, p.yaw), sp); await stepQ(10);
+      await Q.keyboard.press('KeyB'); await stepQ(2); const away = await openQ(); if (away) { await Q.keyboard.press('KeyB'); await stepQ(2); }
+      await Q.evaluate((p) => window.__bc.place(p.x, p.z, p.yaw), sp); await stepQ(10);
+      await Q.evaluate(() => window.__bc.vmTune({ alert: 1, carry: 0 })); await Q.mouse.down(); await stepQ(3); await Q.mouse.up(); await stepQ(20);
+      await Q.keyboard.press('KeyB'); await stepQ(2); const afterShot = await openQ();
+      h.errors.length && extraErrors.push(...h.errors); extraExternal.push(...h.external); await Q.close();
+      o1.push(`대전: 출발 자리 ${atSpawn ? '열림' : '안 열림'}, 7.6 m 벗어나서 ${away ? '열림' : '안 열림'}, 첫 발 뒤 ${afterShot ? '열림' : '안 열림'}`);
+      if (!atSpawn || away || afterShot) m1.push('대전에서 열리는 때가 틀림');
+      rec('(무1) B로 무기 창이 열리고 고른 소총이 주무기가 된다(대전에서는 출발 직후에만)', hasRange && !m1.length, o1.join(', ') + (m1.length ? ` / 벗어남: ${m1.join('; ')}` : ''));
+    }
+    // (무2)(무3) 소총 세 종
+    {
+      const g = await openGame(L.context, 'test=1&clock=manual&seed=11&view=0'), P = g.page; await clickStart(P);
+      const step = (n) => P.evaluate((k) => window.__bc.step(k), n);
+      const spec = await P.evaluate(() => (window.__bc.rifles ? window.__bc.rifles() : null));
+      const m2 = [], o2 = [], m3 = [], o3 = [];
+      if (!spec || RIF.some((k) => !spec[k])) { m2.push(`소총 표 ${spec ? Object.keys(spec).join(',') : '없음'}`); m3.push('소총 표 없음'); }
+      else {
+        const S = RIF.map((k) => spec[k]);
+        if (!(S[0].interval < S[1].interval && S[1].interval <= S[2].interval)) m2.push(`간격 ${S.map((s) => s.interval).join(' / ')}`);
+        if (!(S[0].recoil < S[1].recoil && S[1].recoil < S[2].recoil)) m2.push(`반동 ${S.map((s) => s.recoil).join(' / ')}`);
+        if (S[0].mag !== 30 || S[1].mag !== 30 || S[2].mag !== 20) m2.push(`탄창 ${S.map((s) => s.mag).join(' / ')}`);
+        for (const k of RIF) {
+          const s = spec[k];
+          if (!(Math.abs(s.muzzle[2] - s.frontZ) < 0.015 && Math.hypot(s.muzzle[0], s.muzzle[1] - s.boreY) < 0.01)) m2.push(`${k} 총구 점 ${s.muzzle.map((v) => v.toFixed(3)).join(',')} / 형상 맨 앞 z ${s.frontZ.toFixed(3)}`);
+          await P.evaluate((id) => window.__bc.selectRifle(id), k); await step(90);
+          await P.evaluate(() => window.__bc.vmTune({ alert: 1, carry: 0 }));
+          const a = (await P.evaluate(() => window.__bc.state().stats.shotsFired));
+          await P.mouse.down(); await step(60); await P.mouse.up(); await step(5);
+          const n = (await P.evaluate(() => window.__bc.state().stats.shotsFired)) - a, want = 1 / s.interval;
+          o2.push(`${s.name} ${s.mag}발·분당 ${Math.round(60 / s.interval)}·반동 ${s.recoil} → 1초 ${n}발`);
+          if (Math.abs(n - want) > 2) m2.push(`${k} 1초 ${n}발(간격으로 ${want.toFixed(1)})`);
+          await P.keyboard.press('KeyR'); await step(300);
+          // (무3) 낮춤·쏘기
+          for (const alert of [0, 1]) {
+            await P.evaluate((x) => window.__bc.vmTune({ alert: x, carry: 0 }), alert); await step(150);
+            const ar = await P.evaluate(() => window.__bc.vmArms()), hd = await P.evaluate(() => window.__bc.vmHands()), hg = s.hg;
+            const pl = hd?.L?.palm || [9, 9, 9], by = hd?.L?.back?.[1] ?? 1;
+            o3.push(`${s.name} ${alert ? '쏘기' : '낮춤'} 어깨~손목 ${ar.L.reach.toFixed(3)}·손등 ${by.toFixed(2)}·손바닥 y ${pl[1].toFixed(3)}(덮개 밑 ${hg.y0.toFixed(3)})`);
+            if (ar.L.reach > 0.65 || by > -0.71 || Math.abs(pl[1] - (hg.y0 - 0.003)) > 0.008 || Math.abs(pl[0]) > hg.halfX || pl[2] < hg.z0 || pl[2] > hg.z1) m3.push(`${k} ${alert ? '쏘기' : '낮춤'}`);
+          }
+        }
+      }
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close();
+      rec('(무2) 소총 세 종의 발사 간격·반동·탄창이 조사값의 순서이고 탄이 각 총의 총구에서 나간다', !m2.length, o2.join(', ') + (m2.length ? ` / 벗어남: ${m2.join('; ')}` : ''));
+      rec('(무3) 새 소총에서도 받침손이 닿는 자리에서 덮개를 아래에서 받친다', !m3.length, o3.join(', ') + (m3.length ? ` / 벗어남: ${m3.join('; ')}` : ''));
+    }
+  }
+  if (process.env.CHECK_ONLY === 'range') { await rangeChecks(); return; }
   // 2-13b. Ctrl 천천히 걷기(2026-12-02 사용자 지시 '더 천천히 걷기, W보다 조금 더 느리게, 발소리가 최소화'. 누를 때마다 켜고 끄며 달리기가 끈다)
   //  (걸1) Ctrl을 한 번 누르면 W 걷기 속도가 보통 걷기의 0.55~0.8배, 다시 누르면 보통(0.95배 이상), 켠 채 Shift로 달리면 꺼진다(달리기를 멈춘 뒤 보통 걷기)
   //  (걸2) 천천히 걷는 동안 걸음당 발소리 크기가 보통 걷기의 0.4배 이하, 장비 스치는 소리의 걸음당 크기도 0.5배 이하. 발소리는 그래도 난다
@@ -1917,7 +2076,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await approachChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await slowChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await solidChecks(); await loadChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await approachChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await rangeChecks(); await slowChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await solidChecks(); await loadChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');

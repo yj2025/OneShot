@@ -10,7 +10,8 @@ import { Squad } from './squad.js';
 import { buildTextures } from './textures.js';
 import { Level, FL } from './level.js';
 import { FX } from './fx.js';
-import { Viewmodel, BUTT } from './weapons.js';
+import { Viewmodel, BUTT, RIFLES, WEAPONS } from './weapons.js';
+import { Range, LINE } from './range.js';
 import { Player, GAIT } from './player.js';
 import { Bot, angDiff } from './bots.js';
 import { prepareBody } from './body.js';
@@ -73,7 +74,7 @@ class Input {
 // ---------------- 설정 ----------------
 // optic: 소총 조준기. 'scope'(4배 조준경) 또는 'iron'(조준경을 빼고 가늠자·가늠쇠). 주소의 optic=…이 저장한 값보다 앞선다
 // vol: 전체 소리 크기 0~1(2026-11-29 외부 피드백, SPEC 설정 목록). 기본 1은 이전 소리와 같다
-const DEFAULTS = { sens: 1.0, shake: 1.0, blur: 1.0, quality: 'high', optic: 'scope', vol: 1.0 };
+const DEFAULTS = { sens: 1.0, shake: 1.0, blur: 1.0, quality: 'high', optic: 'scope', vol: 1.0, primary: 'carbine' };
 function loadSettings() {
   let s = { ...DEFAULTS };
   try { const j = JSON.parse(localStorage.getItem('bc-settings') || '{}'); s = { ...s, ...j }; } catch (e) {}
@@ -81,6 +82,8 @@ function loadSettings() {
   if (Q.get('optic')) s.optic = Q.get('optic');
   s.optic = s.optic === 'iron' ? 'iron' : 'scope';
   s.vol = Number.isFinite(+s.vol) ? Math.min(1, Math.max(0, +s.vol)) : 1;
+  // 고른 주무기(무기 창). 시험 진입 경로는 저장된 값을 읽지 않는다(한 브라우저에서 도는 검사끼리 고른 총이 넘어가지 않게). ?primary=akm으로 고른다
+  s.primary = TEST ? (RIFLES[Q.get('primary')] ? Q.get('primary') : 'carbine') : RIFLES[s.primary] ? s.primary : 'carbine';
   return s;
 }
 function hasSavedSettings() { try { return !!localStorage.getItem('bc-settings'); } catch (e) { return false; } }
@@ -150,6 +153,7 @@ class Game {
     this.input = new Input(this.canvas);
     this.osd = new OSD($('osd'), SEED, TEST);
     this.phase = 'loading';
+    this.mode = 'match';   // 'match'(대전) 또는 'practice'(사격 연습). 처음 '훈련 시작'이 판을 다시 놓지 않게 대전으로 시작한다
     this.stats = { shotsFired: 0, hits: 0, botShots: 0, playerHits: 0, deaths: 0, kills: 0 };
     this.events = [];
     this.time = 0; this.playTime = 0; this.lastDt = 1 / 60;
@@ -189,6 +193,7 @@ class Game {
     // 총구 화염의 점광원 두 개는 FX가 만든다(형광등 뒤에 놓여야 가시도 채널이 없다)
     this.fx = new FX(this.scene, this.tex, this.level, this.rng);
     this.fx.cameraPos = this.camera.position; lap('fx');
+    this.range = new Range(this); lap('range');
     this.fx.onCasingLand = (pos, mat, b) => this.sound.play('tink_' + (mat === 'metal' ? 'metal' : (mat === 'gravel' || mat === 'water') ? 'gravel' : 'concrete'), { gain: MIX.casing.gain / (b + 1), send: MIX.casing.send });
     // 빛 굽기: 하늘빛 가시도, 형광등 그림자, 반사광을 한 번 계산한다. 레벨만 쓰므로 총과 봇보다 먼저 한다.
     // 아래에서 레벨 셰이더를 맡긴 뒤에 하면, 굽기가 처음 쓰는 작은 셰이더들이 그 뒤에 줄 서서 기다린다
@@ -209,7 +214,9 @@ class Game {
     this.setLoad(0.9, '총과 손 만드는 중');
     await frame();
     this.vm = await Viewmodel.create(this.scene, this.rng, frame);
-    this.vm.setOptic(this.settings.optic); lap('viewmodel');
+    this.vm.setOptic(this.settings.optic);
+    if (this.settings.primary !== 'carbine') this.vm.setPrimary(this.settings.primary, true);
+    lap('viewmodel');
     this._nearP = new THREE.Vector3();
     this.player = new Player(this.level, this.rng); lap('player');
     this.setLoad(0.92, '훈련 상대 배치 중');
@@ -280,6 +287,7 @@ class Game {
     this.last = performance.now();
     if (MANUAL) this.tick(1 / 60); else requestAnimationFrame((t) => this.frame(t));
     if (!RELEASE) window.__bc.ready = true;
+    this.prepIdle();
   }
 
   // 반사 프로브의 큐브맵은 three.js가 처음 볼 때(renderer.compile 안에서) PMREM으로 바꾸며 그린다. 무거운 셰이더를 맡긴 뒤에
@@ -377,13 +385,24 @@ class Game {
     $('btn-settings').onclick = () => { back = 'menu'; show('settings'); };
     $('btn-settings2').onclick = () => { back = 'pause'; show('settings'); };
     $('btn-settings-back').onclick = () => show(back);
-    $('btn-start').onclick = () => this.startPlay();
+    $('btn-start').onclick = () => { this.setMode('match'); this.startPlay(); };
+    $('btn-range').onclick = () => { this.setMode('practice'); this.startPlay(); };
+    // 무기 창(B): 주무기 세 종. 고르면 닫힌다. 고른 총은 설정과 함께 저장한다(다음에 열어도 그 총으로 시작)
+    const NOTE = { carbine: '가볍고 반동이 작다. 4배 조준경(설정에서 가늠자)', akm: '목재 개머리판과 휜 탄창. 레일이 없어 가늠자·가늠쇠로 조준', scar: '무겁고 반동이 크다. 탄창 20발. 4배 조준경(설정에서 가늠자)' };
+    $('buy').querySelector('.guns').innerHTML = Object.values(RIFLES).map((r) => `<button class="gun" data-gun="${r.id}"><div><b>${r.name}</b><span>${r.cal} · 탄창 ${r.mag}발 · 분당 ${Math.round(60 / r.interval / 5) * 5}발 · ${r.mass} kg</span><i>${NOTE[r.id]}</i></div></button>`).join('');
+    $('buy').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-gun]'); if (!b) return;
+      this.vm.setPrimary(b.dataset.gun); this.settings.primary = b.dataset.gun; if (!TEST) saveSettings(this.settings);
+      this.closeBuy();
+    });
+    // 무기 창을 B나 Esc로 닫는 것은 키 사건 안에서 한다(마우스 잠금을 다시 걸려면 사용자 입력 안이어야 한다). 같은 키가 update에서 창을 다시 열지 않게 표시한다
+    addEventListener('keydown', (e) => { if (this.buyOpen && (e.code === 'KeyB' || e.code === 'Escape')) { e.preventDefault(); this.closeBuy(); this.buyClosedKey = e.code; } });
     $('btn-resume').onclick = () => this.startPlay(true);
     $('btn-quit').onclick = () => { this.reset(); this.phase = 'menu'; show('menu'); };
     $('btn-restart').onclick = () => { this.reset(); this.startPlay(); };
     this.show = show;
     document.addEventListener('pointerlockchange', () => {
-      if (document.pointerLockElement !== this.canvas && this.phase === 'playing' && !TEST) this.pause();
+      if (document.pointerLockElement !== this.canvas && this.phase === 'playing' && !TEST && !this.buyOpen) this.pause();
     });
   }
 
@@ -405,6 +424,37 @@ class Game {
       await this.sound.start();
       this.enterPlay(resume);
     } finally { this.starting = false; }
+  }
+  // 주무기가 아닌 소총 둘은 메뉴·일시정지 화면에서 쉬는 동안 하나씩 준비한다(굽기와 손 맞추기, 하나에 0.5~1.5초 멈춤). 판이 도는 동안은 하지 않고,
+  //  그 전에 무기 창에서 고르면 고를 때 준비한다(weapons.js setPrimary). 불러오기에 넣었을 때 메뉴까지 3.4초 늘었다(검사 (로1))
+  prepIdle() {
+    if (this.prepTimer) return;
+    this.prepTimer = setTimeout(() => {
+      this.prepTimer = null;
+      if (this.phase !== 'menu' && this.phase !== 'paused') { if (this.phase !== 'loading') this.prepTimer = setTimeout(() => { this.prepTimer = null; this.prepIdle(); }, 1500); return; }
+      if (this.vm.prepNext()) this.prepIdle();
+    }, 400);
+  }
+  // 모드(2026-12-05): 'match'(봇 넷과의 대전) 또는 'practice'(사격 연습: 봇 없음, 마당 남쪽 사격선, 표적). 바뀌면 판을 새로 놓는다
+  setMode(m) { if (this.mode !== m) { this.mode = m; this.reset(); } }
+  // 무기 창(B, 발로란트식): 연습에서는 언제나, 대전에서는 출발 자리 6 m 안에서 첫 발을 쏘기 전까지만 열린다
+  canBuy() {
+    const p = this.player;
+    if (!p || !p.alive || p.pk || this.phase !== 'playing') return false;
+    if (this.mode === 'practice') return true;
+    return !this.firedSinceSpawn && !!this.spawnPos && Math.hypot(p.pos.x - this.spawnPos.x, p.pos.z - this.spawnPos.z) <= 6;
+  }
+  openBuy() {
+    if (this.buyOpen || !this.canBuy()) return;
+    this.buyOpen = true; $('buy').classList.add('on');
+    $('buy').querySelector('.where').textContent = this.mode === 'practice' ? '사격 연습에서는 언제든 바꿀 수 있습니다.' : '대전에서는 출발 자리에서 첫 발을 쏘기 전까지만 바꿀 수 있습니다.';
+    for (const b of document.querySelectorAll('#buy [data-gun]')) b.classList.toggle('cur', b.dataset.gun === (this.vm.pendingPrimary || this.vm.primary));
+    if (!TEST && document.pointerLockElement) document.exitPointerLock();
+  }
+  closeBuy(relock = true) {
+    if (!this.buyOpen) return;
+    this.buyOpen = false; $('buy').classList.remove('on');
+    if (relock && !TEST && this.phase === 'playing') this.lockPointer().then((r) => { if (!r.ok && this.phase === 'playing' && !this.buyOpen) this.pause(); });
   }
   setLockNote(text) { for (const el of document.querySelectorAll('.lock-note')) el.textContent = text; }
   // 포인터 잠금 요청: 결과를 pointerlockchange·pointerlockerror 사건으로 판정한다(promise를 돌려주지 않는 브라우저도 있다).
@@ -454,6 +504,10 @@ class Game {
     const defs = lay ? lay.bots : this.fixedLayout;
     this.bots.forEach((b, i) => { const d = defs[i]; b.spawnDef = d.spawn; b.patrolNodes = d.patrol; b.role = d.role; });
     for (const b of this.bots) b.reset();
+    // 사격 연습: 봇을 치운다(보이지 않고, 생각하지 않고, 맞지 않는다). 연습장의 표적과 받침 충돌 상자는 연습 동안만 있다
+    const practice = this.mode === 'practice';
+    for (const b of this.bots) { b.off = practice; if (practice) { b.alive = false; b.state = 'off'; b.group.visible = false; b.blob.visible = false; } }
+    this.range?.setActive(practice);
     this.squad.reset();
     this.vm.reset();
     this.threatSince = null; this.threat = false; this.threatT = 0;
@@ -473,13 +527,16 @@ class Game {
         b.pose(0, 0); for (let k = 0; k < 15; k++) b.prevJ[k].copy(b.J[k]); b.render(); for (const gr of b.gear || []) gr.reset();
       }
     } else {
-      if (lay) this.player.spawn(lay.start[0], lay.start[1], lay.start[2], -0.05); else this.player.spawn(0, 24.5, 0, -0.05);
+      if (practice) this.player.spawn(LINE.x, LINE.z, LINE.yaw, -0.02);
+      else if (lay) this.player.spawn(lay.start[0], lay.start[1], lay.start[2], -0.05); else this.player.spawn(0, 24.5, 0, -0.05);
       if (TOUR) for (const b of this.bots) b.dormant = 'walk';
     }
     // 떠도는 자세의 위상: 생명마다 다르다. 고정 시점은 그 자리에서 정해서 같은 시점은 늘 같게 찍힌다
     this.vm.holdPhase = v ? ((v.pos[0] * 12.9898 + v.pos[1] * 78.233) % 37 + 37) % 37 : this.rng() * 37;
     this.tourI = 0;
     this.post?.resetExposure();
+    this.spawnPos = this.player.pos.clone(); this.firedSinceSpawn = false;
+    if (this.buyOpen) this.closeBuy(false);
   }
 
   // ---------------- 사격 ----------------
@@ -497,17 +554,26 @@ class Game {
     const block = this.level.raycast(chest, toM.normalize(), lm, true);
     if (block) start = chest;
     const hitL = this.level.bulletRay(start, dir, 200);
+    const hitR = this.range?.hitTest(start, dir, hitL ? hitL.dist : 200) || null;
+    this.firedSinceSpawn = true;
     let best = null, bestBot = null;
     for (const b of this.bots) { const h = b.hitTest(start, dir, hitL ? hitL.dist : 200); if (h && (!best || h.dist < best.dist)) { best = h; bestBot = b; } }
     this.stats.shotsFired++;
     const now = this.time;
     if (bestBot) {
       this.stats.hits++;
-      const killed = bestBot.damage(best.part, dir, best.point, now);
+      const killed = bestBot.damage(best.part, dir, best.point, now, vm.current === 'rifle' ? def.damage : 1);
       this.fx.impact(best.point, dir.clone().negate(), 'body', dir);
       this.sound.play('bodyHit', { pos: best.point, listener: this.listener(), gain: MIX.bodyHitBot, zone: this.level.zoneAt(best.point.x, best.point.z) });
       if (killed) { this.stats.kills++; }
+    } else if (hitR && hitR.target.kind !== 'paper') {
+      // 철판: 판에서 멈추고 울린다(납이 튄 자국은 range.js가 판에 그린다)
+      this.range.hit(hitR);
+      this.fx.impact(hitR.point, hitR.normal, 'metal', dir);
+      this.sound.play('steel_ring', { pos: hitR.point, listener: this.listener(), gain: MIX.impact.gain * 1.4, zone: 'outdoor' });
     } else if (hitL) {
+      // 종이 표적은 구멍만 남기고 탄은 뒤로 지나간다
+      if (hitR) this.range.hit(hitR);
       this.fx.hole(hitL.point, hitL.normal, hitL.mat);
       this.fx.impact(hitL.point, hitL.normal, hitL.mat, dir);
       const im = { metal: 'metal', wood: 'wood', gravel: 'gravel', water: 'gravel', cloth: 'gravel', rubber: 'gravel', fence: 'metal' }[hitL.mat] || 'concrete';
@@ -519,13 +585,13 @@ class Game {
     const lightPos = block ? chest.clone().addScaledVector(toM, Math.max(0, block.dist - 0.08)) : null;
     this.fx.muzzleFlash(origin, dir, vm.current === 'rifle' ? 'rifle' : 'pistol', 'player', lightPos);
     vm.ejectCasing(this.fx, p.vel);
-    p.shotKick(this.settings.shake * (vm.current === 'rifle' ? 1 : 0.8));
+    p.shotKick(this.settings.shake * (vm.current === 'rifle' ? Math.sqrt(def.recoil) : 0.8));
     // 총이 위로 튀며 조준이 조금 올라간다
     p.aimPitch += (0.009 + r() * 0.009) * def.recoil * (1 - vm.ads * 0.3);
     p.aimYaw += (r() - 0.5) * 0.014 * def.recoil;
     vm.stress = Math.min(1, vm.stress + 0.08);
     const gm = vm.current === 'rifle' ? MIX.rifle : MIX.pistol;
-    this.sound.play(vm.current === 'rifle' ? 'rifle' : 'pistol', { gain: gm.gain, send: gm.send });
+    this.sound.play(vm.current === 'rifle' ? def.sound || 'rifle' : 'pistol', { gain: gm.gain * (vm.current === 'rifle' ? def.loud || 1 : 1), send: gm.send });
     this.sound.duck(0.15, 1.6); this.sound.agc(gm.agc, gm.agcRecover);
   }
 
@@ -612,12 +678,17 @@ class Game {
     if (TOUR) this.tourDrive(dt);
     // 입력 → 무기
     if (p.alive) {
-      if (inp.pressed('Escape') && TEST) this.pause();
+      const closedKey = this.buyClosedKey; this.buyClosedKey = null;
+      if (inp.pressed('KeyB') && closedKey !== 'KeyB') this.openBuy();
+      if (this.buyOpen && !this.canBuy()) this.closeBuy();
+      if (inp.pressed('Escape') && TEST && closedKey !== 'Escape' && !this.buyOpen) this.pause();
       if (inp.pressed('KeyR')) vm.startReload();
-      if (inp.pressed('Digit1')) vm.requestSwitch('rifle');
-      if (inp.pressed('Digit2')) vm.requestSwitch('pistol');
-      if (inp.wheel) vm.requestSwitch(vm.current === 'rifle' ? 'pistol' : 'rifle');
-      vm.triggerHeld = inp.lmb;
+      if (!this.buyOpen) {
+        if (inp.pressed('Digit1')) vm.requestSwitch('rifle');
+        if (inp.pressed('Digit2')) vm.requestSwitch('pistol');
+        if (inp.wheel) vm.requestSwitch(vm.current === 'rifle' ? 'pistol' : 'rifle');
+      }
+      vm.triggerHeld = inp.lmb && !this.buyOpen;
     } else vm.triggerHeld = false;
     const prevPos = p.pos.clone();
     p.update(dt, this.time, inp, S, vm);
@@ -665,15 +736,18 @@ class Game {
     { const re = vm.carry.takeReaction(); if (p.alive) p.recoilReaction(re.rot, re.pos, this.settings.shake); }
     if (inp.pressed('KeyR') && vm.ammo === 0 && !vm.reload) vm.startReload();
     // 봇
-    { const tb = performance.now(); for (const b of this.bots) b.update(dt, this.time); this.botMs = performance.now() - tb; }
+    { const tb = performance.now(); for (const b of this.bots) if (!b.off) b.update(dt, this.time); this.botMs = performance.now() - tb; }
     this.level.update(this.time, dt);
+    this.range?.update(dt);
+    // 사격 연습에서는 예비 탄창이 줄지 않는다
+    if (this.mode === 'practice') { vm.state.rifle.spare = Math.max(vm.state.rifle.spare, WEAPONS.rifle.spareMags); vm.state.pistol.spare = Math.max(vm.state.pistol.spare, WEAPONS.pistol.spareMags); }
     this.fx.cameraQuat = this.camera.quaternion;
     this.fx.update(dt);
     // 이벤트 → 소리
     this.handleEvents();
     // 승패
     if (!p.alive && this.deadAt !== null && this.time - this.deadAt > 2.4) { this.reset(); this.post.resetExposure(); }
-    if (this.wonAt == null && this.bots.every(b => !b.alive)) this.wonAt = this.time;
+    if (this.mode !== 'practice' && this.wonAt == null && this.bots.every(b => !b.alive)) this.wonAt = this.time;
     if (this.wonAt != null && this.time - this.wonAt > 2.8 && VIEW === null && !TOUR) this.win();
     // 소리 갱신
     this.sound.update(dt, { zone: this.level.zoneAt(p.pos.x, p.pos.z), yawVel: p.yawVel, speed: Math.hypot(p.vel.x, p.vel.z), exertion: p.exertion });
@@ -938,6 +1012,7 @@ class Game {
             gripNdc: (() => { const v = new THREE.Vector3(); vm.gunHolder.getWorldPosition(v); v.project(g.camera); return [v.x, v.y]; })(),
             handL: vm.handLWorld ? (() => { const v = vm.handLWorld.clone().project(g.camera); return { x: vm.handLWorld.x, y: vm.handLWorld.y, z: vm.handLWorld.z, ndc: [v.x, v.y, v.z], planted: !!vm.planted }; })() : null },
           bots: g.bots.map(b => ({ x: b.pos.x, y: b.pos.y, z: b.pos.z, alive: b.alive, state: b.state })),
+          mode: g.mode, buyOpen: !!g.buyOpen, primary: vm.primary, spare: vm.state[vm.current].spare,
           stats: { ...g.stats }, radPerPixel: 0.0021 * g.settings.sens * (1 - vm.ads * 0.35),
           // 렌더러 이름은 한 번만 묻는다: gl.getParameter는 GPU를 기다리게 해서 매번 부르면 측정이 끊김을 만든다
           renderer: g.rendererName ??= (() => { const gl = g.renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info'); return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''; })(),
@@ -1002,6 +1077,28 @@ class Game {
       vmView(c) { g.vmView = c || null; },
       // 살펴보기용: 총 자세 값을 덮어쓴다({ low: { p: [x,y,z], r: [숙임,돌림,기울임] }, alert, carry, handle, handleW })
       vmTune(o) { g.vm.tune = o || null; },
+      // 사격 연습과 소총 세 종(2026-12-05, 검사 (연1)(연2)(무1)~(무3))
+      range() { return g.range ? g.range.info() : null; },
+      // 총구에서 점 q로 총이 향하게 몸과 총의 방향을 돌린다(검사가 몇 번 되풀이해 맞춘다)
+      aimAt(q) {
+        const p = g.player, m = g.vm.muzzleWorld, d = g.vm.dirWorld, to = V(q[0] - m.x, q[1] - m.y, q[2] - m.z).normalize();
+        let dy = Math.atan2(-to.x, -to.z) - Math.atan2(-d.x, -d.z); dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        const dp = Math.asin(Math.max(-1, Math.min(1, to.y))) - Math.asin(Math.max(-1, Math.min(1, d.y)));
+        p.aimYaw += dy; p.bodyYaw += dy; p.aimPitch += dp; p.camPitch += dp;
+        return [dy, dp];
+      },
+      rifles() {
+        const out = {};
+        for (const [k, R] of Object.entries(g.vm.rifles)) {
+          R.group.updateMatrixWorld(true);
+          const inv = R.group.matrixWorld.clone().invert(), bb = new THREE.Box3();
+          R.group.traverse((o) => { if (o.isMesh) { o.geometry.computeBoundingBox(); bb.union(o.geometry.boundingBox.clone().applyMatrix4(inv.clone().multiply(o.matrixWorld))); } });
+          const s = RIFLES[k], mz = R.muzzle.position;
+          out[k] = { name: s.name, interval: s.interval, mag: s.mag, spare: s.spareMags, recoil: s.recoil, damage: s.damage, frontZ: bb.min.z, muzzle: [mz.x, mz.y, mz.z], boreY: 0.072, hg: R.hg };
+        }
+        return out;
+      },
+      selectRifle(id) { g.vm.setPrimary(id, true); if (g.vm.current !== 'rifle') g.vm.setWeapon('rifle'); return g.vm.primary; },
       // 살펴보기용: 손가락 맞닿음 가림의 세기(0이면 끈다, 1이 게임 값)
       handOcc(k) { handUniforms.uHandK.value = k; },
       // 살펴보기용: 장갑 먼지와 닳음(세기, 문턱, 평균 보정, 솔기 반폭)

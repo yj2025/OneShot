@@ -423,9 +423,10 @@ export class Bot {
     return best;
   }
 
-  damage(part, dir, point, now) {
+  // mult: 맞힌 총의 피해 배수(소총 세 종, weapons.js RIFLES. C5 카빈과 권총은 1)
+  damage(part, dir, point, now, mult = 1) {
     const BD = DIFF.botDamage, dmg = part === 'head' ? BD.head : part === 'torso' ? BD.torso + this.rng() * BD.torsoSpread : BD.limb + this.rng() * BD.limbSpread;
-    this.hp -= dmg;
+    this.hp -= dmg * mult;
     const wasAlerted = this.alerted;
     this.alerted = true;
     this.hitFlinch = 1; this.flinchDir.copy(dir).setY(0).normalize();
