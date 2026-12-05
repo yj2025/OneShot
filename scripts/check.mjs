@@ -1128,8 +1128,70 @@ async function main() {
       rec('(무2) 소총 세 종의 발사 간격·반동·탄창이 조사값의 순서이고 탄이 각 총의 총구에서 나간다', !m2.length, o2.join(', ') + (m2.length ? ` / 벗어남: ${m2.join('; ')}` : ''));
       rec('(무3) 새 소총에서도 받침손이 닿는 자리에서 덮개를 아래에서 받친다', !m3.length, o3.join(', ') + (m3.length ? ` / 벗어남: ${m3.join('; ')}` : ''));
     }
+    await recoilChecks();   // (반1)(반2). 전체 실행 줄은 그대로 둔다(local/god.patch가 그 줄을 고친다)
   }
   if (process.env.CHECK_ONLY === 'range') { await rangeChecks(); return; }
+  // 2-13a. 소총 세 종의 반동(2026-12-05 사용자 지시 '아직 총기 3개 전부 반동이 조금 큰 것 같고 3총기 전부 반동이 각각 달랐으면 좋겠어').
+  //  사격선에서 수평으로 겨눈 채 마우스를 움직이지 않고 1초 연사한다. 시드 11·23·37의 중앙값(out/dev/recoil/measure.mjs와 같은 방법)
+  //  climb: 1초 동안 조준이 올라간 각(°), yaw: 옆으로 간 각(°, +오른쪽), jolt: 발마다 배경 점이 5프레임 안에 튄 최대 거리(px), kick: 총구·받침손·총 원점의 같은 값,
+  //  settle: 연사가 끝난 뒤 총구가 화면에서 멈출 때까지(프레임 움직임 0.5 px 아래가 5프레임)의 시간(초)
+  //  (반1) 총마다 climb가 고치기 전(c440bc2)의 0.7배 이하, jolt가 0.8배 이하
+  //  (반2) 세 총이 다르다: 발당 들림 C5 < R47 < H17(차이 20% 이상), R47만 오른쪽으로 쏠림(+1.0° 이상, 다른 두 총의 2배 이상),
+  //        H17의 jolt와 kick이 R47의 1.15배 이상, C5가 가장 빨리 멈춤(H17의 0.8배 이하)
+  async function recoilChecks() {
+    const RIF = ['carbine', 'akm', 'scar'], NAME = { carbine: 'C5', akm: 'R47', scar: 'H17' }, SEEDS = [11, 23, 37];
+    const BASE = { carbine: { climb: 8.981, jolt: 14.287 }, akm: { climb: 10.308, jolt: 20.594 }, scar: { climb: 13.054, jolt: 24.34 } };   // 고치기 전 빌드를 같은 방법으로 잰 값
+    const px = (n) => [n[0] * W / 2, n[1] * H / 2], dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+    const M = {}, miss = [];
+    for (const id of RIF) {
+      const runs = [];
+      for (const seed of SEEDS) {
+        const g = await openGame(L.context, `test=1&clock=manual&seed=${seed}`), P = g.page;
+        const step = (n) => P.evaluate((k) => window.__bc.step(k), n);
+        const aimOf = () => P.evaluate(() => { const p = window.__bc.game().player; return [p.aimPitch, p.aimYaw]; });
+        const has = await P.waitForSelector('#btn-range', { state: 'visible', timeout: 60000 }).then(() => true).catch(() => false);
+        if (!has) { miss.push('연습 버튼 없음'); extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close(); break; }
+        await P.click('#btn-range'); await P.waitForFunction(() => window.__bc.state().phase === 'playing', null, { timeout: 15000 }).catch(() => {});
+        await P.evaluate((k) => window.__bc.selectRifle(k), id); await step(90);
+        await P.evaluate(() => window.__bc.vmTune({ alert: 1, carry: 0 })); await step(120);
+        await P.evaluate(() => { const p = window.__bc.game().player; p.aimPitch = p.camPitch = 0; }); await step(60);
+        await P.evaluate(() => window.__bc.vmScreen(true));
+        const a0 = await aimOf(), fr = [], aim = [];
+        const rec1 = async () => { fr.push(await P.evaluate(() => window.__bc.vmScreen())); aim.push(await aimOf()); };
+        await step(1); await rec1();
+        await P.mouse.down(); for (let f = 0; f < 60; f++) { await step(1); await rec1(); } await P.mouse.up();
+        for (let f = 0; f < 90; f++) { await step(1); await rec1(); }
+        extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close();
+        const sf = []; for (let f = 1; f < 61; f++) if (fr[f].shots > fr[f - 1].shots) sf.push(f);
+        const D = 180 / Math.PI, at = sf.filter((f) => f + 4 < fr.length);
+        const jolt = at.map((f) => Math.max(...[0, 1, 2, 3, 4].map((j) => dist(px(fr[f + j].bg), px(fr[f - 1].bg)))));
+        const kick = at.map((f) => Math.max(...[0, 1, 2, 3, 4].map((j) => Math.max(...['muzzle', 'wristL', 'grip'].map((k) => dist(px(fr[f + j][k]), px(fr[f - 1][k])))))));
+        let settle = 1.5, still = 0;
+        for (let f = 62; f < fr.length; f++) { still = dist(px(fr[f].muzzle), px(fr[f - 1].muzzle)) < 0.5 ? still + 1 : 0; if (still >= 5) { settle = (f - 4 - 60) / 60; break; } }
+        const climb = (aim[60][0] - a0[0]) * D;
+        runs.push({ shots: sf.length, climb, per: climb / Math.max(1, sf.length), yaw: -(aim[60][1] - a0[1]) * D, jolt: med(jolt), kick: med(kick), settle });
+      }
+      if (runs.length < SEEDS.length) break;
+      M[id] = Object.fromEntries(Object.keys(runs[0]).map((k) => [k, med(runs.map((r) => r[k]))]));
+    }
+    const o = RIF.filter((k) => M[k]).map((k) => `${NAME[k]} ${M[k].shots}발 들림 ${M[k].climb.toFixed(2)}°(발당 ${M[k].per.toFixed(3)})·옆 ${M[k].yaw.toFixed(2)}°·배경 ${M[k].jolt.toFixed(1)}·총 ${M[k].kick.toFixed(1)} px·멈춤 ${M[k].settle.toFixed(2)}초`).join(', ');
+    const m1 = [...miss], m2 = [...miss];
+    if (!miss.length) {
+      for (const k of RIF) {
+        if (M[k].climb > BASE[k].climb * 0.7) m1.push(`${NAME[k]} 들림 ${M[k].climb.toFixed(2)} > ${(BASE[k].climb * 0.7).toFixed(2)}`);
+        if (M[k].jolt > BASE[k].jolt * 0.8) m1.push(`${NAME[k]} 배경 ${M[k].jolt.toFixed(1)} > ${(BASE[k].jolt * 0.8).toFixed(1)}`);
+      }
+      const [c, a, s] = RIF.map((k) => M[k]);
+      if (!(a.per >= c.per * 1.2 && s.per >= a.per * 1.2)) m2.push(`발당 들림 ${c.per.toFixed(3)} / ${a.per.toFixed(3)} / ${s.per.toFixed(3)}`);
+      if (!(a.yaw >= 1.0 && a.yaw >= 2 * Math.abs(c.yaw) && a.yaw >= 2 * Math.abs(s.yaw))) m2.push(`옆 쏠림 ${c.yaw.toFixed(2)} / ${a.yaw.toFixed(2)} / ${s.yaw.toFixed(2)}`);
+      if (!(s.jolt >= a.jolt * 1.15 && s.kick >= a.kick * 1.15)) m2.push(`H17/R47 배경 ${(s.jolt / a.jolt).toFixed(2)}배·총 ${(s.kick / a.kick).toFixed(2)}배`);
+      if (!(c.settle <= s.settle * 0.8)) m2.push(`멈춤 C5 ${c.settle.toFixed(2)} / H17 ${s.settle.toFixed(2)}`);
+    }
+    rec('(반1) 소총마다 1초 연사의 들림이 고치기 전의 0.7배, 발마다 배경이 튄 거리가 0.8배 이하', !m1.length, o + (m1.length ? ` / 벗어남: ${m1.join('; ')}` : ''));
+    rec('(반2) 세 소총의 반동이 다르다(발당 들림 C5<R47<H17, R47만 오른쪽 쏠림, H17이 가장 크게 튐, C5가 가장 빨리 멈춤)', !m2.length, m2.length ? `벗어남: ${m2.join('; ')}` : '네 가지 모두 만족');
+  }
+  if (process.env.CHECK_ONLY === 'recoil') { await recoilChecks(); return; }
   // 2-13b. Ctrl 천천히 걷기(2026-12-02 사용자 지시 '더 천천히 걷기, W보다 조금 더 느리게, 발소리가 최소화'. 누를 때마다 켜고 끄며 달리기가 끈다)
   //  (걸1) Ctrl을 한 번 누르면 W 걷기 속도가 보통 걷기의 0.55~0.8배, 다시 누르면 보통(0.95배 이상), 켠 채 Shift로 달리면 꺼진다(달리기를 멈춘 뒤 보통 걷기)
   //  (걸2) 천천히 걷는 동안 걸음당 발소리 크기가 보통 걷기의 0.4배 이하, 장비 스치는 소리의 걸음당 크기도 0.5배 이하. 발소리는 그래도 난다

@@ -76,24 +76,26 @@ export class Carry {
   }
 
   // 한 발 쐈다. kind: 'rifle' | 'pistol', k: 반동 세기(무기 반동 × 조준 감쇠), t: 게임 시간
-  shot(kind, k, t) {
-    const r = this.rng, K = KICK[kind], rr = (a) => a[0] + (a[1] - a[0]) * r();
+  // G: 총마다의 반동 성격(weapons.js RIFLES[id].kick.gun). 성분마다의 배수(up, back, side, pitch, yaw, roll, climb, wander, rec)와 바로잡지 못하고 남는 옆 돌림(drift, rad, +오른쪽)
+  //  난수를 쓰는 차례는 G와 상관없이 같다
+  shot(kind, k, t, G = null) {
+    const r = this.rng, K = KICK[kind], rr = (a) => a[0] + (a[1] - a[0]) * r(), g = (n) => (G && G[n] !== undefined ? G[n] : 1);
     const side = r() < 0.5 ? -1 : 1;
-    this.uv.add(V((r() - 0.5) * 2 * K.side * k, rr(K.up) * k, rr(K.back) * k));
-    this.tv.add(V(rr(K.pitch) * k, (r() - 0.5) * 2 * K.yaw * k, side * (0.3 + r() * 0.7) * K.roll * k));
+    this.uv.add(V((r() - 0.5) * 2 * K.side * g('side') * k, rr(K.up) * g('up') * k, rr(K.back) * g('back') * k));
+    this.tv.add(V(rr(K.pitch) * g('pitch') * k, (r() - 0.5) * 2 * K.yaw * g('yaw') * k, side * (0.3 + r() * 0.7) * K.roll * g('roll') * k));
     // 접촉이 먼저 받는 날카로운 충격: 발마다 들림, 옆 돌림, 기울임의 크기와 방향이 다르다
-    const Fk = FAST[kind], s2 = r() < 0.5 ? -1 : 1;
+    const Fk = FAST[kind], s2 = r() < 0.5 ? -1 : 1, gf = g('fast');   // fast: 접촉이 받는 몫의 배수(총마다)
     this.fK = 0.55 + r() * 0.9;
-    this.fuv.add(V((r() - 0.5) * 2 * Fk.side * k, rr(Fk.up) * k, rr(Fk.back) * k));
-    this.ftv.add(V(rr(Fk.pitch) * k, (r() - 0.5) * 2 * Fk.yaw * k, s2 * (0.25 + r() * 0.75) * Fk.roll * k));
-    // 바로잡지 못한 들림: 발마다 조금씩 남고 옆으로는 떠돈다
-    this.hold.x += rr(K.climb) * k;
-    this.hold.y += (r() - 0.5) * 2 * K.wander * k;
-    this.hold.z += (r() - 0.5) * 2 * K.wander * 1.5 * k;
+    this.fuv.add(V((r() - 0.5) * 2 * Fk.side * g('side') * k, rr(Fk.up) * g('up') * k, rr(Fk.back) * g('back') * k).multiplyScalar(gf));
+    this.ftv.add(V(rr(Fk.pitch) * g('pitch') * k, (r() - 0.5) * 2 * Fk.yaw * g('yaw') * k, s2 * (0.25 + r() * 0.75) * Fk.roll * g('roll') * k).multiplyScalar(gf));
+    // 바로잡지 못한 들림: 발마다 조금씩 남고 옆으로는 떠돈다(R47은 오른쪽으로 쏠린다: 회전 +y가 왼쪽이라 뺀다)
+    this.hold.x += rr(K.climb) * g('climb') * k;
+    this.hold.y += ((r() - 0.5) * 2 * K.wander * g('wander') - (G?.drift ?? 0)) * k;
+    this.hold.z += (r() - 0.5) * 2 * K.wander * 1.5 * g('wander') * k;
     if (t - this.lastShot > 0.3) this.nextCorr = t + 0.12 + r() * 0.1;   // 연사의 첫 발: 첫 바로잡기는 반응 시간 뒤
     this.lastShot = t;
     this.fireAct = Math.min(1, this.fireAct + 0.2 * k);
-    this.react = 0.12 + r() * 0.08; this.recTau = 0.15 + r() * 0.12;
+    this.react = 0.12 + r() * 0.08; this.recTau = (0.15 + r() * 0.12) * g('rec');
   }
 
   // o: { anchor(카메라 월드 위치), camQuat, kind, ads(0~1), alert(0~1), sprint(달리기 자세 섞임), sprintIntent(Shift 0/1), exertion, stress, foot(걸음 번호), moving, crouch, speed }
@@ -118,8 +120,10 @@ export class Carry {
     this.sprintAgo = sprintAny > 0.05 ? 0 : this.sprintAgo + dt;
     const unbrace = Math.min(1, this.sprintAgo / 0.8), walkLoose = loose * unbrace * unbrace * (3 - 2 * unbrace);
     const relax = 1 - loose - 0.75 * walkLoose;
-    const wt = lerp3(A.wt, pk) * Math.sqrt(tense) * relax, wr = lerp3(A.wr, pk) * Math.sqrt(tense) * relax, z = lerp3(A.z, pk);
-    const FK = FAST[o.kind] || FAST.rifle, wf = lerp3(FK.w, pk) * Math.sqrt(tense * this.fK), zf = FK.z;
+    // stiff: 총마다 팔이 붙드는 단단함(무거운 H17은 0.85: 느리게 흔들리고 늦게 선다, weapons.js RIFLES kick.gun.stiff)
+    const sf = o.stiff ?? 1;
+    const wt = lerp3(A.wt, pk) * Math.sqrt(tense) * relax * sf, wr = lerp3(A.wr, pk) * Math.sqrt(tense) * relax * sf, z = lerp3(A.z, pk);
+    const FK = FAST[o.kind] || FAST.rifle, wf = lerp3(FK.w, pk) * Math.sqrt(tense * this.fK) * sf, zf = FK.z;
 
     // 1. 가슴의 가속도(카메라 기준). 순간 이동(시점 옮김, 다시 시작)은 건너뛴다
     const pos = o.anchor;

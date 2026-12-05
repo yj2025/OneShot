@@ -441,10 +441,23 @@ const GRAB = { f: [[0.75, -0.04, 1.0, 0.6], [0.8, 0, 1.05, 0.6], [0.8, 0.03, 1.0
 const RIFLE_BASE = { auto: true, kind: 'rifle', cant: 0.06,
   // 조준 자세: 카메라(눈)가 조준경의 사출동공에 오도록 총을 놓는다 → 광축 높이 0.152 아래, 사출동공(z 0.28) 앞
   hip: V(0.162, -0.232, -0.34), ads: V(0.0, -SCOPE.axisY, -(SCOPE.eyeZ + SCOPE.relief)), sprint: V(0.07, -0.28, -0.24) };
+// 반동의 성격(반동 묶음, 2026-12-05 사용자 지시 '세 총 모두 반동이 조금 크고, 반동이 각각 달랐으면'). 그 전에는 세 총이 같은 모양의 반동을 recoil 배수로만 키워
+//  1초 연사에서 조준이 C5 9.0°·R47 10.3°·H17 13.1° 올라가고, 옆 쏠림(0.8 / 0.4 / −0.1°)과 멈추기까지의 시간(0.53 / 0.55 / 0.53초)은 같았다(out/dev/recoil/before.log).
+//  recoil: 총이 받는 충격의 크기(몸에 들린 질량 carry.js와 연사 화면 반동의 배수). kick: 성격
+//   climb: 발마다 조준이 올라가는 각(°, 범위), drift: 발마다 옆으로 쏠리는 각(°, +오른쪽), wander: 발마다 옆으로 떠도는 각(±°)
+//   cam: 몸(카메라)이 받는 흔들림의 배수, push: 뒤로 밀리는 몫의 배수, react: 총의 반작용 가운데 몸(카메라)이 받는 몫(main.js. 줄이면 카메라는 덜 흔들리고 총은 화면에서 더 움직인다)
+//   gun: 총의 움직임(carry.js shot의 성분 배수. rec는 바로잡는 시간, stiff는 팔이 총을 붙드는 단단함(무거운 총은 느리게 흔들리고 늦게 선다), drift는 바로잡지 못하고 남는 옆 돌림 rad, fast는 접촉(빠른 모드)이 받는 몫)
+//   C5는 총의 충격(recoil 0.9)을 거의 그대로 두고 몸이 받는 몫(react 0.55)만 줄였다. 총의 충격째 줄였더니(0.75) 연사의 발마다 총 궤적이 닮아
+//   검사 (n)이 39.1 → 28.0 px, 상관 0.13 → 0.46으로 기준(27 px, 0.6)에 붙었다(out/dev/recoil/tune*.log)
+//  C5(5.56 카빈): 가볍고 짧게 튀며 곧게 오르고 빨리 선다. R47(7.62×39, 긴 행정 피스톤): 오른쪽 위로 쏠리고 옆으로 떨며 덜컥거린다.
+//  H17(7.62×51, 곧은 개머리판): 한 발이 가장 크고 어깨를 뒤로 밀며 곧게 오르고, 무거워 늦게 선다
+const KICK_C5 = { climb: [0.3, 0.5], drift: 0, wander: 0.1, cam: 0.72, push: 0.9, react: 0.55, gun: { yaw: 1.25, roll: 1.25, climb: 0.7, wander: 0.5, rec: 0.7 } };
+const KICK_R47 = { climb: [0.5, 0.8], drift: 0.16, wander: 0.3, cam: 0.72, push: 1.0, gun: { yaw: 1.15, roll: 1.2, side: 1.3, wander: 1.8, rec: 1.1, drift: 0.004 } };
+const KICK_H17 = { climb: [0.75, 1.0], drift: 0, wander: 0.12, cam: 1.5, push: 1.6, gun: { back: 1.6, up: 1.0, pitch: 1.4, yaw: 0.8, roll: 0.7, side: 0.7, wander: 0.5, rec: 1.45, stiff: 0.93 } };
 export const RIFLES = {
-  carbine: { ...RIFLE_BASE, id: 'carbine', name: 'C5 카빈', cal: '5.56×45 mm', mag: 30, spareMags: 4, interval: 0.088, reload: 2.35, emptyExtra: 0.35, recoil: 1.0, damage: 1, spread: 0.0016, sound: 'rifle', loud: 1, mass: 3.4 },
-  akm: { ...RIFLE_BASE, id: 'akm', name: 'R47 소총', cal: '7.62×39 mm', mag: 30, spareMags: 4, interval: 0.1, reload: 2.7, emptyExtra: 0.6, recoil: 1.35, damage: 1.2, spread: 0.0022, sound: 'rifle_akm', loud: 1.08, mass: 3.3 },
-  scar: { ...RIFLE_BASE, id: 'scar', name: 'H17 전투소총', cal: '7.62×51 mm', mag: 20, spareMags: 5, interval: 0.104, reload: 2.4, emptyExtra: 0.3, recoil: 1.65, damage: 1.4, spread: 0.0014, sound: 'rifle_scar', loud: 1.15, mass: 3.8 },
+  carbine: { ...RIFLE_BASE, id: 'carbine', name: 'C5 카빈', cal: '5.56×45 mm', mag: 30, spareMags: 4, interval: 0.088, reload: 2.35, emptyExtra: 0.35, recoil: 0.9, kick: KICK_C5, damage: 1, spread: 0.0016, sound: 'rifle', loud: 1, mass: 3.4 },
+  akm: { ...RIFLE_BASE, id: 'akm', name: 'R47 소총', cal: '7.62×39 mm', mag: 30, spareMags: 4, interval: 0.1, reload: 2.7, emptyExtra: 0.6, recoil: 0.95, kick: KICK_R47, damage: 1.2, spread: 0.0022, sound: 'rifle_akm', loud: 1.08, mass: 3.3 },
+  scar: { ...RIFLE_BASE, id: 'scar', name: 'H17 전투소총', cal: '7.62×51 mm', mag: 20, spareMags: 5, interval: 0.104, reload: 2.4, emptyExtra: 0.3, recoil: 1.15, kick: KICK_H17, damage: 1.4, spread: 0.0014, sound: 'rifle_scar', loud: 1.15, mass: 3.8 },
 };
 const WEAPONS = {
   rifle: RIFLES.carbine,
@@ -896,7 +909,7 @@ export class Viewmodel {
     // 발사 속도가 680발/분에서 600발/분으로 떨어지고 발사 순간이 프레임 격자에 맞물려, 0.5초 떨어진 프레임이 발사 위상까지 같았다
     this.cool = Math.max(this.cool, -dt) + this.def.interval * (0.96 + this.rng() * 0.08);
     const rc = this.def.recoil * (1 - this.ads * 0.35);
-    this.carry.shot(this.current === 'rifle' ? 'rifle' : 'pistol', rc, this.time || 0);
+    this.carry.shot(this.current === 'rifle' ? 'rifle' : 'pistol', rc, this.time || 0, this.current === 'rifle' ? this.def.kick?.gun : null);
     if (this.current === 'pistol') this.slideBack = 1;
     return true;
   }
@@ -1017,6 +1030,7 @@ export class Viewmodel {
     const cr = this.carry.update(dt, t, {
       anchor: p.anchor, camQuat: p.camQuat || p.aimQuat, kind: this.current, ads: this.ads, alert: a, sprint: this.sprint, sprintIntent: p.sprint || 0,
       exertion: p.exertion || 0, stress: this.stress, foot: p.foot, moving: p.moving || 0, crouch: p.crouch || 0, speed: p.speed || 0, phase: this.holdPhase, still,
+      stiff: this.current === 'rifle' ? this.def.kick?.gun?.stiff ?? 1 : 1,
     });
     // 낮춰 든 동안에도 몇 초마다 고쳐 쥔다: 숙인 정도, 기울기, 높이, 몸에 붙인 정도가 바뀐다(생명마다 위상이 다르다).
     // 몸을 가로지르는 좌우 회전은 작게 둔다(±0.05 rad). 크게 돌리면 총의 축이 카메라 시선과 겹친다(A/B 라운드 40)

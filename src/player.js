@@ -100,10 +100,11 @@ export class Player {
   }
   // 사격: 몸이 받는 흔들림과 밀림. 카메라의 반동 회전(camRecoil)은 여기서 넣지 않는다. 개머리판과 손이 총에서 받은 힘의 반작용으로
   // 발마다 다르게 들어온다(carry.js takeReaction → recoilReaction). 이전에는 여기서 발마다 같은 쪽으로 넣어 배경이 발마다 같은 궤적으로 튀었다
-  shotKick(scale) {
+  // push: 뒤로 밀리는 몫의 배수(총마다, weapons.js RIFLES kick.push. H17은 곧은 개머리판이 어깨를 뒤로 민다)
+  shotKick(scale, push = 1) {
     const r = this.rng;
     this.camShake.v.add(V((2.6 + r() * 2.2) * scale, (r() - 0.5) * 3.4 * scale, (r() - 0.5) * 4.4 * scale));
-    this.camOffset.v.add(V((r() - 0.5) * 0.3 * scale, 0.15 * scale, 0.5 * scale));
+    this.camOffset.v.add(V((r() - 0.5) * 0.3 * scale, 0.15 * scale, 0.5 * scale * push));
   }
   // 총을 받친 어깨와 손이 받은 반작용(carry.js). rot: 회전 충격(rad/s), pos: 병진 충격(m/s), 둘 다 카메라 기준
   recoilReaction(rot, pos, scale) {

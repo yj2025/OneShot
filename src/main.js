@@ -585,10 +585,18 @@ class Game {
     const lightPos = block ? chest.clone().addScaledVector(toM, Math.max(0, block.dist - 0.08)) : null;
     this.fx.muzzleFlash(origin, dir, vm.current === 'rifle' ? 'rifle' : 'pistol', 'player', lightPos);
     vm.ejectCasing(this.fx, p.vel);
-    p.shotKick(this.settings.shake * (vm.current === 'rifle' ? Math.sqrt(def.recoil) : 0.8));
-    // 총이 위로 튀며 조준이 조금 올라간다
-    p.aimPitch += (0.009 + r() * 0.009) * def.recoil * (1 - vm.ads * 0.3);
-    p.aimYaw += (r() - 0.5) * 0.014 * def.recoil;
+    // 반동. 소총은 총마다의 성격(weapons.js RIFLES[id].kick, 반동 묶음 2026-12-05): 몸의 흔들림과 밀림, 조준이 올라가는 양, 옆 쏠림과 떠돎.
+    //  권총은 이전 그대로다. 난수를 쓰는 차례는 둘 다 같다(올림 하나, 옆 하나)
+    const KK = vm.current === 'rifle' ? def.kick : null, DEG = Math.PI / 180;
+    p.shotKick(this.settings.shake * (KK ? KK.cam : 0.8), KK ? KK.push : 1);
+    if (KK) {
+      p.aimPitch += (KK.climb[0] + r() * (KK.climb[1] - KK.climb[0])) * DEG * (1 - vm.ads * 0.3);
+      p.aimYaw += (-KK.drift + (r() - 0.5) * 2 * KK.wander) * DEG;   // aimYaw는 왼쪽이 +다
+    } else {
+      // 총이 위로 튀며 조준이 조금 올라간다
+      p.aimPitch += (0.009 + r() * 0.009) * def.recoil * (1 - vm.ads * 0.3);
+      p.aimYaw += (r() - 0.5) * 0.014 * def.recoil;
+    }
     vm.stress = Math.min(1, vm.stress + 0.08);
     const gm = vm.current === 'rifle' ? MIX.rifle : MIX.pistol;
     this.sound.play(vm.current === 'rifle' ? def.sound || 'rifle' : 'pistol', { gain: gm.gain * (vm.current === 'rifle' ? def.loud || 1 : 1), send: gm.send });
@@ -733,7 +741,8 @@ class Game {
     });
     if (p.alive && vm.tryFire(dt, !p.pk)) this.playerShot();
     // 개머리판과 손이 총에서 받은 힘의 반작용이 가슴(카메라)을 민다(carry.js). 카메라 사격 반동의 출처다
-    { const re = vm.carry.takeReaction(); if (p.alive) p.recoilReaction(re.rot, re.pos, this.settings.shake); }
+    // 소총은 몸이 받는 반작용의 몫을 총마다 정한다(weapons.js RIFLES kick.react). 총이 화면에서 튀는 크기는 그대로 두고 카메라의 흔들림만 바꾼다
+    { const re = vm.carry.takeReaction(); if (p.alive) p.recoilReaction(re.rot, re.pos, this.settings.shake * (vm.current === 'rifle' ? vm.def.kick?.react ?? 1 : 1)); }
     if (inp.pressed('KeyR') && vm.ammo === 0 && !vm.reload) vm.startReload();
     // 봇
     { const tb = performance.now(); for (const b of this.bots) if (!b.off) b.update(dt, this.time); this.botMs = performance.now() - tb; }
