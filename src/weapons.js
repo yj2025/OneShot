@@ -300,6 +300,9 @@ function sleeveSurfaceMaterial(M, S) {
   const b = M.sleeve;
   const m = bcMaterial({ map: b.map, normalMap: S.normalMap, roughness: b.roughness, ...fiber('#3b3d36'), side: THREE.DoubleSide, vertexColors: true },
     { grime: 0, physical: true, body: true, surf: S.map });
+  // 세부 지도의 노멀을 1.3배로(2026-12-05): 결 반사를 반사율의 1.2배로 낮추자(위 fiber) 결 반사가 드러내던 몫이 줄어, 어두운 권총 장면에서
+  //  검사 (표1)의 소매 결이 1.28%에서 1.17%로 기준(1.2%) 밑으로 내려갔다
+  m.normalScale.multiplyScalar(1.3);
   m.name = 'sleeve';
   return m;
 }
