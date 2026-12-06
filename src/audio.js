@@ -1,6 +1,8 @@
 // 소리: 전부 코드로 합성. 몸에 단 카메라 마이크로 녹음된 것처럼 — 근접 총성은 찌그러지고, 직후 주변음이 줄어든다.
 import { mulberry32 } from './rng.js';
 import { GUNS, RL_RECIPES } from './foley.js';
+import { DIFF } from './difficulty.js';
+import { restExertion } from './player.js';
 
 const SR = 48000;
 const TAU = Math.PI * 2;
@@ -23,7 +25,12 @@ export const MIX = {
   casing: { gain: 0.06, send: 0.15 },          // 첫 번째 닿음. n번째 튐은 gain/(n+1)
   impact: { gain: 0.55, near: 0.5 },           // 탄이 맞은 자리(거리 감쇠 전)
   snap: 0.55, bodyHitSelf: 0.5, bodyHitBot: 0.5, bodyFall: 0.5,
-  breath: { base: 0.05, exert: 0.11, send: 0.05 },
+  // 숨: 이득 = base + 숨 가쁨·exert. 거친 숨(숨 가쁨 0.5 넘음)은 0.11에서 0.07로, 정규화 봉우리는 0.5에서 0.3(보통 숨과 같다)으로 내렸다(2026-12-06, 숨 가쁨 1.0에서 −7 dB, 걷기 −1.5 dB).
+  //  사용자 '장전 소리 자체는 괜찮은 것 같은데 숨소리랑 같이 비교해보면 작다고 느껴져': 0.5초 이어지는 거친 숨이 몇 ms짜리 딸깍보다 크게 들렸다(검사 (재7))
+  //  2026-12-07 검토: 숨 가쁨은 두 발 맞고 눌리면 1.8까지 올라 숨이 그만큼 더 커졌고(재7이 1.0만 쟀다), 거친 숨을 낮추며 한 발 맞은 숨이 걷는 숨과 거의 같아졌다(0.8 dB).
+  //  그래서 이득을 breathGain으로 나눴다: 보통 숨 = base + 숨 가쁨·exert(걷기 0.3에서 0.059), 거친 숨 = heavy[0](한 발 맞음 0.5)에서 heavy[1](달리기 1.0)까지. 숨 가쁨은 1에서 자른다(검사 (숨1))
+  //  울림 보내기는 0.05에서 0.015로 내렸다(2차 검토): 입은 가슴의 마이크에서 손(RL.hand 0.03)보다 가까워 직접음이 울림보다 더 크다. 0.05에서는 큰 방(hall)의 숨이 실외보다 3.5 dB 커서 딸깍을 덮었다(검사 (재7), 네 구역)
+  breath: { base: 0.05, exert: 0.03, heavy: [0.10, 0.115], send: 0.015 },
   amb: { outdoor: 1.0, indoorOut: 0.16, indoor: 0.32, hall: 0.24 },
 };
 
@@ -36,7 +43,15 @@ export const MIX = {
 //  걸림과 노리쇠 닫힘이 가장 크고(가까운 총성보다 10 dB 넘게 작게, 검사 (음2)), 긁힘과 주머니 소리도 실외 주변음보다 들린다(검사 (재1)(재2)).
 //  전에는 소리마다 마이크 앞의 봉우리만 1로 맞춰, 같은 조리법도 변종(난수)과 대역(고음 긁힘은 사슬에서 커진다)에 따라 녹음된 봉우리가 ±3 dB 달랐고,
 //  잰 값으로 맞춘 보정표는 다른 변종에서 어긋났다(PROGRESS.md 2026-12-06 19:37)
-export const RL_PEAK = { out: -13, pouch: -13, enter: -13.5, seat: -12.2, pull: -13, slam: -11.4 };   // 녹음된 봉우리(dBFS, 방 울림 전. 울림이 1~2 dB 더한다). 노리쇠 닫힘이 가장 크다
+// 거친 숨을 쓰는지(게임 update와 측정 offlineStats가 같이 쓴다)
+//  다친 몸은 늘 거친 숨이다: 가장 약한 한 발(피해 36)로 다친 몸은 가만히 있으면 숨 가쁨이 0.496에 머물러, 0.5 기준만 보면 보통 숨으로 돌아갔다(2차 검토, 검사 (숨1))
+export function breathHeavy(exertion, wounded) { return exertion > 0.5 || !!wounded; }
+// 숨의 이득(게임 update와 측정 offlineStats가 같이 쓴다). heavy: 숨 가쁨 0.5 넘음(거친 숨). 숨 가쁨은 0~1로 자른다(MIX.breath)
+export function breathGain(exertion, heavy) {
+  const B = MIX.breath, e = Math.min(1, Math.max(0, exertion));
+  return heavy ? B.heavy[0] + (B.heavy[1] - B.heavy[0]) * Math.max(0, e - 0.5) / 0.5 : B.base + e * B.exert;
+}
+export const RL_PEAK = { out: -13, pouch: -13, enter: -13.5, seat: -11.8, pull: -13, slam: -11.4 };   // 녹음된 봉우리(dBFS, 방 울림 전. 울림이 1~2 dB 더한다). 노리쇠 닫힘이 가장 크고 탄창 걸림이 다음이다(걸림 −12.2에서 올림, 검사 (재7). 더 올리면 (음2)의 여유가 0.5 dB 밑이다)
 const RL_SLAM_AT = { carbine: 0.22, akm: 0.26, scar: 0.22, pistol: 0 };   // 당긴 손잡이를 놓기까지(손잡이가 뒤 끝에 닿은 뒤 10~40 ms). 권총은 멈치를 누르는 소리와 같이 시작하고 slam 안에서 20 ms 뒤 닫힌다
 const RL_GUN_DB = { carbine: 0, akm: 0.3, scar: 0.6, pistol: 0 };   // 총마다 더하는 크기(dB): R47·H17은 부품이 무거워 조금 크다(H17 노리쇠가 가장 무겁다)
 const rlTable = (k) => { const g = (part) => 10 ** ((RL_PEAK[part] + RL_GUN_DB[k]) / 20) / MIC.post; return {
@@ -171,7 +186,7 @@ function breath(r, inhale, heavy) {
   for (let i = 0; i < x.length; i++) x[i] = r() * 2 - 1;
   bandpass(x, inhale ? 1500 : 900, 0.8); onePoleLP(x, 3500);
   for (let i = 0; i < x.length; i++) { const t = i / x.length; x[i] *= Math.sin(Math.PI * Math.pow(t, inhale ? 0.7 : 1.3)) ** 1.5; }
-  return fade(normalize(x, heavy ? 0.5 : 0.3), 0.02, 0.05);
+  return fade(normalize(x, 0.3), 0.02, 0.05);
 }
 // 탄창·노리쇠 같은 금속·폴리머 부품끼리의 딸깍: 넓은 대역 딸깍임 + 부품의 모드 + 작은 되튐
 function clack(r, f, tau, noiseAmt = 0.6) {
@@ -295,6 +310,21 @@ function fft(re, im) {
   }
 }
 const BANDS = [63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+// 들리는 크기(2026-12-06 재장전 소리 크기, 사용자 '장전 소리 자체는 괜찮은데 숨소리랑 같이 비교해보면 작다'): BS.1770의 K-가중(4 dB 고역 선반 + 38 Hz 고역 통과) 뒤
+//  win초 창의 평균 제곱 최댓값을 LUFS 꼴(−0.691 + 10·log10)로 낸다(10 ms씩 밀고, 창보다 짧은 소리는 뒤를 0으로 채워 창 전체로 나눈다).
+//  봉우리는 같아도 짧은 딸깍(crest 15 dB 넘음)은 0.5초 이어지는 숨보다 작게 들린다. 400 ms는 순간 크기, 100 ms는 짧은 소리의 크기다
+export function loudness(x, sr, win = 0.4) {
+  const kc = (fc, Q, G) => { const K = Math.tan(Math.PI * fc / sr), Vh = 10 ** (G / 20), Vb = Vh ** 0.4996667741545416, a0 = 1 + K / Q + K * K;
+    return G ? { b: [(Vh + Vb * K / Q + K * K) / a0, 2 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0], a: [2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0] }
+      : { b: [1, -2, 1], a: [2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0] }; };
+  const st = [kc(1681.974450955533, 0.7071752369554193, 3.99984385397), kc(38.13547087613982, 0.5003270373253953, 0)];
+  const y = new Float64Array(x.length); y.set(x);
+  for (const { b, a } of st) { let x1 = 0, x2 = 0, y1 = 0, y2 = 0; for (let i = 0; i < y.length; i++) { const v = b[0] * y[i] + b[1] * x1 + b[2] * x2 - a[0] * y1 - a[1] * y2; x2 = x1; x1 = y[i]; y2 = y1; y1 = v; y[i] = v; } }
+  const w = Math.max(1, Math.floor(win * sr)), hop = Math.max(1, Math.floor(0.01 * sr)), c = new Float64Array(y.length + 1);
+  for (let i = 0; i < y.length; i++) c[i + 1] = c[i] + y[i] * y[i];
+  let best = 0; for (let i = 0; i < Math.max(1, y.length); i += hop) best = Math.max(best, (c[Math.min(y.length, i + w)] - c[i]) / w);
+  return +(-0.691 + 10 * Math.log10(best + 1e-20)).toFixed(1);
+}
 // 동작 소리 하나의 모양(재장전 소리 다시 만들기, 2026-12-06 검사 (재5)(재6)). 마이크 사슬 뒤, 울림 없이 렌더링한 소리를 잰다.
 //  crestDb: 봉우리 − 20 ms RMS 최댓값(5 ms씩 밀며). top: 봉우리 1 dB 안의 표본 수(눌린 꼭대기면 많다).
 //  flat: 300 Hz~12 kHz 스펙트럼 평탄도(2048점 창 평균, 1 = 흰 잡음, 0에 가까울수록 모드가 뚜렷하다). kurt: 첨도(소리가 난 구간, 걸렸다 풀리는 잔 충격이면 크다, 가우스 잡음은 3).
@@ -324,7 +354,7 @@ export function partShape(x, sr) {
     if (S[k] - nb[Math.floor(nb.length / 2)] >= 6) modes++;
     void f;
   }
-  return { crestDb: +(20 * Math.log10(peak / (mr || 1e-9))).toFixed(1), top, flat: +flat.toFixed(3), kurt: +kurt.toFixed(1), modes, peakDb: +(20 * Math.log10(peak || 1e-9)).toFixed(1) };
+  return { crestDb: +(20 * Math.log10(peak / (mr || 1e-9))).toFixed(1), top, flat: +flat.toFixed(3), kurt: +kurt.toFixed(1), modes, peakDb: +(20 * Math.log10(peak || 1e-9)).toFixed(1), loud100: loudness(x, sr, 0.1), loud400: loudness(x, sr, 0.4) };
 }
 export function analyze(x, sr) {
   const db = v => (v > 0 ? +(20 * Math.log10(v)).toFixed(1) : -120);
@@ -376,7 +406,7 @@ export function analyze(x, sr) {
     tailMs: (tailI - epi) * 10, centroidHz: Math.round(num / (den || 1)),
     bandEnergyDb: Object.fromEntries(BANDS.map((b, i) => [b, +(10 * Math.log10(bandE[i] / tot + 1e-12)).toFixed(1)])),
     bandEnergyAllDb: Object.fromEntries(BANDS.map((b, i) => [b, +(10 * Math.log10(allE[i] / allTot + 1e-12)).toFixed(1)])),
-    env20Db, peak20Db, env20HiDb, rmsHiDb,
+    env20Db, peak20Db, env20HiDb, rmsHiDb, loud100: loudness(x, sr, 0.1), loud400: loudness(x, sr, 0.4),
   };
 }
 
@@ -562,7 +592,7 @@ export class Sound {
   agc(depth, recover) { if (this.ctx) Sound.agcRide(this.C.agc.gain, this.ctx.currentTime, depth, recover); }
 
   // 매 프레임: 공간에 맞춘 주변음, 회전 속도에 따른 바람
-  update(dt, { zone, yawVel, speed, exertion }) {
+  update(dt, { zone, yawVel, speed, exertion, wounded = false }) {
     if (!this.ctx) return;
     this.zone = zone;
     const t = this.ctx.currentTime;
@@ -573,9 +603,9 @@ export class Sound {
     // 숨소리
     this.breathT = (this.breathT ?? 1) - dt;
     if (this.breathT <= 0) {
-      const heavy = exertion > 0.5;   // 한 발 맞은 몸(숨 가쁨 0.54)부터 거친 숨이다(3단계 ③). 걷기(0.3)는 그대로다
+      const heavy = breathHeavy(exertion, wounded);   // 한 발 맞은 몸(숨 가쁨 0.54)부터 거친 숨이다(3단계 ③). 걷기(0.3)는 그대로다
       this.breathPhase = !this.breathPhase;
-      this.play((this.breathPhase ? 'breathIn' : 'breathOut') + (heavy ? 'H' : ''), { gain: MIX.breath.base + exertion * MIX.breath.exert, send: MIX.breath.send });
+      this.play((this.breathPhase ? 'breathIn' : 'breathOut') + (heavy ? 'H' : ''), { gain: breathGain(exertion, heavy), send: MIX.breath.send });
       // 거친 숨도 숨 가쁨에 따라 빨라진다: 한 발 맞음(0.54) 0.77초, 두 발 맞음(0.97)·달리기(1.0) 0.45초. 전에는 거친 숨이 늘 0.55초라 한 발과 두 발이 같았다
       this.breathT = (heavy ? 0.8 - (Math.min(1, exertion) - 0.5) * 0.7 : 1.4 - exertion * 0.6) * (0.85 + this.r() * 0.3) + (this.breathPhase ? 0 : 0.3 + this.r() * 0.5);
     }
@@ -640,7 +670,17 @@ export class Sound {
     }
     await add('ambient_outdoor', 'ambOut', { zone: 'outdoor', gain: MIX.amb.outdoor, send: 0, seconds: 4, amb: true });
     await add('ambient_indoor', 'ambIn', { zone: 'room', gain: MIX.amb.indoor, send: 0, seconds: 4, amb: true });
-    await add('breathing_heavy', 'breathInH', { gain: MIX.breath.base + MIX.breath.exert, send: MIX.breath.send, seconds: 1.5 });
+    // 숨(2026-12-07): 거친 들숨·날숨의 변종 셋을 모두, 게임에서 가장 가쁜 숨(1.8: 두 발 맞고 눌린 몸, player.js rest = 0.1 + 다침·1.1 + 눌림·0.4)으로 잰다. (재7)의 기준이다.
+    //  게임은 숨마다 변종을 고르므로 한 변종만 재면 더 큰 변종을 놓친다. 숨은 플레이어가 선 구역의 울림으로 가므로 네 구역에서 모두 잰다(실외 이름은 그대로, 다른 구역은 _room 따위를 붙인다. 2차 검토)
+    //  (숨1)을 위해 걷기(0.3, 보통 숨)·가장 약한 한 발(봇 피해의 바닥으로 다친 몸이 가만히 있을 때)·달리기(1.0)도 잰다. 거친 숨인지는 게임의 규칙(breathHeavy)으로 정한다
+    const hv = (n) => bank[n].length;
+    for (const z of ZONES)
+      for (const [nm, src] of [['breathing_heavy', 'breathInH'], ['breathing_heavy_out', 'breathOutH']])
+        for (let v = 0; v < hv(src); v++) await add(nm + (v ? '_v' + v : '') + (z === 'outdoor' ? '' : '_' + z), src, { zone: z, gain: breathGain(1.8, true), send: MIX.breath.send, seconds: 1.5, v });
+    for (const [lv, ex, wounded] of [['walk', 0.3, false], ['hit', restExertion(DIFF.playerDamage.base / 100), true], ['full', 1.0, false]]) {
+      const heavy = breathHeavy(ex, wounded);
+      for (const io of ['In', 'Out']) { const src = 'breath' + io + (heavy ? 'H' : ''); for (let v = 0; v < hv(src); v++) await add(`breath_lvl_${lv}_${io.toLowerCase()}_v${v}`, src, { gain: breathGain(ex, heavy), send: MIX.breath.send, seconds: 1.5, v }); }
+    }
     await add('gear_rustle', 'rustle', { gain: MIX.rustle.move, send: 0.1, seconds: 1 });
     // 탄피는 소리 모양을 보려고 첫 닿음의 이득에 3배를 곱해 잰다(게임에서는 더 작다. 음량 비교 (음2)에는 게임 이득 그대로가 더 쉽게 넘는다)
     await add('casing_concrete', 'tink_concrete', { gain: MIX.casing.gain * 3, send: MIX.casing.send, seconds: 1, variants: true });

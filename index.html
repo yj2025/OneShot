@@ -105,7 +105,10 @@
   <div class="row"><span>품질</span><select id="set-quality"><option value="high">높음</option><option value="medium">보통</option><option value="low">낮음</option></select><span class="val"></span></div>
   <div class="row"><span>소총 조준기</span><select id="set-optic"><option value="scope">4배 조준경</option><option value="iron">가늠자(조준경 뺌)</option></select><span class="val"></span></div>
   <div class="row"><span>소리 크기</span><input id="set-vol" type="range" min="0" max="1" step="0.05"><span class="val" id="val-vol"></span></div>
+  <div class="row"><span>전체 화면</span><select id="set-fullscreen"><option value="on">켜기(Ctrl+W 막기)</option><option value="off">끄기</option></select><span class="val"></span></div>
   <div class="sub" style="margin:10px 0 0">흔들림이나 블러 때문에 어지러우면 값을 낮추세요. 품질을 낮추면 렌더링 해상도, 조명 수, 형상의 세부가 줄어듭니다. 품질을 바꾸면 게임을 다시 불러오고, 진행 중인 판은 처음부터 시작합니다. 소총 조준기는 바로 바뀝니다. 조준경을 빼면 소총에 붙은 가늠자 구멍과 가늠쇠로 조준합니다.</div>
+  <div class="sub" style="margin:6px 0 0">전체 화면을 켜면 플레이하는 동안 Ctrl+W, Ctrl+T, Ctrl+N이 탭을 닫거나 열지 않습니다(Chrome·Edge 같은 Chromium 계열). 전체 화면은 Esc를 길게 누르면 나옵니다.</div>
+  <div class="sub" id="fs-note" style="margin:6px 0 0"></div>
   <div class="sub" id="quality-note" style="margin:6px 0 0"></div>
   <button id="btn-settings-back" class="primary">닫기</button>
 </div></div>

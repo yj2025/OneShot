@@ -1034,7 +1034,147 @@ async function main() {
         open.length ? `막지 않음 [${open.join(', ')}]` : `${KEYS.length}개 모두 막음`);
       for (const g of [g1, g2, g3, g4]) await done(g);
     } finally { await ctx.close(); }
+    await lockChecks();
   }
+  // (키3) 플레이 중에는 전체 화면과 키 잠금(Keyboard Lock API)으로 Ctrl+W가 탭을 닫지 못하게 한다(2026-12-06 사용자 '그리고 ctrl + w키 누르면 아직도 크롬창기준으로 창 닫힘 알림문구가 보여').
+  //  창 모드의 Chrome은 Ctrl+W·Ctrl+T·Ctrl+N을 페이지에 주지 않는다. 페이지가 연 전체 화면에서 navigator.keyboard.lock(키 목록)을 걸어야 그 키가 페이지로 오고
+  //  (키2)의 preventDefault가 듣는다. CDP 키 사건은 브라우저 단축키를 거치지 않아(out/dev/ctrlw/probe2.mjs: 창 모드에서도 Ctrl+W로 탭이 닫히지 않음) 실제 탭 닫힘은
+  //  자동으로 잴 수 없다. 그래서 이 검사는 게임이 할 일을 본다:
+  //  ① 시작 버튼을 누르면(사용자 입력) 문서가 전체 화면이 되고 keyboard.lock이 W·T·N·Esc와 글자·숫자 게임 키를 담아 성공한다. 수식 키(Ctrl·Shift·Alt·Windows)와 Tab은 잠그지 않는다
+  //     (처음 쓴 이 검사는 Tab·Ctrl·Shift를 요구했는데, 구현과 조사(Chromium 소스) 중에 이것이 Alt+Tab 따위를 가두는 잘못된 요구임을 알고 바꿨다. PROGRESS.md 2026-12-06 23:01 묶음) ② Esc로 일시정지하고 '계속'을 누르면 다시 전체 화면·잠금이다
+  //  ③ '처음부터'로 메뉴에 가면 전체 화면을 나오고 잠금을 푼다 ④ 설정에서 전체 화면을 끄면 시작해도 전체 화면·잠금을 하지 않는다 ⑤ keyboard.lock이 없는 브라우저(Firefox·Safari)는 전체 화면으로 가지 않는다(나가기 확인만 남는다).
+  //  2026-12-07 독립 검토로 더했다(고치기 전 빌드 out/dev/ctrlw/before9에서 ⓑ ⓐ ⑥ ⑦이 실패하는 것을 먼저 봤다): 매 단계 kbLocked를 본다(시험 경로의 Esc가 kbLocked 길을 타는지)
+  //  ⓑ Shift+Esc도 일시정지하고 기본 동작을 막는다(키 잠금 전체 화면에서 Chrome 작업 관리자 단축키) ⓐ 쓰러진 동안의 Esc도 일시정지
+  //  ⓓ 플레이 중 전체 화면이 풀리면(Esc 길게 누르기의 길) 일시정지하고 계속에서 다시 잠근다 ⑥ lock()이 거절돼도 전체 화면은 간다 ⑦ 전체 화면이 거절되면 창 모드로 하고 일시정지 화면에 적는다.
+  //  2차 검토로 더했다(before10에서 ⓑ' ⑦' 실패를 먼저 봄): ①' 플레이 중 Ctrl+W·T·N의 기본 동작을 막는다 ⓑ' 일시정지 화면에서도(전체 화면·잠금 그대로) Shift+Esc와 Ctrl+W·T·N을 막는다
+  //  ⑦' 그 안내는 설정에서 전체 화면을 끄거나 '처음부터'로 메뉴에 가면 지운다(메뉴에는 '계속'이 없다).
+  //  시험 진입 경로(test=1)는 마우스 잠금을 건너뛰므로 fs=1을 붙여 전체 화면·키 잠금 경로를 탄다. CHECK_ONLY=lock 이면 이 검사만 돈다
+  async function lockChecks() {
+    const ctx = await L.browser.newContext({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+    // 페이지 안의 엿보기: keyboard.lock/unlock 기록, 키 사건의 기본 동작이 막혔는지(사건이 다 돈 뒤에 읽는다). mode: 'nokb' 잠금 없는 브라우저, 'lockfail' lock()이 거절됨(틀 안 따위), 'fsfail' 전체 화면이 거절됨(정책 따위)
+    const spy = (mode) => {
+      window.__kl = []; window.__ku = 0; window.__kd = [];
+      addEventListener('keydown', (e) => setTimeout(() => window.__kd.push({ code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, prevented: e.defaultPrevented })), true);
+      if (mode === 'fsfail') Element.prototype.requestFullscreen = function () { return Promise.reject(new TypeError('전체 화면 거절(검사)')); };
+      if (mode === 'nokb') { try { Object.defineProperty(Navigator.prototype, 'keyboard', { get: () => undefined, configurable: true }); } catch (e) {} return; }
+      const kb = navigator.keyboard; if (!kb || !kb.lock) return;
+      const lock = kb.lock.bind(kb), unlock = kb.unlock.bind(kb);
+      kb.lock = (keys) => {
+        const rec = { keys: keys ? [...keys] : null, ok: null }; window.__kl.push(rec);
+        if (mode === 'lockfail') { rec.ok = 'InvalidStateError'; return Promise.reject(new DOMException('잠금 거절(검사)', 'InvalidStateError')); }
+        return lock(keys).then((v) => { rec.ok = true; return v; }, (e) => { rec.ok = String(e && e.name); throw e; });
+      };
+      kb.unlock = () => { window.__ku++; return unlock(); };
+    };
+    const st = (P) => P.evaluate(() => { const s = window.__bc.state(); return { fs: !!document.fullscreenElement, phase: s.phase, kb: s.kbLocked, alive: s.player?.alive, locks: window.__kl.length, last: window.__kl[window.__kl.length - 1] || null, unlocks: window.__ku, note: document.querySelector('#pause .lock-note')?.textContent || '', fsNote: document.getElementById('fs-note')?.textContent || '', setOff: !!document.getElementById('set-fullscreen')?.disabled }; });
+    const resume = async (P) => { await P.click('#btn-resume'); await P.waitForFunction(() => window.__bc.state().phase === 'playing', null, { timeout: 15000 }).catch(() => {}); await P.evaluate(() => window.__bc.step(4)); await sleep(300); };
+    // Ctrl과 함께 W·T·N을 누르고, 그 사건의 기본 동작이 막혔는지 본다(키 잠금 전체 화면에서는 이 사건이 브라우저 단축키보다 먼저 페이지로 온다)
+    const ctrlWTN = async (P) => { await P.evaluate(() => { window.__kd.length = 0; }); await P.keyboard.down('Control'); for (const k of ['KeyW', 'KeyT', 'KeyN']) await P.keyboard.press(k); await P.keyboard.up('Control'); await sleep(100); return P.evaluate(() => window.__kd.filter((k) => k.ctrl && /^Key[WTN]$/.test(k.code))); };
+    const allPrev = (ks, n) => ks.length === n && ks.every((k) => k.prevented);
+    const waitPhase = (P, ph) => P.waitForFunction((x) => window.__bc.state().phase === x, ph, { timeout: 5000 }).catch(() => {});
+    const NEED = ['KeyW', 'KeyT', 'KeyN', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyC', 'KeyB', 'Digit1', 'Digit2', 'Space', 'Escape'];
+    // 잠그면 안 되는 키: Windows에서 수식 키를 잠그면 Chrome이 운영체제 단계로 가로채 Alt+Tab·Windows 키·Ctrl+Shift+Esc를 페이지가 가져가고, Tab을 잠그면 Alt+Tab의 Tab을 가져간다
+    const FREE = ['Tab', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight', 'ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight'];
+    const gs = [], bad = [], det = [];
+    const yn = (v) => (v ? '예' : '아니오');
+    try {
+      // ① 대전 시작: 전체 화면, 잠금 성공, 잠근 키, kbLocked
+      const g = await openGame(ctx, 'test=1&clock=manual&seed=11&fs=1', { init: [spy, ''] }); gs.push(g); const P = g.page;
+      await clickStart(P); await P.evaluate(() => window.__bc.step(10)); await sleep(300);
+      const s1 = await st(P);
+      const miss = NEED.filter((k) => !(s1.last?.keys || []).includes(k)), over = s1.last ? (s1.last.keys ? FREE.filter((k) => s1.last.keys.includes(k)) : ['모든 키']) : [];
+      if (!(s1.phase === 'playing' && s1.fs && s1.last?.ok === true && !miss.length && !over.length && s1.kb === true)) bad.push('①');
+      det.push(`① 시작: ${s1.phase}, 전체 화면 ${yn(s1.fs)}, 잠금 ${s1.locks}번(마지막 ${s1.last ? (s1.last.ok === true ? '성공' : s1.last.ok) : '없음'}${miss.length ? ', 빠진 키 ' + miss.join(' ') : ''}${over.length ? ', 잠그면 안 되는 키 ' + over.join(' ') : ''}), kbLocked ${s1.kb}`);
+      // ①' 플레이 중 Ctrl+W·Ctrl+T·Ctrl+N의 기본 동작을 막는다
+      const c1 = await ctrlWTN(P);
+      if (!allPrev(c1, 3)) bad.push("①'");
+      det.push(`①' 플레이 중 Ctrl+W·T·N: ${c1.length}개 중 막음 ${c1.filter((k) => k.prevented).length}`);
+      // ② 짧은 Esc는 일시정지(키 잠금 중에는 브라우저가 마우스 잠금을 풀지 않으므로 게임이 kbLocked 길로 스스로 멈춘다), 계속을 누르면 다시 잠금
+      await P.keyboard.press('Escape'); await P.evaluate(() => window.__bc.step(2)); await sleep(200);
+      const s2 = await st(P); if (s2.phase === 'paused') await resume(P);
+      const s3 = await st(P);
+      if (!(s2.phase === 'paused' && s3.phase === 'playing' && s3.fs && s3.kb === true)) bad.push('②');
+      det.push(`② Esc: ${s2.phase} → 계속: ${s3.phase}, 전체 화면 ${yn(s3.fs)}, kbLocked ${s3.kb}`);
+      // ⓑ Shift+Esc(달리며 멈춤): 일시정지하고 기본 동작을 막는다. 키 잠금 전체 화면에서 Shift+Esc는 Chrome 작업 관리자 단축키라, 페이지가 막지 않으면 작업 관리자가 뜬다
+      await P.evaluate(() => { window.__kd.length = 0; });
+      await P.keyboard.down('Shift'); await P.keyboard.press('Escape'); await P.keyboard.up('Shift'); await P.evaluate(() => window.__bc.step(2)); await sleep(200);
+      const sB = await st(P), kdB = await P.evaluate(() => window.__kd.find((k) => k.code === 'Escape') || null);
+      // ⓑ' 일시정지 화면에서도(전체 화면·키 잠금이 그대로다) Shift+Esc와 Ctrl+W·T·N의 기본 동작을 막는다. 달리던 손으로 Shift를 쥔 채 Esc를 또 누를 수 있다
+      let kdB2 = null, cB = [];
+      if (sB.phase === 'paused') {
+        await P.evaluate(() => { window.__kd.length = 0; });
+        await P.keyboard.down('Shift'); await P.keyboard.press('Escape'); await P.keyboard.up('Shift'); await sleep(100);
+        kdB2 = await P.evaluate(() => window.__kd.find((k) => k.code === 'Escape') || null);
+        cB = await ctrlWTN(P);
+        await resume(P);
+      }
+      if (!(sB.phase === 'paused' && kdB?.shift && kdB.prevented)) bad.push('ⓑ');
+      if (!(kdB2?.prevented && allPrev(cB, 3))) bad.push("ⓑ'");
+      det.push(`ⓑ Shift+Esc: ${sB.phase}, 기본 동작 ${kdB ? (kdB.prevented ? '막음' : '안 막음') : '사건 없음'} / ⓑ' 일시정지에서 Shift+Esc ${kdB2 ? (kdB2.prevented ? '막음' : '안 막음') : '사건 없음'}, Ctrl+W·T·N ${cB.length}개 중 막음 ${cB.filter((k) => k.prevented).length}`);
+      // ⓐ 쓰러진 동안(다시 서기 전 2.4초)의 짧은 Esc도 일시정지
+      await P.evaluate(() => { const g = window.__bc.game(); g.player.die(g.rng); g.deadAt = g.time; window.__bc.step(10); });
+      await P.keyboard.press('Escape'); await P.evaluate(() => window.__bc.step(2)); await sleep(200);
+      const sA = await st(P);
+      if (sA.phase === 'paused') { await resume(P); await P.evaluate(() => window.__bc.step(170)); }
+      const sA2 = await st(P);
+      if (!(sA.phase === 'paused' && sA.alive === false && sA2.phase === 'playing' && sA2.alive === true)) bad.push('ⓐ');
+      det.push(`ⓐ 쓰러진 동안 Esc: ${sA.phase}(살아 있음 ${yn(sA.alive)}) → 계속하고 2.8초 뒤 ${sA2.phase}, 살아 있음 ${yn(sA2.alive)}`);
+      // ⓓ 플레이 중 전체 화면이 풀리면(Esc 길게 누르기와 같은 길) 일시정지하고 kbLocked를 내린다. 계속을 누르면 다시 전체 화면과 잠금
+      await P.evaluate(() => document.exitFullscreen()); await waitPhase(P, 'paused'); await sleep(200);
+      const sD = await st(P); if (sD.phase === 'paused') await resume(P);
+      const sE = await st(P);
+      if (!(sD.phase === 'paused' && !sD.fs && sD.kb === false && sE.phase === 'playing' && sE.fs && sE.kb === true && sE.locks > sD.locks && sE.last?.ok === true)) bad.push('ⓓ');
+      det.push(`ⓓ 전체 화면 풀림: ${sD.phase}, 전체 화면 ${yn(sD.fs)}, kbLocked ${sD.kb} → 계속: ${sE.phase}, 전체 화면 ${yn(sE.fs)}, kbLocked ${sE.kb}, 잠금 ${sD.locks} → ${sE.locks}번`);
+      // ③ 처음부터(메뉴로): 전체 화면을 나오고 잠금을 푼다
+      await P.evaluate(() => window.__bc.game().pause()); await sleep(100); await P.click('#btn-quit');
+      await P.waitForFunction(() => !document.fullscreenElement, null, { timeout: 5000 }).catch(() => {}); await sleep(100);
+      const s4 = await st(P);
+      if (!(s4.phase === 'menu' && !s4.fs && s4.unlocks > 0 && s4.kb === false)) bad.push('③');
+      det.push(`③ 처음부터: ${s4.phase}, 전체 화면 ${yn(s4.fs)}, 풀기 ${s4.unlocks}번, kbLocked ${s4.kb}`);
+      // ④ 설정에서 전체 화면을 끈다(저장되므로 같은 문맥의 다음 페이지에도 남는다. 이 문맥은 이 검사만 쓴다)
+      const g5 = await openGame(ctx, 'test=1&clock=manual&seed=11&fs=1', { init: [spy, ''] }); gs.push(g5); const P5 = g5.page;
+      await P5.click('#btn-settings'); const hasSet = await P5.$('#set-fullscreen');
+      if (hasSet) await P5.selectOption('#set-fullscreen', 'off');
+      await P5.click('#btn-settings-back'); await clickStart(P5); await P5.evaluate(() => window.__bc.step(4)); await sleep(300);
+      const s5 = await st(P5);
+      if (hasSet) { await P5.evaluate(() => window.__bc.game().pause()); await P5.click('#btn-settings2'); await P5.selectOption('#set-fullscreen', 'on'); await P5.click('#btn-settings-back'); }
+      if (!(hasSet && s5.phase === 'playing' && !s5.fs && s5.locks === 0 && s5.kb === false)) bad.push('④');
+      det.push(`④ 설정 끔: ${hasSet ? `${s5.phase}, 전체 화면 ${yn(s5.fs)}, 잠금 ${s5.locks}번, kbLocked ${s5.kb}` : '설정 항목(#set-fullscreen) 없음'}`);
+      // ⑤ keyboard.lock이 없는 브라우저: 전체 화면으로 가지 않고, 설정 항목은 꺼져 있고 그 까닭을 적는다
+      const g6 = await openGame(ctx, 'test=1&clock=manual&seed=11&fs=1', { init: [spy, 'nokb'] }); gs.push(g6); const P6 = g6.page;
+      await clickStart(P6); await P6.evaluate(() => window.__bc.step(4)); await sleep(300);
+      const s6 = await st(P6);
+      if (!(s6.phase === 'playing' && !s6.fs && s6.kb === false && s6.setOff && s6.fsNote)) bad.push('⑤');
+      det.push(`⑤ 잠금 없는 브라우저: ${s6.phase}, 전체 화면 ${yn(s6.fs)}, kbLocked ${s6.kb}, 설정 항목 ${s6.setOff ? '꺼짐' : '켜짐'}, 안내 ${s6.fsNote ? '있음' : '없음'}`);
+      // ⑥ lock()이 거절되어도(틀 안에 넣은 페이지 따위) 전체 화면은 간다(Chrome은 전체 화면만으로도 Ctrl+W를 페이지에 준다). kbLocked는 내린다
+      const g7 = await openGame(ctx, 'test=1&clock=manual&seed=11&fs=1', { init: [spy, 'lockfail'] }); gs.push(g7); const P7 = g7.page;
+      await clickStart(P7); await P7.evaluate(() => window.__bc.step(4)); await sleep(300);
+      const s7 = await st(P7);
+      if (!(s7.phase === 'playing' && s7.fs && s7.kb === false && s7.locks > 0)) bad.push('⑥');
+      det.push(`⑥ 잠금 거절: ${s7.phase}, 전체 화면 ${yn(s7.fs)}, kbLocked ${s7.kb}`);
+      // ⑦ 전체 화면이 거절되면(정책 따위) 창 모드로 하고, 일시정지 화면에 Ctrl+W가 막히지 않는다고 적는다
+      const g8 = await openGame(ctx, 'test=1&clock=manual&seed=11&fs=1', { init: [spy, 'fsfail'] }); gs.push(g8); const P8 = g8.page;
+      await clickStart(P8); await P8.evaluate(() => window.__bc.step(4)); await sleep(300);
+      await P8.evaluate(() => window.__bc.game().pause()); await sleep(100);
+      const s8 = await st(P8);
+      if (!(s8.phase === 'paused' && !s8.fs && s8.kb === false && /Ctrl\+W/.test(s8.note))) bad.push('⑦');
+      det.push(`⑦ 전체 화면 거절: ${s8.phase}, 전체 화면 ${yn(s8.fs)}, kbLocked ${s8.kb}, 일시정지 안내 '${s8.note.slice(0, 40)}'`);
+      // ⑦' 그 안내('계속을 누르면 다시 시도')가 맞지 않게 되면 지운다: 설정에서 전체 화면을 끄면 설정 안내와 일시정지 안내에서, '처음부터'로 메뉴에 가면 메뉴와 설정에서
+      const notes = (P) => P.evaluate(() => ({ fs: document.getElementById('fs-note')?.textContent || '', pause: document.querySelector('#pause .lock-note')?.textContent || '', menu: document.querySelector('#menu .lock-note')?.textContent || '' }));
+      await P8.click('#btn-settings2'); await P8.selectOption('#set-fullscreen', 'off'); await sleep(100);
+      const n1 = await notes(P8); await P8.click('#btn-settings-back'); await sleep(100); const n1b = await notes(P8);
+      await P8.click('#btn-settings2'); await P8.selectOption('#set-fullscreen', 'on'); await P8.click('#btn-settings-back');
+      await resume(P8); await P8.evaluate(() => window.__bc.game().pause()); await sleep(100);
+      const n2a = await notes(P8);
+      await P8.click('#btn-quit'); await sleep(200); const n2 = await notes(P8);
+      await P8.click('#btn-settings'); await sleep(100); const n2s = await notes(P8); await P8.click('#btn-settings-back');
+      if (!(!n1.fs && !n1b.pause && /Ctrl\+W/.test(n2a.pause) && !n2.menu && !n2s.fs)) bad.push("⑦'");
+      det.push(`⑦' 설정에서 끔: 설정 안내 '${n1.fs.slice(0, 20)}', 일시정지 안내 '${n1b.pause.slice(0, 20)}' / 다시 켜고 계속·일시정지: '${n2a.pause.slice(0, 20)}' → 처음부터: 메뉴 안내 '${n2.menu.slice(0, 20)}', 설정 안내 '${n2s.fs.slice(0, 20)}'`);
+      rec('(키3) 플레이 중에는 전체 화면과 키 잠금으로 Ctrl+W를 페이지가 받는다(시작·계속에서 전체 화면 + keyboard.lock(W·T·N·Esc·게임 키, 수식 키와 Tab은 빼고), 짧은 Esc·Shift+Esc·쓰러진 동안의 Esc는 일시정지, 전체 화면이 풀리면 일시정지하고 계속에서 다시 건다, 메뉴로 가면 푼다, 설정에서 끄면 하지 않는다, 잠금이 없거나 거절되면 알맞게 물러선다)', bad.length === 0,
+        (bad.length ? `실패 ${bad.join(' ')} / ` : '') + det.join(' / '));
+    } finally { for (const g of gs) { extraErrors.push(...g.errors); extraExternal.push(...g.external); } await ctx.close(); }
+  }
+  if (process.env.CHECK_ONLY === 'lock') { await lockChecks(); return; }
   if (process.env.CHECK_ONLY === 'close') { await closeChecks(); return; }
   // 2-13a. 사격 연습장, 소총 세 종, B키 무기 고르기(2026-12-05 사용자 지시 '연습모드용으로 사격 훈련장', 'AK47, FN-SCAR 두 종류 리서치해서 추가', '총기 변경은 발로란트의 B단축키').
   //  게임 안 이름은 SPEC에 따라 새로 지었다(R47 = AKM 계열, H17 = SCAR-H 계열, docs/rifle-research.md)

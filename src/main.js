@@ -74,7 +74,8 @@ class Input {
 // ---------------- 설정 ----------------
 // optic: 소총 조준기. 'scope'(4배 조준경) 또는 'iron'(조준경을 빼고 가늠자·가늠쇠). 주소의 optic=…이 저장한 값보다 앞선다
 // vol: 전체 소리 크기 0~1(2026-11-29 외부 피드백, SPEC 설정 목록). 기본 1은 이전 소리와 같다
-const DEFAULTS = { sens: 1.0, shake: 1.0, blur: 1.0, quality: 'high', optic: 'scope', vol: 1.0, primary: 'carbine' };
+// fullscreen: 플레이 중 전체 화면과 키 잠금(2026-12-07, Ctrl+W 막기). 끄면 창 모드에서 하고, Ctrl+W에는 나가기 확인만 뜬다
+const DEFAULTS = { sens: 1.0, shake: 1.0, blur: 1.0, quality: 'high', optic: 'scope', vol: 1.0, primary: 'carbine', fullscreen: true };
 function loadSettings() {
   let s = { ...DEFAULTS };
   try { const j = JSON.parse(localStorage.getItem('bc-settings') || '{}'); s = { ...s, ...j }; } catch (e) {}
@@ -82,6 +83,7 @@ function loadSettings() {
   if (Q.get('optic')) s.optic = Q.get('optic');
   s.optic = s.optic === 'iron' ? 'iron' : 'scope';
   s.vol = Number.isFinite(+s.vol) ? Math.min(1, Math.max(0, +s.vol)) : 1;
+  s.fullscreen = s.fullscreen !== false;
   // 고른 주무기(무기 창). 시험 진입 경로는 저장된 값을 읽지 않는다(한 브라우저에서 도는 검사끼리 고른 총이 넘어가지 않게). ?primary=akm으로 고른다
   s.primary = TEST ? (RIFLES[Q.get('primary')] ? Q.get('primary') : 'carbine') : RIFLES[s.primary] ? s.primary : 'carbine';
   return s;
@@ -89,6 +91,11 @@ function loadSettings() {
 function hasSavedSettings() { try { return !!localStorage.getItem('bc-settings'); } catch (e) { return false; } }
 function saveSettings(s) { try { localStorage.setItem('bc-settings', JSON.stringify(s)); } catch (e) {} }
 const SCALE = { high: 1.0, medium: 0.8, low: 0.62 };
+// 키 잠금(enterFullscreen): 지원하는 브라우저의 navigator.keyboard, 잠글 키(게임 키 + Ctrl과 함께 탭·창을 여닫는 W·T·N + Esc).
+//  Ctrl·Shift·Alt·Windows 키는 잠그지 않는다. Windows에서 이 키를 잠그면 Chrome이 운영체제 단계의 키 가로채기를 걸어 Alt+Tab·Windows 키·Ctrl+Shift+Esc까지 페이지가 가져간다.
+//  Ctrl+W를 잡는 데는 W만 잠그면 된다(잠근 키는 어떤 수식 키와 눌러도 페이지로 온다). Tab도 잠그지 않는다(Alt+Tab)
+const KB = () => (navigator.keyboard && typeof navigator.keyboard.lock === 'function') ? navigator.keyboard : null;
+const LOCK_KEYS = [...new Set([...CONTROLS.flatMap((c) => c.input).filter((k) => !k.startsWith('mouse:') && !/^(Control|Shift|Alt|Meta)/.test(k) && k !== 'Tab'), 'KeyW', 'KeyT', 'KeyN', 'Escape'])];
 // 가늠자 고리의 흐림 배율(렌즈 앞 흐림 계수 0.0035에 곱한다)
 const NEAR_K = 0.55;
 
@@ -357,12 +364,17 @@ class Game {
       $('set-quality').value = S.quality;
       $('set-optic').value = S.optic;
       $('set-vol').value = S.vol; $('val-vol').textContent = Math.round(S.vol * 100) + '%';
+      $('set-fullscreen').value = S.fullscreen && KB() ? 'on' : 'off'; $('set-fullscreen').disabled = !KB();
+      $('fs-note').textContent = KB() ? (this.fsNote || '') : '이 브라우저에서는 전체 화면 키 잠금을 쓰지 않아 Ctrl+W를 막지 않습니다. 플레이 중 탭을 닫으려 하면 확인을 묻습니다.';
     };
+    this.syncSettings = sync;
     sync();
     $('set-sens').oninput = (e) => { S.sens = +e.target.value; sync(); saveSettings(S); };
     $('set-shake').oninput = (e) => { S.shake = +e.target.value; sync(); saveSettings(S); };
     $('set-blur').oninput = (e) => { S.blur = +e.target.value; sync(); saveSettings(S); };
     $('set-vol').oninput = (e) => { S.vol = +e.target.value; sync(); saveSettings(S); this.sound?.setVolume(S.vol); };
+    // 전체 화면: 끄면 바로 나온다(일시정지 중 설정). 켜면 다음 '계속'이나 시작에서 들어간다
+    $('set-fullscreen').onchange = (e) => { S.fullscreen = e.target.value === 'on'; sync(); saveSettings(S); if (!S.fullscreen) this.leaveFullscreen(); };
     // 조준기는 바로 바뀐다(형상은 불러올 때 둘 다 만들어 두었다)
     $('set-optic').onchange = (e) => { S.optic = e.target.value === 'iron' ? 'iron' : 'scope'; sync(); saveSettings(S); this.vm?.setOptic(S.optic); };
     // 품질은 불러올 때 한 번 정한다. 형상의 양(닳은 모서리, 나무, 낙엽)은 레벨을 만들 때 정해져서, 메뉴에서 빛과 해상도만 바꾸면
@@ -403,12 +415,26 @@ class Game {
     // 탭 닫힘 막기(2026-12-06 사용자 지시 'ctrl + w 누르면 창 종료되는 단축키 때문에 키보드 조작할때 불편해 이거 막는거 필요'). Ctrl은 천천히 걷기라
     //  W를 누른 채 Ctrl을 누르면 W의 자동 반복이 Ctrl+W가 된다. Chrome은 Ctrl+W·Ctrl+T·Ctrl+N을 페이지가 막지 못하게 두므로, 대전·연습 중(플레이와 일시정지)에
     //  탭을 닫거나 새로 고치려 하면 나가기 확인을 띄운다. 품질을 바꿔 스스로 다시 불러올 때(leaving)와 그래픽 장치를 잃었을 때는 묻지 않는다.
-    //  막을 수 있는 Ctrl 조합(Ctrl+R 새로 고침, Ctrl+S 저장, Ctrl+D 북마크 따위)은 플레이 중 게임 키와 겹치면 기본 동작을 막는다(검사 (키1)(키2))
-    const GAME_KEYS = new Set(CONTROLS.flatMap((c) => c.input).filter((k) => !k.startsWith('mouse:')));
-    addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && this.phase === 'playing' && GAME_KEYS.has(e.code)) e.preventDefault(); });
+    //  막을 수 있는 Ctrl 조합(Ctrl+R 새로 고침, Ctrl+S 저장, Ctrl+D 북마크 따위)은 플레이 중 게임 키와 겹치면 기본 동작을 막는다(검사 (키1)(키2)).
+    //  2026-12-07(사용자 '아직도 크롬창기준으로 창 닫힘 알림문구가 보여'): 나가기 확인은 창 모드와 키 잠금이 없는 브라우저의 마지막 그물로 남기고,
+    //  Chrome·Edge에서는 플레이를 전체 화면과 키 잠금으로 해서 Ctrl+W가 아예 페이지로 오게 한다(enterFullscreen, 검사 (키3))
+    //  막는 키는 잠그는 키(LOCK_KEYS: 게임 키 + W·T·N·Esc)와 같다. 전체 화면에서 잠근 Ctrl+T·Ctrl+N도 페이지로 오므로 같이 막는다
+    const GUARD_KEYS = new Set(LOCK_KEYS);
+    //  Esc는 수식 키와 상관없이 플레이 중과 키 잠금 중에 기본 동작을 막는다. 키 잠금 전체 화면에서 Shift+Esc(달리며 멈춤)는 Chrome 작업 관리자 단축키라, 막지 않으면 작업 관리자 창이 뜬다(검사 (키3) ⓑ)
+    addEventListener('keydown', (e) => {
+      //  키 잠금 중에는 일시정지 화면에서도 막는다(전체 화면과 잠금이 그대로라 Ctrl+T·Ctrl+N이 페이지로 온다. 2차 검토, 검사 (키3) ⓑ')
+      if ((e.ctrlKey || e.metaKey) && (this.phase === 'playing' || this.kbLocked) && GUARD_KEYS.has(e.code)) e.preventDefault();
+      if (e.code === 'Escape' && (this.kbLocked || this.phase === 'playing')) e.preventDefault();
+    });
     addEventListener('beforeunload', (e) => { if ((this.phase === 'playing' || this.phase === 'paused') && !this.leaving && !this.contextLost) { e.preventDefault(); e.returnValue = ''; } });
+    // 전체 화면을 사용자가 나오면(Esc를 길게 누름, F11) 키 잠금도 풀린다. 플레이 중이면 일시정지한다(나가기 전과 같은 화면으로 돌아오게)
+    document.addEventListener('fullscreenchange', () => {
+      if (document.fullscreenElement) return;
+      this.kbLocked = false;
+      if (this.phase === 'playing' && !this.buyOpen) { if (!TEST) document.exitPointerLock?.(); this.pause(); }
+    });
     $('btn-resume').onclick = () => this.startPlay(true);
-    $('btn-quit').onclick = () => { this.reset(); this.phase = 'menu'; show('menu'); };
+    $('btn-quit').onclick = () => { this.leaveFullscreen(); this.reset(); this.phase = 'menu'; show('menu'); };
     $('btn-restart').onclick = () => { this.reset(); this.startPlay(); };
     this.show = show;
     document.addEventListener('pointerlockchange', () => {
@@ -428,6 +454,7 @@ class Game {
           ? 'Esc로 빠져나온 직후에는 브라우저가 잠시 마우스 잠금을 막습니다. 1초쯤 뒤에 다시 눌러 주세요.'
           : '마우스를 잠그지 못했습니다. 브라우저 창을 한 번 누른 뒤 다시 눌러 주세요.'); return; }
       }
+      await this.enterFullscreen();   // 마우스 잠금 다음이다: 전체 화면 요청은 클릭의 사용자 활성화를 써 버린다(거꾸로 하면 Chrome 158에서 마우스 잠금이 거절된다)
       this.setLockNote('');
       this.show(null);
       this.sound.setVolume(this.settings.vol);
@@ -468,6 +495,41 @@ class Game {
     if (relock && !TEST && this.phase === 'playing') this.lockPointer().then((r) => { if (!r.ok && this.phase === 'playing' && !this.buyOpen) this.pause(); });
   }
   setLockNote(text) { for (const el of document.querySelectorAll('.lock-note')) el.textContent = text; }
+  // 전체 화면과 키 잠금(2026-12-07 사용자 '그리고 ctrl + w키 누르면 아직도 크롬창기준으로 창 닫힘 알림문구가 보여').
+  //  창 모드의 Chrome은 Ctrl+W·Ctrl+T·Ctrl+N을 페이지에 주지 않는다(탭을 닫는 단축키는 페이지가 막을 수 없다). 페이지가 연 전체 화면에서 navigator.keyboard.lock(키 목록)을 걸면
+  //  목록의 키가 든 조합이 브라우저를 거치지 않고 페이지로 와서, 위의 keydown이 기본 동작을 막는다. 잠그는 키는 게임 키와 W·T·N(Ctrl+W 탭 닫기, Ctrl+T 새 탭, Ctrl+N 새 창)과 Esc다.
+  //  Esc를 잠그면 짧게 누른 Esc는 페이지로 와서 일시정지가 되고(update), 전체 화면은 Esc를 1.5초쯤 길게 눌러야 나온다(Chrome이 들어갈 때 안내한다). 수식 키와 Tab은 잠그지 않는다(LOCK_KEYS).
+  //  Esc를 잠그면 짧은 Esc는 마우스 잠금도 풀지 않으므로 게임이 스스로 푼다. 게임이 푼 잠금은 클릭 없이, 기다림 없이 다시 걸린다(브라우저가 푼 잠금은 1.25초 막힌다).
+  //  시작·계속 버튼의 클릭 안에서 마우스 잠금 → 키 잠금 → 전체 화면 순서로 요청한다. 키 잠금은 사용자 활성화가 필요 없고 file://에서도 된다(Chrome 158, out/dev/ctrlw/probe.mjs).
+  //  Chrome은 잠금 요청을 기억했다가 전체 화면에 들어갈 때마다 다시 건다. 그래서 메뉴로 나갈 때 unlock한다.
+  //  조사와 근거(Chromium 소스, 명세): out/dev/ctrlw/research-raw.txt. 실제 Ctrl+W와 Esc 길게 누르기는 브라우저 단축키 층이라 자동 검사로 잴 수 없다(CDP 키 사건은 그 층을 건너뛴다).
+  //  설정에서 끌 수 있고, navigator.keyboard가 없는 브라우저(Firefox·Safari)는 전체 화면으로 가지 않는다. 그 브라우저들의 requestFullscreen({ keyboardLock: 'browser' })
+  //  (Firefox 151, Safari 26.4)는 아직 쓰지 않는다(BACKLOG.md). 거절되면 창 모드로 계속한다.
+  //  시험 진입 경로(test=1)는 fs=1일 때만 이 길을 탄다(검사 (키3))
+  //  키 잠금과 전체 화면은 따로 시도한다(검토 2026-12-07). 잠금이 거절돼도(틀 안에 넣은 페이지 따위) 전체 화면만으로 Chrome은 Ctrl+W를 페이지에 준다(위 keydown이 막는다).
+  //  전체 화면이 거절되면(정책 따위) 창 모드로 하고, 일시정지 화면과 설정에 그 사실을 적는다(fsNote, 검사 (키3) ⑥⑦). kbLocked는 둘 다 됐을 때만 올린다
+  async enterFullscreen() {
+    const kb = KB();
+    this.fsNote = '';
+    if (!kb || !this.settings.fullscreen || (TEST && !Q.has('fs'))) { this.kbLocked = false; this.syncSettings?.(); return; }
+    let locked = false;
+    try { await kb.lock(LOCK_KEYS); locked = true; } catch (e) {}
+    try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
+    const fs = !!document.fullscreenElement;
+    if (!fs) {
+      if (locked) { try { kb.unlock(); } catch (e) {} }
+      this.fsNote = '전체 화면으로 가지 못해 창 모드로 합니다. 이 상태에서는 Ctrl+W를 막지 못해, 탭을 닫으려 하면 나가기 확인이 뜹니다. 계속을 누르면 전체 화면을 다시 시도합니다.';
+    }
+    this.kbLocked = locked && fs;
+    this.syncSettings?.();
+  }
+  //  전체 화면을 그만두면(메뉴로, 설정에서 끔) '계속을 누르면 다시 시도' 안내도 맞지 않으므로 지운다(2차 검토, 검사 (키3) ⑦')
+  leaveFullscreen() {
+    try { KB()?.unlock(); } catch (e) {}
+    this.kbLocked = false;
+    this.fsNote = ''; this.setLockNote(''); this.syncSettings?.();
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  }
   // 포인터 잠금 요청: 결과를 pointerlockchange·pointerlockerror 사건으로 판정한다(promise를 돌려주지 않는 브라우저도 있다).
   // unadjustedMovement를 지원하지 않으면(NotSupportedError) 옵션 없이 다시 요청한다. 1.2초 안에 사건이 없으면 그때의 상태로 판정한다
   lockPointer() {
@@ -492,7 +554,7 @@ class Game {
     this.phase = 'playing';
     this.input.down.clear(); this.input.lmb = this.input.rmb = false;
   }
-  pause() { if (this.phase !== 'playing') return; this.phase = 'paused'; this.updateReports(); this.show('pause'); this.sound.ctx?.suspend(); }
+  pause() { if (this.phase !== 'playing') return; this.phase = 'paused'; this.setLockNote(this.fsNote || ''); this.updateReports(); this.show('pause'); this.sound.ctx?.suspend(); }
   // 플레이 기록(4단계 ④): 일시정지·종료·오류 화면에서 보이고 복사할 수 있다. 아무 데도 보내지 않는다
   reportInfo(error = null) {
     const sc = SCALE[this.settings.quality] || 1;
@@ -696,11 +758,13 @@ class Game {
     this.playTime += dt;
     if (TOUR) this.tourDrive(dt);
     // 입력 → 무기
+    const closedKey = this.buyClosedKey; this.buyClosedKey = null;
+    // 시험 경로와 키 잠금 중(Esc가 브라우저를 거치지 않고 페이지로 온다)에는 Esc로 직접 일시정지하고 마우스 잠금을 푼다. 그 밖에는 브라우저가 마우스 잠금을 풀고 pointerlockchange가 일시정지한다.
+    //  쓰러져 있는 동안(다시 서기 전 2.4초)에도 멈춘다(검사 (키3) ⓐ). 시험 경로도 fs=1이면 실제와 같이 kbLocked일 때만 이 길을 탄다(검사 (키3) ②)
+    if (inp.pressed('Escape') && ((TEST && !Q.has('fs')) || this.kbLocked) && closedKey !== 'Escape' && !this.buyOpen && this.phase === 'playing') { if (!TEST) document.exitPointerLock?.(); this.pause(); }
     if (p.alive) {
-      const closedKey = this.buyClosedKey; this.buyClosedKey = null;
       if (inp.pressed('KeyB') && closedKey !== 'KeyB') this.openBuy();
       if (this.buyOpen && !this.canBuy()) this.closeBuy();
-      if (inp.pressed('Escape') && TEST && closedKey !== 'Escape' && !this.buyOpen) this.pause();
       if (inp.pressed('KeyR')) vm.startReload();
       if (!this.buyOpen) {
         if (inp.pressed('Digit1')) vm.requestSwitch('rifle');
@@ -770,7 +834,7 @@ class Game {
     if (this.mode !== 'practice' && this.wonAt == null && this.bots.every(b => !b.alive)) this.wonAt = this.time;
     if (this.wonAt != null && this.time - this.wonAt > 2.8 && VIEW === null && !TOUR) this.win();
     // 소리 갱신
-    this.sound.update(dt, { zone: this.level.zoneAt(p.pos.x, p.pos.z), yawVel: p.yawVel, speed: Math.hypot(p.vel.x, p.vel.z), exertion: p.exertion });
+    this.sound.update(dt, { zone: this.level.zoneAt(p.pos.x, p.pos.z), yawVel: p.yawVel, speed: Math.hypot(p.vel.x, p.vel.z), exertion: p.exertion, wounded: p.wound > 0 });
   }
 
   handleEvents() {
@@ -1025,7 +1089,7 @@ class Game {
         if (!p) return { phase: g.phase };
         const d = vm.dirWorld;
         return {
-          phase: g.phase, kills: g.bots.filter(b => !b.alive).length,
+          phase: g.phase, kbLocked: !!g.kbLocked, kills: g.bots.filter(b => !b.alive).length,
           player: { x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.bodyYaw, pitch: p.camPitch, gunYaw: Math.atan2(-d.x, -d.z), gunPitch: Math.asin(Math.max(-1, Math.min(1, d.y))), hp: p.hp, alive: p.alive, weapon: vm.current, ammo: vm.ammo, reloading: !!vm.reload, crouch: p.crouch, aimYaw: p.aimYaw, aimPitch: p.aimPitch, alert: vm.alert, threat: !!g.threat,
             speed: Math.hypot(p.vel.x, p.vel.z), vy: p.vel.y, onGround: p.onGround, sprinting: p.sprinting, ads: vm.ads, parkour: p.pk ? p.pk.plan.kind : null,
             // 검사용: 카메라 높이, 총구와 왼손의 화면 위치(투영 좌표 -1~1, 어안 왜곡 전), 왼손이 짚은 자리

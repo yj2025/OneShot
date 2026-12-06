@@ -129,7 +129,7 @@ export const GUNS = {
     bolt: { lo: 2000, hi: 9500, n: 16, eta: 0.014, tilt: 0, fixed: [[2300, 0.012, 2.4], [3600, 0.012, 2.2], [5400, 0.013, 1.8], [7600, 0.015, 1.2]] },
     coil: null, ftc: 0.00008,
     out: { click: 0.15, dur: 0.07, rate: 2400, grit: 1.8 }, pouch: { dur: 0.26, velcro: 0, lo: 1200, hi: 8000 },
-    enter: { tick: 0.35, dur: 0.05, rate: 2600, grit: 1.8 }, seat: { tc: 0.0001, stop: 0.35, palm: 0.35, rattle: 0 },
+    enter: { tick: 0.35, dur: 0.05, rate: 2600, grit: 1.8 }, seat: { tc: 0.0001, stop: 1, palm: 0.35, rattle: 0 },   // stop: 손바닥에 밀린 탄창이 끝에 닿는 두 번째 딸깍. 걸쇠 딸깍만큼 세다(0.35에서 올림, 검사 (재7))
     pull: null, slam: { travel: 0.02, strip: 0.2, ticks: [0.35], rattle: 0, handle: 0, coil: 0, dense: 0.4 },
   },
 };

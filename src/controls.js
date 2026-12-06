@@ -10,14 +10,14 @@ export const CONTROLS = [
   { id: 'ads', input: ['mouse:right'], key: '우클릭', text: '누르고 있는 동안 견착 조준. 소총은 4배 조준경을 들여다본다(설정에서 조준경을 빼면 가늠자 구멍과 가늠쇠)' },
   { id: 'reload', input: ['KeyR'], key: 'R', text: '재장전' },
   { id: 'sprint', input: ['ShiftLeft', 'ShiftRight'], key: 'Shift', text: '앞으로 가며 누르고 있으면 달리기' },
-  { id: 'slow', input: ['ControlLeft', 'ControlRight'], key: 'Ctrl', text: '천천히 걷기 켜기 / 끄기(누를 때마다 바뀐다). 걷기보다 느리고 발소리가 작아 봇이 가까이에서만 듣는다. 달리면 꺼진다. 눌렀다 바로 뗀다. 대전·연습 중에 Ctrl+W 따위로 탭을 닫으려 하면 나가기 확인이 뜬다(취소하면 이어서 한다)' },
+  { id: 'slow', input: ['ControlLeft', 'ControlRight'], key: 'Ctrl', text: '천천히 걷기 켜기 / 끄기(누를 때마다 바뀐다). 걷기보다 느리고 발소리가 작아 봇이 가까이에서만 듣는다. 달리면 꺼진다. 눌렀다 바로 뗀다. 플레이는 전체 화면에서 하고, 그동안 Ctrl+W·Ctrl+T·Ctrl+N은 탭을 닫거나 열지 않는다(Chrome·Edge 같은 Chromium 계열. 설정에서 전체 화면을 끄거나, 전체 화면으로 가지 못했거나, 다른 브라우저에서는 탭을 닫으려 할 때 나가기 확인이 뜬다)' },
   { id: 'crouch', input: ['KeyC'], key: 'C', text: '앉기 / 일어서기(누를 때마다 바뀐다)' },
   { id: 'jump', input: ['Space'], key: 'Space', text: '점프. 길게 누를수록 높이 뛴다' },
   { id: 'parkour', input: ['Space'], key: 'Space 두 번', text: '앞의 낮은 벽은 짚고 넘고, 창문과 높은 담은 올라 넘고, 상자와 하역장은 올라선다(0.35초 안에 두 번)' },
   { id: 'weapon', input: ['Digit1', 'Digit2'], key: '1 / 2', text: '소총 / 권총' },
   { id: 'wheel', input: ['mouse:wheel'], key: '마우스 휠', text: '다른 무기로 바꾸기' },
   { id: 'buy', input: ['KeyB'], key: 'B', text: '무기 창 열기 / 닫기. 주무기를 C5 카빈, R47 소총, H17 전투소총 가운데서 고른다. 사격 연습에서는 언제나, 대전에서는 출발 자리에서 첫 발을 쏘기 전까지만 열린다' },
-  { id: 'pause', input: ['Escape'], key: 'Esc', text: '일시정지(마우스 잠금이 풀린다)' },
+  { id: 'pause', input: ['Escape'], key: 'Esc', text: '일시정지(마우스 잠금이 풀린다). 길게 누르면 전체 화면을 나온다' },
 ];
 
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));

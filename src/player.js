@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { noise1 } from './rng.js';
 import { planParkour, buildParkourPath } from './parkour.js';
+// 다친 몸·눌린 몸이 가만히 있을 때 숨 가쁨이 머무는 값(update). 소리 측정(audio.js offlineStats)도 이것으로 '가장 약한 한 발'의 숨을 잰다
+export const restExertion = (wound, press = 0) => 0.1 + wound * 1.1 + press * 0.4;
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -245,7 +247,7 @@ export class Player {
     this.runMix = (this.runMix || 0) + ((this.sprinting ? 1 : 0) - (this.runMix || 0)) * (1 - Math.exp(-dt * 5));
     // 다친 몸과 눌린 몸은 숨이 가쁜 채로 남는다(다침은 회복하지 않고, 눌림은 초당 0.12씩 식는다)
     this.press = Math.max(0, this.press - dt * 0.12);
-    const rest = 0.1 + this.wound * 1.1 + this.press * 0.4, move = this.sprinting ? 1 : hs > 0.5 ? 0.3 : 0.1;
+    const rest = restExertion(this.wound, this.press), move = this.sprinting ? 1 : hs > 0.5 ? 0.3 : 0.1;
     // 다침과 눌림이 올린 숨은 빨리(초당 0.5) 차오른다. 다치지 않고 눌리지 않은 몸은 전과 같은 빠르기다(화면이 바뀌지 않게)
     const fast = rest > move && rest > this.exertion;
     this.exertion += (Math.max(move, rest) - this.exertion) * (1 - Math.exp(-dt * (this.sprinting ? 0.35 : fast ? 0.5 : 0.12)));

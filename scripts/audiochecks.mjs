@@ -105,6 +105,35 @@ export function audioChecks(stats, errors = []) {
       detail: (bad6.length ? `못 넘음 ${bad6.length}/${sl6.length}: ` : `모두 넘음 ${sl6.length}: `) + (bad6.length ? bad6 : sl6).map(({ k, part, s }) => `${RNAME[k]} ${part}${s.name.endsWith('_v1') ? "'" : ''} ${s.kurt}·${s.flat}`).join(', ') });
   }
 
+  // (재7) 재장전 소리가 거친 숨보다 크게 들린다(2026-12-06 사용자 '장전 소리 자체는 괜찮은 것 같은데 전체적인? 숨소리랑 같이 비교해보면 작다고 느껴져').
+  //  크기는 K-가중 순간 크기(audio.js loudness)로 잰다. 봉우리로는 재장전(−11 dBFS)이 거친 숨(−21 dBFS)보다 10 dB 크지만, 딸깍은 몇 ms라 0.5초 이어지는 숨보다 작게 들린다.
+  //  기준은 가장 큰 숨(게임에서 가장 가쁜 숨 1.8의 거친 들숨·날숨, 변종 셋 모두, 네 구역의 울림 모두 가운데 큰 쪽. 2026-12-07 검토: 변종 0과 숨 가쁨 1.0만 보면 게임이 내는 더 큰 숨을 놓쳤고, 2차 검토: 숨은 플레이어가 선 구역의 울림으로 가는데 실외만 쟀다)이다. 재장전 한 번(두 변종 중 작은 쪽)의 400 ms 크기는 그보다 6 dB 이상,
+  //  탄창 걸림과 노리쇠 닫힘 딸깍(울림 없이 게임 이득, 두 변종 모두)의 100 ms 크기는 그보다 2 dB 이상 커야 한다. 가슴의 마이크에서 손과 총은 30 cm 안이고
+  //  입은 그보다 멀며 옆을 향한다. 수는 정한 값이다(PROGRESS.md 2026-12-06 23:47)
+  const bh = stats.sounds.filter((s) => /^breathing_heavy(_out)?(_v\d)?(_(room|corridor|hall))?$/.test(s.name) && s.loud400 != null);
+  const rq = RELOADS.map((k) => [k, stats.sounds.find((s) => s.name === 'reload_' + k), stats.sounds.find((s) => s.name === 'reload_' + k + '_v1')]);
+  const clicks7 = shapes.filter((s) => /^shape_rl_\w+_(seat|slam)(_v1)?$/.test(s.name));
+  if (bh.length < 24 || rq.some(([, a, b]) => a?.loud400 == null || b?.loud400 == null) || clicks7.length !== 16 || clicks7.some((s) => s.loud100 == null)) {
+    checks.push({ name: '(재7) 재장전 소리가 거친 숨보다 크게 들린다', ok: false, detail: `잴 수 없음: 숨 ${bh.length}/24(들숨·날숨 × 변종 셋 × 구역 넷), 재장전 ${rq.filter(([, a, b]) => a?.loud400 != null && b?.loud400 != null).length}/4, 딸깍 ${clicks7.filter((s) => s.loud100 != null).length}/16` });
+  } else {
+    const r400 = Math.max(...bh.map((s) => s.loud400)), r100 = Math.max(...bh.map((s) => s.loud100));
+    const zoneOf = (s) => (s.name.match(/_(room|corridor|hall)$/) || [, '실외'])[1], z400 = zoneOf(bh.find((s) => s.loud400 === r400)), z100 = zoneOf(bh.find((s) => s.loud100 === r100));
+    const seq7 = rq.map(([k, a, b]) => ({ k, v: Math.min(a.loud400, b.loud400) })), bad7a = seq7.filter((x) => x.v < r400 + 6);
+    const cl7 = clicks7.map((s) => { const m = s.name.match(/^shape_rl_(\w+)_(seat|slam)(_v1)?$/); return { k: m[1], part: m[2], v1: !!m[3], v: s.loud100 }; }), bad7b = cl7.filter((x) => x.v < r100 + 2);
+    checks.push({ name: '(재7) 재장전 소리가 거친 숨보다 크게 들린다(K-가중 크기: 재장전 한 번 400 ms ≥ 거친 숨 + 6 dB, 탄창 걸림·노리쇠 닫힘 100 ms ≥ 거친 숨 + 2 dB)', ok: !bad7a.length && !bad7b.length,
+      detail: `거친 숨 400 ms ${r400}(${z400}), 100 ms ${r100}(${z100}) LUFS / 재장전 400 ms ${seq7.map((x) => `${RNAME[x.k]} ${x.v}`).join(', ')}` +
+        ` / 딸깍 100 ms ${cl7.map((x) => `${RNAME[x.k]} ${x.part}${x.v1 ? "'" : ''} ${x.v}`).join(', ')}` + (bad7a.length || bad7b.length ? ` / 못 넘음: ${[...bad7a.map((x) => RNAME[x.k] + ' 재장전'), ...bad7b.map((x) => `${RNAME[x.k]} ${x.part}${x.v1 ? "'" : ''}`)].join(', ')}` : '') });
+  }
+
+  // (숨1) 숨이 가쁠수록 숨소리가 커진다(2026-12-07 검토: 거친 숨을 낮추며 한 발 맞은 몸의 숨이 걷는 숨과 거의 같아졌다. 몸 상태는 숨소리로만 드러난다, PLAN.md).
+  //  들숨·날숨과 변종 셋의 400 ms 크기 평균으로, 한 발 맞음 ≥ 걷기(0.3, 보통 숨) + 2 dB, 달리기(1.0) ≥ 한 발 맞음 + 0.5 dB. 한 발 맞음은 가장 약한 한 발(봇 피해의 바닥)로 다친 몸이 가만히 있을 때의 숨 가쁨이다(2차 검토: 평균 피해 0.54만 재서 0.496에 머무는 몸이 보통 숨으로 돌아가는 것을 놓쳤다)
+  {
+    const lvl = (lv) => { const xs = stats.sounds.filter((s) => s.name.startsWith(`breath_lvl_${lv}_`) && s.loud400 != null).map((s) => 10 ** (s.loud400 / 10)); return xs.length ? +(10 * Math.log10(xs.reduce((a, b) => a + b, 0) / xs.length)).toFixed(1) : null; };
+    const [w, h, f] = ['walk', 'hit', 'full'].map(lvl);
+    checks.push({ name: '(숨1) 숨이 가쁠수록 숨소리가 커진다(400 ms 크기: 가장 약한 한 발 맞음 ≥ 걷기 + 2 dB, 달리기 ≥ 한 발 맞음 + 0.5 dB)', ok: w != null && h != null && f != null && h >= w + 2 && f >= h + 0.5,
+      detail: w == null || h == null || f == null ? '잴 수 없음(breath_lvl_* 없음)' : `걷기(0.3) ${w}, 가장 약한 한 발 맞음 ${h}, 달리기(1.0) ${f} LUFS / 차이 ${(h - w).toFixed(1)}, ${(f - h).toFixed(1)} dB` });
+  }
+
   const clipped = stats.sounds.filter(s => s.clipped).map(s => s.name);
   checks.push({ name: '최종 출력 클리핑(0 dBFS 초과) 없음', ok: clipped.length === 0, detail: clipped.join(', ') || '없음' });
   checks.push({ name: '콘솔 오류 없음', ok: errors.length === 0, detail: errors.join(' | ') });
