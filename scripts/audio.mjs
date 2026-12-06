@@ -13,7 +13,7 @@ await L.browser.close();
 const checks = audioChecks(stats, errors);
 
 ensureDir(OUT);
-fs.writeFileSync(path.join(OUT, 'audio.json'), JSON.stringify({ sampleRate: stats.sampleRate, bands: stats.bands, sounds: stats.sounds, checks, measuredAt: new Date().toISOString() }, null, 2));
+fs.writeFileSync(path.join(OUT, 'audio.json'), JSON.stringify({ sampleRate: stats.sampleRate, bands: stats.bands, sounds: stats.sounds, pathCheck: stats.pathCheck, checks, measuredAt: new Date().toISOString() }, null, 2));
 for (const s of stats.sounds) console.log(`  ${s.name.padEnd(24)} ${String(s.durationMs).padStart(5)} ms  peak ${s.peakDb} dB  rms ${s.rmsDb} dB  tail ${s.tailMs} ms  centroid ${s.centroidHz} Hz${s.clipped ? '  CLIP' : ''}`);
 for (const c of checks) console.log(`${c.ok ? 'PASS' : 'FAIL'}  ${c.name} — ${c.detail}`);
 process.exit(checks.every(c => c.ok) ? 0 : 1);

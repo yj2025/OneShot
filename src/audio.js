@@ -2,7 +2,7 @@
 import { mulberry32 } from './rng.js';
 import { GUNS, RL_RECIPES } from './foley.js';
 import { DIFF } from './difficulty.js';
-import { restExertion } from './player.js';
+import { restExertion, GAIT } from './player.js';
 
 const SR = 48000;
 const TAU = Math.PI * 2;
@@ -12,7 +12,8 @@ export const MIC = { capsuleHz: 200, presenceDb: 4, drive: 6, codecHz: 11000, po
 
 // 게임이 소리를 내는 이득과 잔향 보내기(소리 음색 묶음, 2026-11-23). main.js와 측정(offlineStats, npm run audio)이 같은 표를 쓴다.
 // 전에는 게임과 측정이 이득을 따로 적어, 게임의 믹스를 바꿔도 out/audio.json이 따라가지 않았다.
-// 이득은 마이크 앞 공기에서의 크기다. 가까운 총성(1.75~3.5)은 프리앰프를 넘쳐 찌그러지고, 몸 소리(0.05~0.3)는 그대로 지난다
+// 이득은 마이크 앞 공기에서의 크기다. 가까운 총성(1.75~3.5)은 프리앰프를 넘쳐 찌그러지고, 몸 소리(0.05~0.3, 재장전 손 동작은 0.4~0.85)는 대개 그대로 지난다(재장전 딸깍은 포화가 1~2 dB 누른다, 2026-12-07)
+const dbScale = (o, db) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v * 10 ** (db / 20)]));
 export const MIX = {
   rifle: { gain: 3.5, send: 0.5, agc: 0.4, agcRecover: 1.5 },     // 플레이어의 총성
   pistol: { gain: 3.0, send: 0.5, agc: 0.45, agcRecover: 1.3 },
@@ -30,17 +31,30 @@ export const MIX = {
   //  2026-12-07 검토: 숨 가쁨은 두 발 맞고 눌리면 1.8까지 올라 숨이 그만큼 더 커졌고(재7이 1.0만 쟀다), 거친 숨을 낮추며 한 발 맞은 숨이 걷는 숨과 거의 같아졌다(0.8 dB).
   //  그래서 이득을 breathGain으로 나눴다: 보통 숨 = base + 숨 가쁨·exert(걷기 0.3에서 0.059), 거친 숨 = heavy[0](한 발 맞음 0.5)에서 heavy[1](달리기 1.0)까지. 숨 가쁨은 1에서 자른다(검사 (숨1))
   //  울림 보내기는 0.05에서 0.015로 내렸다(2차 검토): 입은 가슴의 마이크에서 손(RL.hand 0.03)보다 가까워 직접음이 울림보다 더 크다. 0.05에서는 큰 방(hall)의 숨이 실외보다 3.5 dB 커서 딸깍을 덮었다(검사 (재7), 네 구역)
-  breath: { base: 0.05, exert: 0.03, heavy: [0.10, 0.115], send: 0.015 },
-  amb: { outdoor: 1.0, indoorOut: 0.16, indoor: 0.32, hall: 0.24 },
+  //  db: 숨 전체를 올리는 크기(2026-12-07 들리는 크기 맞춤). 사용자 '숨소리랑 탄창 교체 소리 둘다 거의 안들릴정도로 작아졌어. 총소리에 맞춰서 좀 더 들리면 좋을 것 같아'.
+  //  한 발 맞은 숨이 실외 주변음보다 2 dB 넘게, 총성보다 26 dB 안으로 들리게 했다(검사 (들1)(들2), 조사 out/dev/loud/research.txt). 숨끼리의 차이((숨1))는 그대로다. 재장전은 총마다 5~7 dB 올라 (재7)의 400 ms 여유가 1~3 dB 줄었다(가장 작은 여유 권총 8.6 dB, 기준 6 dB)
+  breath: { base: 0.05, exert: 0.03, heavy: [0.10, 0.115], send: 0.015, db: 8 },
+  // 주변음: 처음 값(실외 1.0, 실내에서 듣는 바깥 0.16, 실내 0.32, 큰 방 0.24)에서 8 dB 내렸다(2026-12-07). 실제 바디캠은 바람과 주변음을 눌러 녹음하고(조사),
+  //  숨과 재장전이 그 위로 들려야 한다(검사 (들1))
+  amb: dbScale({ outdoor: 1.0, indoorOut: 0.16, indoor: 0.32, hall: 0.24 }, -8),
+  // 마이크를 스치는 바람(패너 없이 마이크로). turn: 빠르게 돌 때(SPEC '빠르게 돌면 마이크에 바람 소리가 스친다'), move: 움직이는 빠르기(5 m/s에서 다 참), outdoor: 실외의 바닥 몫.
+  //  bedDb: move와 outdoor에 곱한다. 주변음과 같이 8 dB 내려 주변음과의 사이를 전과 같게 두었다(2026-12-07 독립 검토: 주변음만 내려 걷는 동안의 바람이 주변음보다 6~7 dB 밑까지 올라왔다).
+  //  돌 때의 바람은 그대로다(짧게 스치는 효과)
+  wind: { turn: 0.7, move: 0.08, outdoor: 0.03, bedDb: -8 },
 };
+// 바람의 이득(게임 update와 측정 offlineStats가 같이 쓴다)
+export function windGain(yawVel, speed, zone) {
+  const W = MIX.wind;
+  return Math.min(1, Math.max(0, Math.abs(yawVel) - 1.2) / 5) * W.turn + (Math.min(1, speed / 5) * W.move + (zone === 'outdoor' ? W.outdoor : 0)) * 10 ** (W.bedDb / 20);
+}
 
 // 재장전 소리 표(2026-12-06): 총(kind: carbine·akm·scar·pistol) → 재장전 단계(weapons.js의 이벤트) → [[소리, 이득, 늦춤 초], ...].
 // 게임(main.js)과 측정(offlineStats)이 같이 쓴다. 고치기 전에는 모든 총이 같은 소리 넷(rustle, magOut, magIn, charge)을 썼다.
 // 단계: reloadStart(손이 총을 떠남), magOut(탄창이 빠짐), pouch(손이 주머니에 닿음), magEnter(탄창 끝이 탄창 자리에 들어감), magIn(걸림),
 //  charge(빈 탄창: 장전 손잡이를 당기고(pull) 잠깐 뒤 놓아 노리쇠가 닫힘(slam). 권총은 슬라이드 멈치를 누르자 슬라이드가 닫힘)
 // 동작 소리(foley.js)는 마이크 사슬의 선형 부분(저음 거름, 3.2 kHz 강조, 코덱 고음 거름, micEq)을
-//  지난 봉우리가 1이 되게 맞춘다(micNorm). 누르지 않는다(2026-12-06 23:01). 그래서 이득이 곧 녹음된 봉우리를 정한다: 이득 = 10^((RL_PEAK + RL_GUN_DB)/20) / MIC.post(사슬 끝의 이득).
-//  걸림과 노리쇠 닫힘이 가장 크고(가까운 총성보다 10 dB 넘게 작게, 검사 (음2)), 긁힘과 주머니 소리도 실외 주변음보다 들린다(검사 (재1)(재2)).
+//  지난 봉우리가 1이 되게 맞춘다(micNorm). 누르지 않는다(2026-12-06 23:01). 그래서 이득이 포화 전의 녹음된 봉우리를 정한다: 이득 = 10^((RL_PEAK + RL_GUN_DB)/20) / MIC.post(사슬 끝의 이득). 2026-12-07부터 딸깍이 −2.3~−6 dBFS를 겨냥해 포화가 1~2 dB 누른다.
+//  걸림과 노리쇠 닫힘이 가장 크고(400 ms 크기가 가까운 총성보다 9 dB 넘게 작게, 검사 (음2)(들2)), 긁힘과 주머니 소리도 실외 주변음보다 들린다(검사 (재1)(재2)).
 //  전에는 소리마다 마이크 앞의 봉우리만 1로 맞춰, 같은 조리법도 변종(난수)과 대역(고음 긁힘은 사슬에서 커진다)에 따라 녹음된 봉우리가 ±3 dB 달랐고,
 //  잰 값으로 맞춘 보정표는 다른 변종에서 어긋났다(PROGRESS.md 2026-12-06 19:37)
 // 거친 숨을 쓰는지(게임 update와 측정 offlineStats가 같이 쓴다)
@@ -49,11 +63,16 @@ export function breathHeavy(exertion, wounded) { return exertion > 0.5 || !!woun
 // 숨의 이득(게임 update와 측정 offlineStats가 같이 쓴다). heavy: 숨 가쁨 0.5 넘음(거친 숨). 숨 가쁨은 0~1로 자른다(MIX.breath)
 export function breathGain(exertion, heavy) {
   const B = MIX.breath, e = Math.min(1, Math.max(0, exertion));
-  return heavy ? B.heavy[0] + (B.heavy[1] - B.heavy[0]) * Math.max(0, e - 0.5) / 0.5 : B.base + e * B.exert;
+  return (heavy ? B.heavy[0] + (B.heavy[1] - B.heavy[0]) * Math.max(0, e - 0.5) / 0.5 : B.base + e * B.exert) * 10 ** (B.db / 20);
 }
-export const RL_PEAK = { out: -13, pouch: -13, enter: -13.5, seat: -11.8, pull: -13, slam: -11.4 };   // 녹음된 봉우리(dBFS, 방 울림 전. 울림이 1~2 dB 더한다). 노리쇠 닫힘이 가장 크고 탄창 걸림이 다음이다(걸림 −12.2에서 올림, 검사 (재7). 더 올리면 (음2)의 여유가 0.5 dB 밑이다)
+// 포화 전의 녹음된 봉우리(dBFS, 방 울림 전. 손 동작의 울림 보내기 0.03은 봉우리를 거의 바꾸지 않는다)의 동작별 바탕값. 총마다 RL_GUN_DB를 더한다. 노리쇠 닫힘과 탄창 걸림이 가장 크다
+//  탄창 걸림은 −12.2 → −11.8(검사 (재7)) → −9.3(2026-12-07): 숨을 8 dB 올리자 걸림 딸깍의 100 ms 크기가 거친 숨 + 2 dB 밑이었다(H17이 가장 작다)
+export const RL_PEAK = { out: -13, pouch: -13, enter: -13.5, seat: -9.3, pull: -13, slam: -11.4 };
 const RL_SLAM_AT = { carbine: 0.22, akm: 0.26, scar: 0.22, pistol: 0 };   // 당긴 손잡이를 놓기까지(손잡이가 뒤 끝에 닿은 뒤 10~40 ms). 권총은 멈치를 누르는 소리와 같이 시작하고 slam 안에서 20 ms 뒤 닫힌다
-const RL_GUN_DB = { carbine: 0, akm: 0.3, scar: 0.6, pistol: 0 };   // 총마다 더하는 크기(dB): R47·H17은 부품이 무거워 조금 크다(H17 노리쇠가 가장 무겁다)
+// 총마다 더하는 크기(dB). 처음은 R47 +0.3, H17 +0.6(부품이 무겁다)이었다. 2026-12-07 들리는 크기 맞춤(검사 (들1)(들2), (음2)가 봉우리에서 400 ms 크기로 바뀜):
+//  재장전 한 번의 400 ms 크기가 실외 총성 − 9~15 dB 안에 들게 C5·권총 +7, R47·H17 +5 dB를 더했다. 같은 봉우리에서 R47·H17이 C5보다 3~4 dB 크게 들려(소리가 길고 촘촘하다) 덜 올렸다.
+//  봉우리가 −3~−5 dBFS로 올라 마이크 사슬의 포화(tanh)가 1~2 dB 누른다. 가까운 손 동작이 마이크를 거의 채우는 것은 실제 녹음과 같다(조사)
+const RL_GUN_DB = { carbine: 7, akm: 5.3, scar: 5.6, pistol: 7 };
 const rlTable = (k) => { const g = (part) => 10 ** ((RL_PEAK[part] + RL_GUN_DB[k]) / 20) / MIC.post; return {
   reloadStart: [['rustle', MIX.rustle.reload]],
   ...Object.fromEntries([['magOut', 'out'], ['pouch', 'pouch'], ['magEnter', 'enter'], ['magIn', 'seat']].map(([stage, part]) => [stage, [[`rl_${k}_${part}`, g(part)]]])),
@@ -545,6 +564,14 @@ export class Sound {
     return g;
   }
   pick(name) { const a = this.bank[name]; return a[Math.floor(this.r() * a.length)]; }
+  // 소리 하나의 이득과 좌우(게임 play와 측정 offlineStats가 같이 쓴다, 검사 (음6)). StereoPannerNode는 등전력 법칙이라 가운데의 홑소리를 채널마다 0.707(−3 dB)로 낸다.
+  //  주변음과 바람은 패너 없이 두 채널에 그대로 가므로, 전에는 게임의 몸 소리가 측정보다 주변음 대비 3 dB 작고 총성이 포화기에 3 dB 약하게 닿았다(2026-12-07).
+  //  √2를 곱해 가운데를 0 dB로 맞춘다(옆으로 가도 두 채널의 전력 합은 같다)
+  static voice(ctx, gain, pan = 0) {
+    const g = ctx.createGain(); g.gain.value = gain * Math.SQRT2;
+    const p = ctx.createStereoPanner(); p.pan.value = pan; g.connect(p);
+    return { g, p };
+  }
 
   // pos: 소리 위치(없으면 몸 가까이), zone: 소리가 울리는 공간
   play(name, { gain = 1, rate = 1, pos = null, listener = null, zone = null, occluded = false, send = null, delay = 0 } = {}) {
@@ -553,7 +580,7 @@ export class Sound {
     if (!this.ctx || !this.bank[name]) return;
     const ctx = this.ctx, t = ctx.currentTime + delay;
     const src = ctx.createBufferSource(); src.buffer = this.pick(name); src.playbackRate.value = rate * (0.97 + this.r() * 0.06);
-    const g = ctx.createGain(); let node = src;
+    let node = src;
     let dist = 0, pan = 0;
     if (pos && listener) {
       const dx = pos.x - listener.pos.x, dy = pos.y - listener.pos.y, dz = pos.z - listener.pos.z;
@@ -565,9 +592,8 @@ export class Sound {
       node.connect(lp); node = lp;
       gain *= 1 / (1 + dist / 3.5) * (occluded ? 0.45 : 1);
     }
-    g.gain.value = gain;
+    const { g, p } = Sound.voice(ctx, gain, pan);
     node.connect(g);
-    const p = ctx.createStereoPanner(); p.pan.value = pan; g.connect(p);
     p.connect(this.C.mic);
     const z = zone || this.zone;
     const sendAmt = send ?? (0.35 + Math.min(0.6, dist * 0.03));
@@ -598,8 +624,7 @@ export class Sound {
     const t = this.ctx.currentTime;
     this.ambOut.gain.setTargetAtTime(zone === 'outdoor' ? MIX.amb.outdoor : MIX.amb.indoorOut, t, 0.4);
     this.ambIn.gain.setTargetAtTime(zone === 'outdoor' ? 0.0 : (zone === 'hall' ? MIX.amb.hall : MIX.amb.indoor), t, 0.4);
-    const w = Math.min(1, Math.max(0, Math.abs(yawVel) - 1.2) / 5) * 0.7 + Math.min(1, speed / 5) * 0.08 + (zone === 'outdoor' ? 0.03 : 0);
-    this.windSrc.gain.setTargetAtTime(w, t, 0.06);
+    this.windSrc.gain.setTargetAtTime(windGain(yawVel, speed, zone), t, 0.06);
     // 숨소리
     this.breathT = (this.breathT ?? 1) - dt;
     if (this.breathT <= 0) {
@@ -621,17 +646,20 @@ export class Sound {
     if (!this.raw) await this.generate();
     const bank = this.toBuffers();
     // 이득과 보내기는 게임과 같은 MIX 표에서 온다. 총성은 게임처럼 자동 이득도 같이 움직인다
-    const render = async (name, { zone = 'outdoor', gain = 1, send = 0.35, seconds = 3.5, seq = null, amb = false, agc = null, v = 0, label = name, shape: opts_shape = false } = {}) => {
+    const render = async (name, { zone = 'outdoor', gain = 1, send = 0.35, seconds = 3.5, seq = null, amb = false, direct = false, agc = null, v = 0, label = name, shape: opts_shape = false } = {}) => {
       const ctx = new OfflineAudioContext({ numberOfChannels: 2, length: Math.floor(SR * seconds), sampleRate: SR });
       const C = Sound.buildChain(ctx, bank);
       C.out.connect(ctx.destination);
       const items = seq || [[name, 0, gain]];
       for (const [n, at, g] of items) {
         const s = ctx.createBufferSource(); s.buffer = bank[n][v % bank[n].length];
-        if (s.buffer.length / SR < seconds && amb) s.loop = true;
-        const gg = ctx.createGain(); gg.gain.value = g;
-        s.connect(gg).connect(amb ? C.amb : C.mic);
-        if (send > 0) { const sg = ctx.createGain(); sg.gain.value = send; gg.connect(sg).connect(C.rev[zone]); C.rev[zone].gain.value = 1; }
+        if (s.buffer.length / SR < seconds && (amb || direct)) s.loop = true;
+        // 주변음은 게임처럼 패너 없이 C.amb로, 바람(direct)은 패너 없이 마이크로, 나머지는 게임의 play와 같은 길(Sound.voice, 가운데)로 간다
+        let out;
+        if (amb) { out = ctx.createGain(); out.gain.value = g; s.connect(out).connect(C.amb); }
+        else if (direct) { out = ctx.createGain(); out.gain.value = g; s.connect(out).connect(C.mic); }   // 바람: 게임처럼 패너 없이 마이크로(loopSrc toAmb false)
+        else { const vo = Sound.voice(ctx, g, 0); s.connect(vo.g); out = vo.p; out.connect(C.mic); }
+        if (send > 0) { const sg = ctx.createGain(); sg.gain.value = send; out.connect(sg).connect(C.rev[zone]); C.rev[zone].gain.value = 1; }
         s.start(at);
         if (agc) Sound.agcRide(C.agc.gain, at, agc[0], agc[1]);
       }
@@ -670,6 +698,8 @@ export class Sound {
     }
     await add('ambient_outdoor', 'ambOut', { zone: 'outdoor', gain: MIX.amb.outdoor, send: 0, seconds: 4, amb: true });
     await add('ambient_indoor', 'ambIn', { zone: 'room', gain: MIX.amb.indoor, send: 0, seconds: 4, amb: true });
+    // 실외를 걷는 동안의 바람(돌지 않음). 검사 (들1)이 실외 주변음과 합쳐 바탕으로 본다
+    await add('wind_walk_outdoor', 'wind', { zone: 'outdoor', gain: windGain(0, GAIT.walk.speed, 'outdoor'), send: 0, seconds: 4, direct: true });
     // 숨(2026-12-07): 거친 들숨·날숨의 변종 셋을 모두, 게임에서 가장 가쁜 숨(1.8: 두 발 맞고 눌린 몸, player.js rest = 0.1 + 다침·1.1 + 눌림·0.4)으로 잰다. (재7)의 기준이다.
     //  게임은 숨마다 변종을 고르므로 한 변종만 재면 더 큰 변종을 놓친다. 숨은 플레이어가 선 구역의 울림으로 가므로 네 구역에서 모두 잰다(실외 이름은 그대로, 다른 구역은 _room 따위를 붙인다. 2차 검토)
     //  (숨1)을 위해 걷기(0.3, 보통 숨)·가장 약한 한 발(봇 피해의 바닥으로 다친 몸이 가만히 있을 때)·달리기(1.0)도 잰다. 거친 숨인지는 게임의 규칙(breathHeavy)으로 정한다
@@ -688,6 +718,23 @@ export class Sound {
     // 피탄은 3 m 앞 벽에 맞은 소리(게임의 play와 같은 거리 감쇠 1/(1 + d/3.5))
     for (const m of ['concrete', 'metal', 'wood']) await add('impact_' + m, 'impact_' + m, { zone: 'room', gain: MIX.impact.gain / (1 + 3 / 3.5), send: 0.35 + 3 * 0.03, seconds: 1.5, variants: true });
     await add('mag_in', 'magIn', { zone: 'room', gain: RL.magIn, send: RL.send, seconds: 1, variants: true });
-    return { sampleRate: SR, bands: BANDS, sounds };
+    // (음6) 게임의 소리 길과 측정의 길이 같은지(2026-12-07 사용자 '숨소리랑 탄창 교체 소리 둘다 거의 안들릴정도로 작아졌어'). 새 Sound에 같은 소리와 OfflineAudioContext를 주고
+    //  게임의 play()로 낸 것을 측정의 render와 견준다. 전에는 게임만 StereoPanner(가운데 −3 dB)를 지나, 측정이 게임보다 주변음 대비 3 dB 크게 쟀다(2차 검토)
+    const gamePath = async (src, { gain, send, zone = 'outdoor', seconds = 1.5, v = 0 }) => {
+      const ctx = new OfflineAudioContext({ numberOfChannels: 2, length: Math.floor(SR * seconds), sampleRate: SR });
+      const s = new Sound(this.seed); s.toBuffers = () => bank;
+      await s.start(ctx);
+      s.r = () => 0.5; s.pick = (n) => bank[n][v % bank[n].length]; s.zone = zone;
+      s.play(src, { gain, send, zone });
+      return analyze((await ctx.startRendering()).getChannelData(0), SR);
+    };
+    const pathCheck = [];
+    for (const [name, src, o] of [['숨(거친 날숨)', 'breathOutH', { gain: breathGain(1, true), send: MIX.breath.send }],
+      ['C5 탄창 걸림', 'rl_carbine_seat', { gain: RELOAD_SND.carbine.magIn[0][1], send: MIX.reload.hand, zone: 'room' }],
+      ['소총 총성', 'rifle', { gain: MIX.rifle.gain, send: MIX.rifle.send }]]) {
+      const gm = await gamePath(src, o), ms = await render(src, { seconds: 1.5, ...o });
+      pathCheck.push({ name, game400: gm.loud400, measure400: ms.loud400, gamePeak: gm.peakDb, measurePeak: ms.peakDb });
+    }
+    return { sampleRate: SR, bands: BANDS, sounds, pathCheck };
   }
 }

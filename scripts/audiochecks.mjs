@@ -31,12 +31,16 @@ export function audioChecks(stats, errors = []) {
   checks.push({ name: '(음1) 총성의 에너지가 저음에 몰리지 않는다(63·125 Hz ≤ 35%, 500 Hz~4 kHz ≥ 35%)', ok: low.every(v => v <= 0.35) && mid.every(v => v >= 0.35),
     detail: shots.map((s, i) => `${s.name.replace('gunshot_', '')} 저음 ${pct(low[i])} 중고음 ${pct(mid[i])}`).join(', ') });
 
-  // (음2) 가까운 총성은 마이크를 끝까지 채우고, 몸 가까이의 다른 소리보다 한참 크다
+  // (음2) 가까운 총성은 마이크를 끝까지 채우고, 몸 가까이의 다른 소리보다 한참 크게 들린다.
+  //  2026-12-07 사용자 결정('지금 진행')으로 봉우리 차이(10 dB)를 들리는 크기(K-가중 400 ms, audio.js loudness) 차이로 바꿨다. 가까운 딸깍은 봉우리가 총성만큼
+  //  솟을 수 있고 총성과 가르는 것은 길이와 울림이다(조사 out/dev/loud/research.txt). 봉우리 차이를 지키느라 재장전과 숨이 거의 들리지 않게 됐다
+  //  (사용자 '숨소리랑 탄창 교체 소리 둘다 거의 안들릴정도로 작아졌어'). 봉우리는 참고로 적는다
   const others = ['footstep_concrete', 'footstep_gravel', 'footstep_metal', 'footstep_tile', 'footstep_water', ...RELOADS.flatMap((k) => ['reload_' + k, 'reload_' + k + '_v1']), 'breathing_heavy', 'gear_rustle', 'casing_concrete', 'casing_metal'].map(need);
-  const loudOther = others.reduce((a, s) => (s.peakDb > a.peakDb ? s : a));
-  const quietShot = shots.reduce((a, s) => (s.peakDb < a.peakDb ? s : a));
-  checks.push({ name: '(음2) 가까운 총성이 마이크를 채우고(피크 ≥ −1.5 dBFS) 다른 몸 소리보다 10 dB 이상 크다', ok: quietShot.peakDb >= -1.5 && quietShot.peakDb - loudOther.peakDb >= 10,
-    detail: `가장 작은 총성 ${quietShot.name} ${quietShot.peakDb} dBFS, 가장 큰 다른 소리 ${loudOther.name} ${loudOther.peakDb} dBFS, 차이 ${(quietShot.peakDb - loudOther.peakDb).toFixed(1)} dB` });
+  const loudOther = others.reduce((a, s) => (s.loud400 > a.loud400 ? s : a)), peakOther = others.reduce((a, s) => (s.peakDb > a.peakDb ? s : a));
+  const quietShot = shots.reduce((a, s) => (s.loud400 < a.loud400 ? s : a)), lowPeak = shots.reduce((a, s) => (s.peakDb < a.peakDb ? s : a));
+  checks.push({ name: '(음2) 가까운 총성이 마이크를 채우고(피크 ≥ −1.5 dBFS) 다른 몸 소리보다 9 dB 이상 크게 들린다(K-가중 400 ms)', ok: lowPeak.peakDb >= -1.5 && quietShot.loud400 - loudOther.loud400 >= 9,
+    detail: `가장 작은 총성 피크 ${lowPeak.name} ${lowPeak.peakDb} dBFS / 400 ms 크기: 가장 작은 총성 ${quietShot.name} ${quietShot.loud400}, 가장 큰 다른 소리 ${loudOther.name} ${loudOther.loud400} LUFS, 차이 ${(quietShot.loud400 - loudOther.loud400).toFixed(1)} dB` +
+      ` (참고: 가장 높은 다른 봉우리 ${peakOther.name} ${peakOther.peakDb} dBFS)` });
 
   // (음3) 부딪는 소리는 순음이 아니다: 한 대역이 60% 이하, 가장 센 대역에서 10 dB 안의 대역이 셋 이상
   const hits = ['casing_concrete', 'casing_metal', 'footstep_concrete', 'footstep_gravel', 'footstep_metal', 'footstep_tile', 'footstep_water', 'impact_concrete', 'impact_metal', 'impact_wood', 'mag_in'].map(need);
@@ -127,11 +131,42 @@ export function audioChecks(stats, errors = []) {
 
   // (숨1) 숨이 가쁠수록 숨소리가 커진다(2026-12-07 검토: 거친 숨을 낮추며 한 발 맞은 몸의 숨이 걷는 숨과 거의 같아졌다. 몸 상태는 숨소리로만 드러난다, PLAN.md).
   //  들숨·날숨과 변종 셋의 400 ms 크기 평균으로, 한 발 맞음 ≥ 걷기(0.3, 보통 숨) + 2 dB, 달리기(1.0) ≥ 한 발 맞음 + 0.5 dB. 한 발 맞음은 가장 약한 한 발(봇 피해의 바닥)로 다친 몸이 가만히 있을 때의 숨 가쁨이다(2차 검토: 평균 피해 0.54만 재서 0.496에 머무는 몸이 보통 숨으로 돌아가는 것을 놓쳤다)
+  const lvl = (lv) => { const xs = stats.sounds.filter((s) => s.name.startsWith(`breath_lvl_${lv}_`) && s.loud400 != null).map((s) => 10 ** (s.loud400 / 10)); return xs.length ? +(10 * Math.log10(xs.reduce((a, b) => a + b, 0) / xs.length)).toFixed(1) : null; };
   {
-    const lvl = (lv) => { const xs = stats.sounds.filter((s) => s.name.startsWith(`breath_lvl_${lv}_`) && s.loud400 != null).map((s) => 10 ** (s.loud400 / 10)); return xs.length ? +(10 * Math.log10(xs.reduce((a, b) => a + b, 0) / xs.length)).toFixed(1) : null; };
     const [w, h, f] = ['walk', 'hit', 'full'].map(lvl);
     checks.push({ name: '(숨1) 숨이 가쁠수록 숨소리가 커진다(400 ms 크기: 가장 약한 한 발 맞음 ≥ 걷기 + 2 dB, 달리기 ≥ 한 발 맞음 + 0.5 dB)', ok: w != null && h != null && f != null && h >= w + 2 && f >= h + 0.5,
       detail: w == null || h == null || f == null ? '잴 수 없음(breath_lvl_* 없음)' : `걷기(0.3) ${w}, 가장 약한 한 발 맞음 ${h}, 달리기(1.0) ${f} LUFS / 차이 ${(h - w).toFixed(1)}, ${(f - h).toFixed(1)} dB` });
+  }
+
+  // (들1)(들2) 숨과 재장전이 총성과 주변음 사이에서 들린다(2026-12-07 사용자 '숨소리랑 탄창 교체 소리 둘다 거의 안들릴정도로 작아졌어. 총소리에 맞춰서 좀 더 들리면 좋을 것 같아').
+  //  기준은 조사(out/dev/loud/research.txt: 실제 바디캠 영상의 크기 비교, 몸 가까운 소리의 측정값, 1인칭 게임의 섞기 관행)에서 왔다. 크기는 K-가중 400 ms 최댓값.
+  //  숨은 가장 약한 한 발 맞은 몸(breath_lvl_hit, 들숨·날숨 × 변종 셋 평균)과 걷는 숨(breath_lvl_walk)으로 본다. 재장전은 네 총의 두 변종 모두
+  //  (들1) 실외의 바탕(가장 시끄러운 바탕: 주변음 + 걷는 동안 마이크를 스치는 바람, 두 400 ms 크기의 전력 합) 대비: 재장전 ≥ 바탕 + 10 dB, 한 발 맞은 숨 ≥ 바탕 + 2 dB, 걷는 숨 ≥ 바탕 − 3 dB.
+  //  바람은 2026-12-07 독립 검토로 더했다: 게임에서 실외를 걸으면 늘 나는데 바탕에 없었다
+  //  (들2) 실외 총성(가장 작게 들리는 총성) 대비: 총성 − 15 dB ≤ 재장전 ≤ 총성 − 9 dB, 한 발 맞은 숨 ≥ 총성 − 26 dB
+  {
+    const ambA = by('ambient_outdoor')?.loud400, windL = by('wind_walk_outdoor')?.loud400;
+    const ambL = ambA == null || windL == null ? null : +(10 * Math.log10(10 ** (ambA / 10) + 10 ** (windL / 10))).toFixed(1), shotL = by('gunshot_outdoor')?.loud400, hit = lvl('hit'), walk = lvl('walk');
+    const rls = RELOADS.flatMap((k) => [['', by('reload_' + k)], ["'", by('reload_' + k + '_v1')]].map(([v, s]) => ({ n: RNAME[k] + v, v: s?.loud400 })));
+    if (ambL == null || shotL == null || hit == null || walk == null || rls.some((x) => x.v == null)) {
+      for (const n of ['(들1)', '(들2)']) checks.push({ name: `${n} 숨과 재장전이 들린다`, ok: false, detail: '잴 수 없음(주변음·걷는 바람·총성·breath_lvl·재장전의 loud400)' });
+    } else {
+      const rmin = Math.min(...rls.map((x) => x.v)), rmax = Math.max(...rls.map((x) => x.v)), lo = rls.filter((x) => x.v < ambL + 10);
+      const ok1 = !lo.length && hit >= ambL + 2 && walk >= ambL - 3;
+      checks.push({ name: '(들1) 숨과 재장전이 실외 바탕 위로 들린다(400 ms 크기, 바탕 = 주변음 + 걷는 바람: 재장전 ≥ 바탕 + 10 dB, 한 발 맞은 숨 ≥ 바탕 + 2 dB, 걷는 숨 ≥ 바탕 − 3 dB)', ok: ok1,
+        detail: `실외 바탕 ${ambL} LUFS(주변음 ${ambA}, 걷는 바람 ${windL}) / 재장전 ${rmin}~${rmax} (바탕 + ${(rmin - ambL).toFixed(1)}~${(rmax - ambL).toFixed(1)} dB) / 한 발 맞은 숨 ${hit} (${(hit - ambL).toFixed(1)} dB), 걷는 숨 ${walk} (${(walk - ambL).toFixed(1)} dB)` + (lo.length ? ` / 못 넘음: ${lo.map((x) => x.n).join(', ')}` : '') });
+      const out2 = rls.filter((x) => x.v < shotL - 15 || x.v > shotL - 9);
+      checks.push({ name: '(들2) 숨과 재장전이 총성에 맞는 크기로 들린다(400 ms 크기: 실외 총성 − 15 dB ≤ 재장전 ≤ 총성 − 9 dB, 한 발 맞은 숨 ≥ 총성 − 26 dB)', ok: !out2.length && hit >= shotL - 26,
+        detail: `실외 총성 ${shotL} LUFS / 재장전 ${rls.map((x) => `${x.n} ${x.v}`).join(', ')} (총성 − ${(shotL - rmax).toFixed(1)}~${(shotL - rmin).toFixed(1)} dB) / 한 발 맞은 숨 총성 − ${(shotL - hit).toFixed(1)} dB` + (out2.length ? ` / 벗어남: ${out2.map((x) => x.n).join(', ')}` : '') });
+    }
+  }
+
+  // (음6) 게임의 소리 길(play)과 측정(offlineStats render)이 같은 크기를 낸다(400 ms 크기와 봉우리 ±0.5 dB). 다르면 모든 소리 검사가 게임과 다른 것을 잰다(2026-12-07)
+  {
+    const pc = stats.pathCheck || [];
+    const bad = pc.filter((x) => !(Math.abs(x.game400 - x.measure400) <= 0.5 && Math.abs(x.gamePeak - x.measurePeak) <= 0.5));
+    checks.push({ name: '(음6) 게임의 소리 길과 측정의 길이 같은 크기를 낸다(400 ms 크기·봉우리 ±0.5 dB)', ok: pc.length >= 3 && !bad.length,
+      detail: pc.length ? pc.map((x) => `${x.name} 게임 ${x.game400}/${x.gamePeak} dBFS, 측정 ${x.measure400}/${x.measurePeak}`).join(' / ') : '잴 수 없음(pathCheck 없음)' });
   }
 
   const clipped = stats.sounds.filter(s => s.clipped).map(s => s.name);

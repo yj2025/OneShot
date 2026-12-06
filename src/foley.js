@@ -103,7 +103,8 @@ export const GUNS = {
     coil: { lo: 2000, hi: 6000, n: 22, eta: 0.005, tilt: 0 }, ftc: 0.00009,
     out: { click: 0.25, dur: 0.09, rate: 2200, grit: 1.8 }, pouch: { dur: 0.32, velcro: 0.04, lo: 500, hi: 4000 },
     enter: { tick: 0.4, dur: 0.075, rate: 2400, grit: 1.8 }, seat: { tc: 0.00011, stop: 0.45, palm: 0.25, rattle: 0 },
-    pull: { latch: 0.35, dur: 0.18, rate: 2000, grit: 2.3, stop: 0.35, coil: 1.0 }, slam: { travel: 0.042, strip: 0.3, ticks: [0.5, 0.3], rattle: 0, handle: 0.25, coil: 1.2, dense: 0.5 },
+    pull: { latch: 0.35, dur: 0.18, rate: 1300, grit: 2.3, stop: 0.35, coil: 1.0 }, slam: { travel: 0.042, strip: 0.3, ticks: [0.5, 0.3], rattle: 0, handle: 0.25, coil: 1.2, dense: 0.5 },
+    // pull.rate 2000 → 1300(2026-12-07): 초당 2000개의 잔 충격은 고른 잡음에 가까워 첨도가 시드 60개 중 최소 5.94였고(검사 (재6) 6), 재장전을 7 dB 올리자 마이크 포화로 5.8이 됐다. 1300에서 최소 6.28(out/dev/loud/pull-exp.log)
   },
   akm: {       // R47: 찍어 낸 강판 리시버, 무거운 강철 노리쇠 뭉치(손잡이가 한 덩어리), 강철 탄창. 낮고 무겁고, 헐거워 덜걱인다. 관 트왕은 없다
     catch: { lo: 1700, hi: 4500, n: 6, eta: 0.02, fixed: [[2100, 0.02, 2.2], [3100, 0.02, 1.8]] }, mag: { lo: 700, hi: 4000, n: 14, eta: 0.02, tilt: 0.2 },
