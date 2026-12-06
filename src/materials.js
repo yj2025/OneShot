@@ -32,6 +32,8 @@ export const HAND_CAPS = 15;
 export const gloveDust = { value: new THREE.Vector4(3, 0.58, 1, 0.2) };
 // 장갑의 매끈한 판(합성 가죽, 고무)의 정반사: x 거칠기, y F0
 export const gloveSpec = { value: new THREE.Vector4(0.52, 0.04, 0, 0) };
+// 고운 결(uMicro) 전체 스위치: 낮은 품질에서 끈다(뷰모델 화소마다 잡음 21번). 모든 재질이 같은 값을 나눠 쓴다
+export const microOn = { value: 1 };
 export const handUniforms = {
   uHandC: { value: Array.from({ length: HAND_CAPS * 4 }, () => new THREE.Vector4(0, 0, 99, 0)) },
   uHandB: { value: [new THREE.Vector4(0, 0, 99, 0), new THREE.Vector4(0, 0, 99, 0)] },
@@ -222,7 +224,7 @@ varying vec3 vBcW;
 varying float vBcWear;
 varying float vBcCore;
 varying vec4 vBcBox; varying vec3 vBcObj; varying float vBcGloss; varying float vBcSO;
-uniform float uFinish; uniform vec4 uBare; uniform float uPolish; uniform float uGlossOn;
+uniform float uFinish; uniform vec4 uBare; uniform float uPolish; uniform float uGlossOn; uniform vec4 uMicro; uniform float uMicroOn;
 #ifdef BC_GLOSSON
 uniform vec4 uGSpec;
 #endif
@@ -285,8 +287,14 @@ float bcHandOcc(vec3 p, vec3 n) {
   return min((1.0 - v) * uHandK, 0.92);
 }
 #endif
-float bcEdge; float bcBare; float bcDust;
+float bcEdge; float bcBare; float bcDust; float bcMicroH; float bcMicroR;
 #ifdef BC_FINISH
+// 고운 결의 요철(높이 m)로 법선을 기울인다. 화면 미분으로 접평면을 구한다(three.js perturbNormalArb와 같은 식)
+vec3 bcMicroBump(vec3 n, vec3 p, float h) {
+  vec3 dpx = dFdx(p), dpy = dFdy(p); float dhx = dFdx(h), dhy = dFdy(h);
+  vec3 r1 = cross(dpy, n), r2 = cross(n, dpx); float det = dot(dpx, r1);
+  return normalize(abs(det) * n - sign(det) * (dhx * r1 + dhy * r2));
+}
 // 모서리까지의 거리(m). 둥근 상자는 모서리 꼭대기(반지름의 0.29만큼 안쪽)부터 잰다
 float bcEdgeDist() {
   vec3 a = abs(vBcObj), h = vBcBox.xyz;
@@ -701,6 +709,26 @@ const FRAG_GRIME = `
     bcDust = dust;
   }
 #endif
+  bcMicroH = 0.0; bcMicroR = 0.0;
+#ifdef BC_FINISH
+  // 렌즈 앞의 고운 결(2026-12-06 렌즈 앞 디테일 묶음): 손에 드는 물건은 렌즈에서 0.15~0.5 m라 텍셀 하나가 화소 여럿으로 늘어난다.
+  // 칠의 미세한 요철(성형 결, 인산염 피막의 입자, 1.1 mm와 0.4 mm)과 손때·기름 얼룩(2 cm)을 물체 좌표에서 만든다(텍스처 크기와 상관없다).
+  // 결이 화소보다 잘아지면 옅게 지운다(fwidth). 그대로 두면 움직일 때 화소마다 반짝인다. uMicro: x 요철 높이(µm), y 반사율 얼룩, z 거칠기 얼룩, w 결의 배율
+  if (uFinish > 0.5 && uMicro.w > 0.0 && uMicroOn > 0.5) {
+    vec3 mp = vBcObj * uMicro.w, mn = abs(normalize(cross(dFdx(vBcObj), dFdy(vBcObj))));
+    vec3 tw = mn * mn; tw *= tw; tw /= tw.x + tw.y + tw.z;
+    float px = length(fwidth(vBcObj)) * uMicro.w;
+    // 결 한 주기가 5화소보다 잘아지면 지우기 시작해 12화소 아래에서 없앤다. 처음(0.2~0.45 주기/화소, 2~5화소)에는 미분으로 만든 요철이
+    // 반사광 안에서 지그재그·사선 줄·점 격자·모아레로 떠서 A/B 156 판정이 '렌더 무늬'로 읽었다
+    float w1 = 1.0 - smoothstep(0.08, 0.2, px * 900.0), w2 = 1.0 - smoothstep(0.08, 0.2, px * 2400.0);
+    float n1 = tw.x * bcNoise(mp.yz * 900.0) + tw.y * bcNoise(mp.zx * 900.0 + 3.1) + tw.z * bcNoise(mp.xy * 900.0 + 7.7) - 0.5;
+    float n2 = tw.x * bcNoise(mp.yz * 2400.0 + 1.3) + tw.y * bcNoise(mp.zx * 2400.0 + 5.9) + tw.z * bcNoise(mp.xy * 2400.0 + 2.2) - 0.5;
+    float mot = tw.x * bcFbm(mp.yz * 45.0) + tw.y * bcFbm(mp.zx * 45.0 + 4.0) + tw.z * bcFbm(mp.xy * 45.0 + 8.0) - 0.5;
+    bcMicroH = (n1 * w1 + n2 * 0.5 * w2) * uMicro.x * 1e-6;
+    diffuseColor.rgb *= max(0.0, 1.0 + (n1 * w1 + n2 * 0.6 * w2) * uMicro.y + mot * uMicro.y * 0.8);
+    bcMicroR = (n1 * w1 * 0.6 + mot) * uMicro.z;
+  }
+#endif
   if (uClay > 0.5) diffuseColor.rgb = vec3(0.45);
 }
 `;
@@ -847,7 +875,7 @@ export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical 
   const m = physical ? new THREE.MeshPhysicalMaterial({ envMapIntensity: 0.5, ...params }) : new THREE.MeshStandardMaterial({ envMapIntensity: 0.5, ...params });
   const bare = finish && finish.bare ? new THREE.Vector4(finish.bare[0], finish.bare[1], finish.bare[2], 1) : new THREE.Vector4(0, 0, 0, 0);
   const local = { uGrime: { value: grime }, uAO: { value: ao }, uDamp: { value: damp }, uWeather: { value: weather }, uRust: { value: rust },
-    uFinish: { value: finish ? 1 : 0 }, uBare: { value: bare }, uPolish: { value: finish ? finish.polish : 0.5 }, uGlossOn: { value: gloss ? 1 : 0 }, uBody: { value: body ? 1 : 0 } };
+    uFinish: { value: finish ? 1 : 0 }, uBare: { value: bare }, uPolish: { value: finish ? finish.polish : 0.5 }, uMicro: { value: new THREE.Vector4(...(finish && finish.micro ? finish.micro : [0, 0, 0, 0])) }, uMicroOn: microOn, uGlossOn: { value: gloss ? 1 : 0 }, uBody: { value: body ? 1 : 0 } };
   // 표면 층(장갑과 소매 표면 묶음, 2026-11-28): surf가 텍스처면 소매의 세부 지도(반사율 배수, 128 = 1배), 'glove'면 장갑의 손가락 좌표(aSurf)로 그린다.
   //  userData.surf(uSurf)를 0으로 하면 표면 층의 반사율 배수와 장갑의 홈이 꺼진다(검사 (표1))
   if (surf) { local.uSurf = { value: 1 }; m.userData.surf = local.uSurf; if (surf.isTexture) local.tSurf = { value: surf }; }
@@ -877,11 +905,11 @@ export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical 
       .replace('#include <project_vertex>', '#include <project_vertex>\n' + VERT_BODY);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG_HEAD)
       .replace('#include <map_fragment>', FRAG_GRIME)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n#ifdef BC_GRIME\n roughnessFactor = clamp(roughnessFactor + (bcFbm(vBcW.xz * 1.3 + vBcW.y * 0.7) - 0.5) * 0.55 * uGrime - smoothstep(0.62, 0.7, bcFbm(vBcW.xz * 0.5 + 9.0)) * 0.35 * uGrime, 0.04, 1.0);\n#else\n roughnessFactor = clamp(roughnessFactor, 0.04, 1.0);\n#endif\n roughnessFactor = mix(mix(roughnessFactor, uPolish, bcEdge), 0.92, bcDust * 0.5);\n' + BC_GLOSS)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n#ifdef BC_GRIME\n roughnessFactor = clamp(roughnessFactor + (bcFbm(vBcW.xz * 1.3 + vBcW.y * 0.7) - 0.5) * 0.55 * uGrime - smoothstep(0.62, 0.7, bcFbm(vBcW.xz * 0.5 + 9.0)) * 0.35 * uGrime, 0.04, 1.0);\n#else\n roughnessFactor = clamp(roughnessFactor, 0.04, 1.0);\n#endif\n roughnessFactor = mix(mix(roughnessFactor, uPolish, bcEdge), 0.92, bcDust * 0.5);\n#ifdef BC_FINISH\n roughnessFactor = clamp(roughnessFactor + bcMicroR, 0.04, 1.0);\n#endif\n' + BC_GLOSS)
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, 1.0, bcBare);')
       // 반들거리는 자리(젖은 바닥, 닳은 길)는 물과 광이 잔결을 메워 평평하다. 노멀 맵을 거칠기에 따라 줄인다.
       // 그대로 두면 먼 바닥의 젖은 자리에서 잔결마다 반사가 흰 점으로 반짝였다(A/B 라운드 15). 거리로 거칠기를 올리면 젖은 반사 자체가 사라져서 이 방법을 쓴다
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n#ifdef USE_NORMALMAP\n normal = normalize(mix(nonPerturbedNormal, normal, smoothstep(0.2, 0.7, roughnessFactor)));\n#endif\n#ifdef BC_SURF_GLOVE\n normal = bcSurfBump(normal, -vViewPosition, bcSurfH);\n#endif')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n#ifdef USE_NORMALMAP\n normal = normalize(mix(nonPerturbedNormal, normal, smoothstep(0.2, 0.7, roughnessFactor)));\n#endif\n#ifdef BC_SURF_GLOVE\n normal = bcSurfBump(normal, -vViewPosition, bcSurfH);\n#endif\n#ifdef BC_FINISH\n if (uFinish > 0.5 && uMicro.x > 0.0 && uMicroOn > 0.5) normal = bcMicroBump(normal, -vViewPosition, bcMicroH);\n#endif')
       .replace('#include <lights_physical_pars_fragment>', '#include <lights_physical_pars_fragment>\n' + TUBE_DIRECT)
       .replace('#include <lights_fragment_begin>', FRAG_PRE + LIGHTS_BEGIN)
       .replace('#include <lights_fragment_end>', FRAG_LIGHT)

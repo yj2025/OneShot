@@ -92,6 +92,34 @@ function lathe(points, seg = 36) {
   return g;
 }
 
+// 인쇄 표시(2026-12-06 렌즈 앞 디테일 묶음): 실제 조준경의 다이얼에는 흰 눈금과 숫자가 있다. critic 76·79가 조준경을 '무늬 없는 무광 원통'으로 읽었다.
+// 접안 벨에도 배율·일련번호를 찍었다가 뺐다: 렌즈 0.15 m 앞의 벨은 초점 밖이라 흰 글자가 번진 흰 줄·반점으로 남았고, 확대 A/B 156·158에서
+// 판정이 그 장면(13·22·26)마다 '흐린 물체 위의 또렷한 흰 반사'로 읽고 기준선을 골랐다. 렌즈에서 먼 다이얼 눈금만 둔다.
+// 캔버스에 그린 투명 텍스처를 몸통보다 0.2 mm 큰 원통 조각에 섞어 그린다. alphaTest로 자르면 0.1~0.2 m 앞의 흐린 글자가 화소 단위 점으로 깨져 움직일 때 반짝였다. 칠은 닳아 군데군데 옅어진다
+function dialTexture(seed) {
+  const W = 1024, H = 128, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'); x.clearRect(0, 0, W, H);
+  x.fillStyle = x.strokeStyle = 'rgba(196,194,186,0.9)';
+  // 다이얼 둘레의 눈금 40칸(5칸마다 긴 눈금과 숫자), 윗변 쪽
+  for (let i = 0; i < 40; i++) {
+    const px = (i + 0.5) * W / 40, long = i % 5 === 0;
+    x.fillRect(px - 2, 6, 4, long ? 52 : 30);
+    if (long) { x.font = 'bold 44px sans-serif'; x.textAlign = 'center'; x.fillText(String(i / 5), px + 22, 112); }
+  }
+  // 닳음: 칠이 점점이 빠진다(앞쪽 가장자리일수록)
+  x.globalCompositeOperation = 'destination-out';
+  let a = seed * 9301 + 49297; const r = () => ((a = (a * 9301 + 49297) % 233280) / 233280);
+  for (let i = 0; i < 260; i++) { x.fillStyle = `rgba(0,0,0,${0.2 + r() * 0.4})`; x.fillRect(r() * W, r() * H, 3 + r() * 10, 2 + r() * 6); }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  return tex;
+}
+// 원통 조각(축 = 'z' 또는 'y' 또는 'x')에 표시를 붙인다. 각도는 CylinderGeometry의 θ(z축으로 돌린 뒤 0 = 아래, π/2 = 오른쪽, π = 위)
+function markDecal(g, mat, r, h, p, axis, th0 = 0, thLen = Math.PI * 2) {
+  const geo = new THREE.CylinderGeometry(r, r, h, 48, 1, true, th0, thLen);
+  if (axis === 'z') geo.rotateX(Math.PI / 2); else if (axis === 'x') geo.rotateZ(-Math.PI / 2);
+  const m = new THREE.Mesh(geo, mat); m.position.set(...p); g.add(m); return m;
+}
+
 // 조준경 형상. 반환: { group, imageMat }
 export function buildScope(M) {
   const S = SCOPE, g = new THREE.Group();
@@ -133,6 +161,11 @@ export function buildScope(M) {
     box([0.034, 0.024, 0.014], [0, 0.130, z]);
     box([0.006, 0.010, 0.012], [0.019, 0.126, z], M.worn);   // 클램프 볼트
   }
+  // 인쇄 표시: 칠(흰 인쇄 잉크, 거칠기 0.7, 반사율은 텍스처 색). 고저·좌우 다이얼의 옆면 둘레
+  const ink = (tex) => bcMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.7, metalness: 0.0, envMapIntensity: 1, specularIntensity: 1 }, { grime: 0, physical: true, body: true });
+  const dialInk = ink(dialTexture(41));
+  markDecal(g, dialInk, 0.0127, 0.017, [0, S.axisY + 0.023, 0.048], 'y');
+  markDecal(g, dialInk, 0.0127, 0.017, [0.023, S.axisY, 0.048], 'x');
   // 렌즈: 어두운 유리(반사만 보인다)와 그 위에 더하는 조준경 상
   // 접안렌즈는 반사 방지 코팅이 되어 있고, 조준할 때 비치는 것은 어두운 얼굴과 카메라뿐이다. 반사를 약하게 둬야 위에 더하는 상이 뿌옇게 뜨지 않는다
   const glass = bcMaterial({ color: 0x050608, roughness: 0.05, metalness: 0.0, envMapIntensity: 0.5, specularIntensity: 0.3 }, { grime: 0, physical: true, body: true });

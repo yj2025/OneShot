@@ -31,6 +31,10 @@ export function profilePart(group, mat, pts, w, x = 0, bevel = 0.003, holes = []
   const m = new THREE.Mesh(g, mat); group.add(m); return m;
 }
 // 칠한 금속·폴리머 표면(긁힘, 얼룩, 손때). scratch: 긁힘 색, stain: 둥근 얼룩 색. 기본값은 C5 카빈·권총의 검은 칠이다
+// 렌즈 앞의 고운 결(materials.js uMicro, 2026-12-06): [요철 높이 µm, 반사율 얼룩, 거칠기 얼룩, 결의 배율(클수록 잘다)]
+//  폴리머(성형 결)가 가장 거칠고, 인산염 강철은 잘고 얼룩이 많고, 아노다이징 알루미늄(조준경, 레일)은 매끈하다
+// 셋째 값(거칠기 얼룩)은 A/B 156에서 조준경과 총몸의 광택이 '고르게 매끈한 유광 띠'로 읽혀 0.08~0.12에서 0.2~0.3으로 올렸다(2 cm 크기 얼룩, 거칠기 ±0.06~0.09)
+export const MICRO = { polymer: [120, 0.25, 0.2, 1.0], steel: [50, 0.3, 0.2, 1.4], anodized: [25, 0.12, 0.3, 1.8], wood: [40, 0.1, 0.05, 0.7] };
 export function wearTexture(base, seed, { scratch = 'rgba(170,170,160,0.3)', stain = 'rgba(200,195,180,0.10)' } = {}) {
   const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
   const x = c.getContext('2d');

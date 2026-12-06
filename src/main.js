@@ -23,7 +23,7 @@ import { ScopeView } from './scope.js';
 import { LocalProbe } from './localprobe.js';
 import { OSD } from './osd.js';
 import { bakeLight, skyGain, volUniforms, probeLight } from './lightbake.js';
-import { bcMaterial, setBodyArms, setHandCaps, handUniforms, gloveDust, gloveSpec, markCoreMaterials } from './materials.js';
+import { bcMaterial, setBodyArms, setHandCaps, handUniforms, gloveDust, gloveSpec, markCoreMaterials, microOn } from './materials.js';
 import { GLOVE_PANELS } from './hands.js';
 
 // 공개용 빌드(npm run release, 4단계 ④)는 주소의 매개변수를 읽지 않는다: 시험용 진입 경로(test, clock, view, tour, vp …)와 window.__bc가 열리지 않는다
@@ -338,6 +338,8 @@ class Game {
     // 손가락 맞닿음 가림: 낮은 품질에서는 끈다(뷰모델 화소마다 캡슐 30개를 훑는다)
     //  세기 1.5: 캡슐을 축 위의 가장 가까운 구 하나로 보면 긴 원기둥이 가리는 하늘을 덜 센다(옆에서 본 원기둥은 구보다 넓다)
     handUniforms.uHandK.value = this.settings.quality === 'low' ? 0 : 1.5;
+    // 렌즈 앞 총의 고운 결(materials.js uMicro): 낮은 품질에서 끈다
+    microOn.value = this.settings.quality === 'low' ? 0 : 1;
     this.scope?.setQuality(this.settings.quality);
     this.fx?.setQuality(this.settings.quality);
     if (this.probe && this.vm) this.probe.attach(this.vm.nodes, this.settings.quality !== 'low');
@@ -1375,6 +1377,7 @@ function vmMatOverride(g, o) {
     if (m.vertexColors !== vcol) { m.vertexColors = vcol; m.needsUpdate = true; }
     if (u.bc && u.bc.uFinish) { if (u.orig.finish === undefined) u.orig.finish = u.bc.uFinish.value; u.bc.uFinish.value = on && o.finish != null ? o.finish : u.orig.finish; }
     // gloss: 0이면 장갑의 매끈한 판(합성 가죽 손바닥과 손끝, 고무 보호대: hands.js aGloss)도 천으로 그린다(check (l) ③이 천의 응답만 보게)
+    if (u.bc && u.bc.uMicro) { if (!u.orig.micro) u.orig.micro = u.bc.uMicro.value.clone(); if (on && o.micro) u.bc.uMicro.value.fromArray(o.micro); else u.bc.uMicro.value.copy(u.orig.micro); }
     if (u.bc && u.bc.uGlossOn) { if (u.orig.gloss === undefined) u.orig.gloss = u.bc.uGlossOn.value; u.bc.uGlossOn.value = on && o.gloss === 0 ? 0 : u.orig.gloss; }
     if (u.orig.sheen) { if (on && o.sheen != null) m.sheenColor.setScalar(o.sheen); else m.sheenColor.copy(u.orig.sheen); m.sheenRoughness = on && o.sheenRough != null ? o.sheenRough : u.orig.sheenRough; }
   }

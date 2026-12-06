@@ -4,7 +4,7 @@
 //  손과 팔의 자세(weapons.js POSES, BUTT)를 세 총이 함께 쓰므로 손잡이와 개머리판 끝은 같은 자리에 두고, 총의 길이와 덮개·탄창의 생김새가 다르다
 import * as THREE from 'three';
 import { bcMaterial } from './materials.js';
-import { part, cylPart, profilePart, wearTexture } from './parts.js';
+import { part, cylPart, profilePart, wearTexture, MICRO } from './parts.js';
 import { buildScope } from './scope.js';
 import { buildIronSights } from './ironsight.js';
 import { rbox as gripBox } from './hands.js';
@@ -38,10 +38,10 @@ function woodTexture(base, seed) {
 export function rifleMaterials(M) {
   const ALU = [0.88, 0.89, 0.9];
   const R = {
-    wood: bcMaterial({ map: woodTexture('#7a4524', 23), roughness: 0.45, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.5 }, body: true }),
-    bakelite: bcMaterial({ map: wearTexture('#5a2c16', 29, { scratch: 'rgba(150,90,60,0.3)', stain: 'rgba(60,50,40,0.10)' }), roughness: 0.5, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.5 }, body: true }),
-    fde: bcMaterial({ map: wearTexture('#7d6a4f', 31, { scratch: 'rgba(200,190,170,0.35)', stain: 'rgba(60,50,40,0.10)' }), roughness: 0.55, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { bare: ALU, polish: 0.45 }, body: true }),
-    fdePoly: bcMaterial({ map: wearTexture('#73624a', 37, { scratch: 'rgba(170,160,140,0.3)', stain: 'rgba(60,50,40,0.10)' }), roughness: 0.6, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.5 }, body: true }),
+    wood: bcMaterial({ map: woodTexture('#7a4524', 23), roughness: 0.45, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.5, micro: MICRO.wood }, body: true }),
+    bakelite: bcMaterial({ map: wearTexture('#5a2c16', 29, { scratch: 'rgba(150,90,60,0.3)', stain: 'rgba(60,50,40,0.10)' }), roughness: 0.5, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.5, micro: MICRO.polymer }, body: true }),
+    fde: bcMaterial({ map: wearTexture('#7d6a4f', 31, { scratch: 'rgba(200,190,170,0.35)', stain: 'rgba(60,50,40,0.10)' }), roughness: 0.55, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { bare: ALU, polish: 0.45, micro: MICRO.steel }, body: true }),
+    fdePoly: bcMaterial({ map: wearTexture('#73624a', 37, { scratch: 'rgba(170,160,140,0.3)', stain: 'rgba(60,50,40,0.10)' }), roughness: 0.6, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.5, micro: MICRO.polymer }, body: true }),
   };
   for (const k in R) R[k].name = k;
   return R;
