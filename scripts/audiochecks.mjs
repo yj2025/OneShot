@@ -58,17 +58,20 @@ export function audioChecks(stats, errors = []) {
   //  처음 정한 (재1) '주변음 최댓값 + 10 dB'와 (재2) 문턱 '주변음 RMS + 6 dB'는 (음2)(몸 소리 봉우리 ≤ −10.1 dBFS)와 함께 만족할 수 없어 새 소리를 재기 전에 고쳤다
   //  (딸깍의 봉우리와 20 ms RMS는 약 10 dB 차이라, 20 ms RMS −14.5 dB는 봉우리 약 −5 dBFS다. PROGRESS.md 2026-12-06)
   //  게임은 동작마다 변종 둘 중 하나를 고른다: (재1)(재2)는 두 변종(reload_<kind>, reload_<kind>_v1) 가운데 나쁜 쪽으로, (재3)은 변종 0으로 판단한다
+  //  2026-12-06 23:01(재장전 소리 다시 만들기): (재1)(재2)를 1~8 kHz 대역 엔벨로프(env20HiDb)로 바꿨다. 전 대역으로 재면 실외 주변음의 125~500 Hz가 기준을 정해,
+  //  봉우리 상한((음2)) 아래에서 넘으려면 소리를 crest 6~9 dB로 눌러야 했고(tame), 사용자가 그 소리를 '별로'라 했다. 1~8 kHz는 딸깍과 쇠 울림의 대역이고
+  //  주변음은 이 대역에서 12~14 dB 작다. 기준은 처음 정했던 '주변음 최댓값 + 10 dB'와 '주변음 RMS + 6 dB'로 돌렸다. 전 대역 값은 참고로 적는다
   const amb = by('ambient_outdoor'), rl = RELOADS.map((k) => [k, by('reload_' + k), by('reload_' + k + '_v1')]);
-  const missing = rl.filter(([, s, s1]) => !s?.env20Db || !s1?.env20Db).map(([k]) => RNAME[k]);
-  if (missing.length || !amb?.env20Db) {
-    for (const n of ['(재1)', '(재2)', '(재3)']) checks.push({ name: `${n} 재장전 소리`, ok: false, detail: `잴 수 없음: 재장전 렌더 없음 [${missing.join(', ')}]${amb?.env20Db ? '' : ', 주변음 엔벨로프 없음'}` });
+  const missing = rl.filter(([, s, s1]) => !s?.env20HiDb || !s1?.env20HiDb).map(([k]) => RNAME[k]);
+  if (missing.length || !amb?.env20HiDb) {
+    for (const n of ['(재1)', '(재2)', '(재3)']) checks.push({ name: `${n} 재장전 소리`, ok: false, detail: `잴 수 없음: 재장전 렌더 없음 [${missing.join(', ')}]${amb?.env20HiDb ? '' : ', 주변음 엔벨로프 없음'}` });
   } else {
-    const ambMax = Math.max(...amb.env20Db), thr = amb.rmsDb + 3;
-    const r1 = rl.map(([k, s, s1]) => ({ k, max: Math.min(Math.max(...s.env20Db), Math.max(...s1.env20Db)) }));
-    checks.push({ name: '(재1) 네 총의 빈 탄창 재장전 소리가 실외 주변음보다 크다(20 ms RMS 최댓값이 주변음의 같은 값보다 4 dB 이상)', ok: r1.every((x) => x.max >= ambMax + 4),
-      detail: r1.map((x) => `${RNAME[x.k]} ${x.max.toFixed(1)} dB`).join(', ') + ` / 주변음 ${ambMax.toFixed(1)} dB, 기준 ${(ambMax + 4).toFixed(1)} dB` });
-    // (재2) 따로 들리는 소리 덩어리(주변음 RMS + 3 dB를 넘는 20 ms 창이 이어진 구간, 40 ms 미만의 틈은 잇는다)의 수와 그 창들의 합친 길이
-    const seg = (s) => { const on = s.env20Db.map((v) => v > thr); let n = 0, gap = 99, secs = 0;
+    const ambMax = Math.max(...amb.env20HiDb), thr = amb.rmsHiDb + 6;
+    const r1 = rl.map(([k, s, s1]) => ({ k, max: Math.min(Math.max(...s.env20HiDb), Math.max(...s1.env20HiDb)), full: Math.min(Math.max(...s.env20Db), Math.max(...s1.env20Db)) }));
+    checks.push({ name: '(재1) 네 총의 빈 탄창 재장전 소리가 실외 주변음보다 크다(1~8 kHz 20 ms RMS 최댓값이 주변음의 같은 값보다 10 dB 이상)', ok: r1.every((x) => x.max >= ambMax + 10),
+      detail: r1.map((x) => `${RNAME[x.k]} ${x.max.toFixed(1)} dB`).join(', ') + ` / 주변음 ${ambMax.toFixed(1)} dB, 기준 ${(ambMax + 10).toFixed(1)} dB (참고: 전 대역 ${r1.map((x) => x.full.toFixed(1)).join('·')}, 주변음 ${Math.max(...amb.env20Db).toFixed(1)})` });
+    // (재2) 따로 들리는 소리 덩어리(1~8 kHz에서 주변음 RMS + 6 dB를 넘는 20 ms 창이 이어진 구간, 40 ms 미만의 틈은 잇는다)의 수와 그 창들의 합친 길이
+    const seg = (s) => { const on = s.env20HiDb.map((v) => v > thr); let n = 0, gap = 99, secs = 0;
       for (const o of on) { if (o) { if (gap >= 2) n++; gap = 0; secs += 0.02; } else gap++; }
       return { n, secs }; };
     const r2 = rl.map(([k, s, s1]) => {
@@ -76,12 +79,30 @@ export function audioChecks(stats, errors = []) {
       const need = k === 'pistol' ? [4, 0.25] : [5, 0.35];
       return { k, n, secs, ok: n >= need[0] && secs >= need[1] - 1e-9, need };
     });
-    checks.push({ name: '(재2) 재장전 동안 소리가 이어진다(소리 덩어리 소총 5개·권총 4개 이상, 주변음 RMS + 3 dB를 넘는 시간 소총 0.35초·권총 0.25초 이상)', ok: r2.every((x) => x.ok),
+    checks.push({ name: '(재2) 재장전 동안 소리가 이어진다(소리 덩어리 소총 5개·권총 4개 이상, 1~8 kHz에서 주변음 RMS + 6 dB를 넘는 시간 소총 0.35초·권총 0.25초 이상)', ok: r2.every((x) => x.ok),
       detail: r2.map((x) => `${RNAME[x.k]} ${x.n}개 ${x.secs.toFixed(2)}초`).join(', ') + ` / 문턱 ${thr.toFixed(1)} dB` });
     // (재3) 대역 분포(소리 전체, 옥타브 대역 dB, −40 dB 아래는 −40으로)의 차이: 대역별 차이의 RMS
     const bd = (s) => Object.values(s.bandEnergyAllDb).map((v) => Math.max(-40, v)), pairs = [];
     for (let i = 0; i < rl.length; i++) for (let j = i + 1; j < rl.length; j++) { const a = bd(rl[i][1]), b = bd(rl[j][1]); pairs.push({ p: `${RNAME[rl[i][0]]}–${RNAME[rl[j][0]]}`, d: Math.sqrt(a.reduce((s, v, q) => s + (v - b[q]) ** 2, 0) / a.length) }); }
     checks.push({ name: '(재3) 네 총의 재장전 소리가 서로 다르다(모든 쌍의 대역 분포 차이 ≥ 3 dB)', ok: pairs.every((x) => x.d >= 3), detail: pairs.map((x) => `${x.p} ${x.d.toFixed(1)}`).join(', ') });
+  }
+
+  // (재5)(재6) 동작 소리의 모양(2026-12-06 23:01 재장전 소리 다시 만들기, 사용자 '총 장전소리 별론데? 실제 총장전소리 참고해서 다시 만들어').
+  //  동작 소리 하나씩을 울림 없이 마이크 사슬 뒤에서 잰다(audio.js partShape, offlineStats shapes). 두 변종 모두 본다. 고치기 전 빌드의 값은 out/dev/reload2/shapes-before.log
+  //  (재5) 탄창이 걸리는 딸깍과 노리쇠가 닫히는 소리는 쇠끼리 0.1 ms 안팎으로 부딪는 충격이다: 봉우리가 20 ms 평균보다 12 dB 넘게 솟고, 꼭대기가 눌리지 않는다(봉우리 1 dB 안 표본 8개 이하)
+  //  (재6) 탄창이 빠지고 들어가는 소리, 장전 손잡이를 당기는 소리는 표면이 걸렸다 풀리는 잔 충격이 부품을 울리는 것이다: 첨도 6 이상(가우스 잡음은 3), 스펙트럼 평탄도 0.3 이하(모드가 보인다)
+  const shapes = stats.sounds.filter((s) => s.name.startsWith('shape_rl_'));
+  const shp = (k, part) => shapes.filter((s) => s.name === `shape_rl_${k}_${part}` || s.name === `shape_rl_${k}_${part}_v1`);
+  if (!shapes.length) for (const n of ['(재5)', '(재6)']) checks.push({ name: `${n} 재장전 동작 소리의 모양`, ok: false, detail: '잴 수 없음: shape_ 렌더 없음(audioTest({ shapes: true }))' });
+  else {
+    const hits5 = RELOADS.flatMap((k) => ['seat', 'slam'].flatMap((part) => shp(k, part).map((s) => ({ k, part, s }))));
+    const bad5 = hits5.filter(({ s }) => !(s.crestDb >= 12 && s.top <= 8));
+    checks.push({ name: '(재5) 탄창 걸림과 노리쇠 닫힘이 눌리지 않은 충격이다(봉우리 − 20 ms 최댓값 ≥ 12 dB, 봉우리 1 dB 안 표본 ≤ 8)', ok: hits5.length === 16 && bad5.length === 0,
+      detail: (bad5.length ? `못 넘음 ${bad5.length}/${hits5.length}: ` : `모두 넘음 ${hits5.length}: `) + (bad5.length ? bad5 : hits5).map(({ k, part, s }) => `${RNAME[k]} ${part}${s.name.endsWith('_v1') ? "'" : ''} ${s.crestDb} dB·${s.top}`).join(', ') });
+    const sl6 = RELOADS.flatMap((k) => (k === 'pistol' ? ['out', 'enter'] : ['out', 'enter', 'pull']).flatMap((part) => shp(k, part).map((s) => ({ k, part, s }))));
+    const bad6 = sl6.filter(({ s }) => !(s.kurt >= 6 && s.flat <= 0.3));
+    checks.push({ name: '(재6) 탄창 빠짐·들어감과 장전 손잡이 당김이 잡음이 아니라 걸렸다 풀리는 잔 충격이다(첨도 ≥ 6, 평탄도 ≤ 0.3)', ok: sl6.length === 22 && bad6.length === 0,
+      detail: (bad6.length ? `못 넘음 ${bad6.length}/${sl6.length}: ` : `모두 넘음 ${sl6.length}: `) + (bad6.length ? bad6 : sl6).map(({ k, part, s }) => `${RNAME[k]} ${part}${s.name.endsWith('_v1') ? "'" : ''} ${s.kurt}·${s.flat}`).join(', ') });
   }
 
   const clipped = stats.sounds.filter(s => s.clipped).map(s => s.name);

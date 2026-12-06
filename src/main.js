@@ -1255,7 +1255,9 @@ class Game {
         }
         return out;
       },
-      async audioTest(o = {}) { return g.sound.offlineStats({ ...o, reloads: Object.fromEntries(['carbine', 'akm', 'scar', 'pistol'].map((k) => [k, reloadTimeline(k === 'pistol' ? WEAPONS.pistol : RIFLES[k], true)])) }); },
+      // 렌더링한 소리 하나(captured)를 일반 배열로 돌려준다(scripts/wav.mjs가 WAV로 쓴다)
+      captured(name) { const x = g.sound.captured?.[name]; return x ? Array.from(x) : null; },
+      async audioTest(o = {}) { if (typeof o.capture === 'string') o = { ...o, capture: new RegExp(o.capture) }; return g.sound.offlineStats({ shapes: true, ...o, reloads: Object.fromEntries(['carbine', 'akm', 'scar', 'pistol'].map((k) => [k, reloadTimeline(k === 'pistol' ? WEAPONS.pistol : RIFLES[k], true)])) }); },
       // 수동 시계에서 1/60초짜리 프레임을 n번 진행한다 (입력은 그 사이에 실제 이벤트로 넣는다)
       // 봇의 관절 15개와 발 디딤 상태(검사 (r)(s)용, 2단계 ②)
       vmAim() { const m = g.vm.muzzleWorld, d = g.vm.dirWorld; return { m: [m.x, m.y, m.z], d: [d.x, d.y, d.z] }; },
