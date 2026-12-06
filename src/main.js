@@ -1,5 +1,5 @@
 // 잿빛 훈련장 — 바디캠 스타일 1인칭 슈터
-import { controlsHTML } from './controls.js';
+import { controlsHTML, CONTROLS } from './controls.js';
 import { FrameStats, reportText, defaultQuality, isSoftwareRenderer, slowHint, copyText } from './report.js';
 import THREE_LICENSE from '../node_modules/three/LICENSE?raw';
 import { GpuTimer } from './gputime.js';
@@ -10,14 +10,14 @@ import { Squad } from './squad.js';
 import { buildTextures } from './textures.js';
 import { Level, FL } from './level.js';
 import { FX } from './fx.js';
-import { Viewmodel, BUTT, RIFLES, WEAPONS } from './weapons.js';
+import { Viewmodel, BUTT, RIFLES, WEAPONS, reloadTimeline } from './weapons.js';
 import { Range, LINE } from './range.js';
 import { Player, GAIT } from './player.js';
 import { Bot, angDiff } from './bots.js';
 import { prepareBody } from './body.js';
 import { AIAUDIT } from './aiaudit.js';
 import { makeLayout, prepareLayout } from './layout.js';
-import { Sound, MIX } from './audio.js';
+import { Sound, MIX, reloadSounds } from './audio.js';
 import { Post, OVERSCAN } from './post.js';
 import { ScopeView } from './scope.js';
 import { LocalProbe } from './localprobe.js';
@@ -175,7 +175,7 @@ class Game {
     const T = { concrete: '콘크리트 바닥', plaster: '회반죽 벽', ceiling: '천장 타일', block: '블록 외벽', asphalt: '아스팔트', gravel: '자갈', corrugated: '골판 강판', plywood: '합판', linoleum: '리놀륨', cardboard: '종이 상자', locker: '사물함', fabric: '천', chainlink: '철망', holes: '탄흔', puff: '먼지', weeds: '잡초', sign: '안내판', plywoodB: '합판', plywoodC: '합판', flash: '총구 화염', stain: '얼룩', paper: '서류', crack: '균열' };
     this.tex = await buildTextures(SEED, (p, k) => this.setLoad(p * 0.45, `재질 만드는 중: ${T[k] || k}`), frame); lap('texGen');
     this.sound = new Sound(SEED);
-    await this.sound.generate((p) => this.setLoad(0.45 + p * 0.35, '소리 합성 중: 총성, 발소리, 공간 잔향')); lap('sound');
+    await this.sound.generate((p) => this.setLoad(0.45 + p * 0.35, '소리 합성 중: 총성, 발소리, 공간 잔향'), frame); lap('sound');
     this.setLoad(0.8, '건물과 마당 짓는 중');
     await frame();
     this.level = new Level(this.tex, SEED, this.settings.quality);
@@ -371,6 +371,7 @@ class Game {
       S.quality = e.target.value; sync(); saveSettings(S);
       const u = new URL(location.href); if (u.searchParams.has('quality')) u.searchParams.set('quality', S.quality);
       $('quality-note').textContent = '품질을 바꾸는 중입니다. 다시 불러옵니다…';
+      this.leaving = true;   // 스스로 다시 불러올 때는 나가기 확인을 띄우지 않는다(아래 beforeunload)
       setTimeout(() => location.replace(u.toString()), 60);
     };
     let back = 'menu';
@@ -399,6 +400,13 @@ class Game {
     });
     // 무기 창을 B나 Esc로 닫는 것은 키 사건 안에서 한다(마우스 잠금을 다시 걸려면 사용자 입력 안이어야 한다). 같은 키가 update에서 창을 다시 열지 않게 표시한다
     addEventListener('keydown', (e) => { if (this.buyOpen && (e.code === 'KeyB' || e.code === 'Escape')) { e.preventDefault(); this.closeBuy(); this.buyClosedKey = e.code; } });
+    // 탭 닫힘 막기(2026-12-06 사용자 지시 'ctrl + w 누르면 창 종료되는 단축키 때문에 키보드 조작할때 불편해 이거 막는거 필요'). Ctrl은 천천히 걷기라
+    //  W를 누른 채 Ctrl을 누르면 W의 자동 반복이 Ctrl+W가 된다. Chrome은 Ctrl+W·Ctrl+T·Ctrl+N을 페이지가 막지 못하게 두므로, 대전·연습 중(플레이와 일시정지)에
+    //  탭을 닫거나 새로 고치려 하면 나가기 확인을 띄운다. 품질을 바꿔 스스로 다시 불러올 때(leaving)와 그래픽 장치를 잃었을 때는 묻지 않는다.
+    //  막을 수 있는 Ctrl 조합(Ctrl+R 새로 고침, Ctrl+S 저장, Ctrl+D 북마크 따위)은 플레이 중 게임 키와 겹치면 기본 동작을 막는다(검사 (키1)(키2))
+    const GAME_KEYS = new Set(CONTROLS.flatMap((c) => c.input).filter((k) => !k.startsWith('mouse:')));
+    addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && this.phase === 'playing' && GAME_KEYS.has(e.code)) e.preventDefault(); });
+    addEventListener('beforeunload', (e) => { if ((this.phase === 'playing' || this.phase === 'paused') && !this.leaving && !this.contextLost) { e.preventDefault(); e.returnValue = ''; } });
     $('btn-resume').onclick = () => this.startPlay(true);
     $('btn-quit').onclick = () => { this.reset(); this.phase = 'menu'; show('menu'); };
     $('btn-restart').onclick = () => { this.reset(); this.startPlay(); };
@@ -434,7 +442,8 @@ class Game {
     this.prepTimer = setTimeout(() => {
       this.prepTimer = null;
       if (this.phase !== 'menu' && this.phase !== 'paused') { if (this.phase !== 'loading') this.prepTimer = setTimeout(() => { this.prepTimer = null; this.prepIdle(); }, 1500); return; }
-      if (this.vm.prepNext()) this.prepIdle();
+      // 재장전 소리(audio.js prepNext)와 다른 두 소총의 굽기(weapons.js prepNext)를 메뉴에서 쉬는 동안 조금씩 한다
+      const more = this.sound.prepNext(); if (this.vm.prepNext() || more) this.prepIdle();
     }, 400);
   }
   // 모드(2026-12-05): 'match'(봇 넷과의 대전) 또는 'practice'(사격 연습: 봇 없음, 마당 남쪽 사격선, 표적). 바뀌면 판을 새로 놓는다
@@ -793,7 +802,9 @@ class Game {
     }
     p.events.length = 0;
     for (const e of this.vm.events) {
-      const RL = MIX.reload, map = { reloadStart: ['rustle', MIX.rustle.reload], magOut: ['magOut', RL.magOut], magIn: ['magIn', RL.magIn], charge: ['charge', RL.charge], dry: ['dry', RL.dry], switch: ['rustle', MIX.rustle.switch] };
+      // 재장전 단계의 소리는 총마다 다른 표(audio.js RELOAD_SND)에서 온다. 측정(npm run audio)도 같은 표를 쓴다
+      const RL = MIX.reload, map = { dry: ['dry', RL.dry], switch: ['rustle', MIX.rustle.switch] };
+      if (e.kind) for (const [snd, gain, delay = 0] of reloadSounds(e.kind, e.type)) this.sound.play(snd, { gain, send: RL.hand, delay });
       if (map[e.type]) this.sound.play(map[e.type][0], { gain: map[e.type][1], send: RL.send });
       if (e.type === 'switch') this.sound.play('magIn', { gain: RL.switchMag, send: 0.1, delay: 0.15 });
       if (e.type === 'magDrop') this.sound.play('tink_' + (e.mat === 'metal' ? 'metal' : e.mat === 'gravel' || e.mat === 'water' ? 'gravel' : 'concrete'), { gain: MIX.reload.magDrop, rate: 0.55, send: 0.2 });
@@ -1218,7 +1229,33 @@ class Game {
       },
       perfStart(o = {}) { g.perf = { frames: [], cpu: [], t0: performance.now(), d0: g.distance }; g.gt.on = !!o.gpu; g.gt.done = []; },
       perfStop() { const r = g.perf; g.perf = null; g.gt.on = false; return { gpu: g.gt.done.map(([i, t, p]) => [i - 1, t, p]), frames: r.frames.slice(2), cpu: r.cpu.slice(1), seconds: (performance.now() - r.t0) / 1000, renderScale: SCALE[g.settings.quality], canvas: `${innerWidth}x${innerHeight}`, distance: g.distance - r.d0 }; },
-      async audioTest() { return g.sound.offlineStats(); },
+      // 재장전 소리는 총 넷의 빈 탄창 재장전 시각표(weapons.js reloadTimeline)로 렌더링한다
+      // 빈 탄창 자리 검사((탄1), 2026-12-06): 총마다 탄창을 뺀 채, 탄창 윗면 가운데와 그 앞뒤 15 mm 자리 아래에서 위(총 좌표 +y)로 광선을 쏘아
+      //  처음 닿는 높이를 탄창 윗면 높이와 함께 돌려준다(총 좌표, m). 보이지 않는 부품(빠진 탄창, 꺼 둔 조준기)은 빼고 잰다.
+      //  광선은 탄창이 들어가는 방향(magAxis, 없으면 총 좌표 +y)으로 쏜다. 권총은 손잡이 축이다(손잡이가 15° 뒤로 누워 있어 똑바로 위로 쏘면 뒷벽에 바로 닿는다)
+      magWell() {
+        const out = {}, list = { ...g.vm.rifles, pistol: g.vm.models.pistol }, rc = new THREE.Raycaster();
+        for (const [k, mdl] of Object.entries(list)) {
+          const grp = mdl.group, vis = mdl.mag.visible;
+          mdl.mag.visible = true; mdl.mag.position.copy(mdl.magPos); mdl.mag.rotation.set(0, 0, 0); grp.updateMatrixWorld(true);
+          const inv = grp.matrixWorld.clone().invert(), v = new THREE.Vector3(), pts = [];
+          mdl.mag.traverse((o) => { if (!o.isMesh) return; const m = inv.clone().multiply(o.matrixWorld), pa = o.geometry.attributes.position; for (let i = 0; i < pa.count; i++) pts.push(v.fromBufferAttribute(pa, i).applyMatrix4(m).clone()); });
+          const top = Math.max(...pts.map((p) => p.y)), near = pts.filter((p) => p.y > top - 0.006), zc = (Math.min(...near.map((p) => p.z)) + Math.max(...near.map((p) => p.z))) / 2;
+          mdl.mag.visible = false;
+          // 총 그룹 자신은 숨어 있어도 잰다(들지 않은 총). 그 아래의 숨은 부품(빠진 탄창, 꺼 둔 조준기)만 뺀다
+          const meshes = []; grp.traverse((o) => { if (!o.isMesh) return; for (let a = o; a && a !== grp; a = a.parent) if (!a.visible) return; meshes.push(o); });
+          const hits = [-0.015, 0, 0.015].map((dz) => {
+            const ax = (mdl.magAxis || new THREE.Vector3(0, 1, 0)).clone().normalize();
+            const o = new THREE.Vector3(0, top, zc + dz).addScaledVector(ax, -0.08).applyMatrix4(grp.matrixWorld), d = ax.clone().transformDirection(grp.matrixWorld);
+            rc.set(o, d); rc.far = 1; const h = rc.intersectObjects(meshes, false)[0];
+            return h ? +h.point.clone().applyMatrix4(inv).y.toFixed(4) : null;
+          });
+          mdl.mag.visible = vis;
+          out[k] = { magTop: +top.toFixed(4), z: +zc.toFixed(4), hits };
+        }
+        return out;
+      },
+      async audioTest(o = {}) { return g.sound.offlineStats({ ...o, reloads: Object.fromEntries(['carbine', 'akm', 'scar', 'pistol'].map((k) => [k, reloadTimeline(k === 'pistol' ? WEAPONS.pistol : RIFLES[k], true)])) }); },
       // 수동 시계에서 1/60초짜리 프레임을 n번 진행한다 (입력은 그 사이에 실제 이벤트로 넣는다)
       // 봇의 관절 15개와 발 디딤 상태(검사 (r)(s)용, 2단계 ②)
       vmAim() { const m = g.vm.muzzleWorld, d = g.vm.dirWorld; return { m: [m.x, m.y, m.z], d: [d.x, d.y, d.z] }; },

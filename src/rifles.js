@@ -4,7 +4,7 @@
 //  손과 팔의 자세(weapons.js POSES, BUTT)를 세 총이 함께 쓰므로 손잡이와 개머리판 끝은 같은 자리에 두고, 총의 길이와 덮개·탄창의 생김새가 다르다
 import * as THREE from 'three';
 import { bcMaterial } from './materials.js';
-import { part, cylPart, profilePart, wearTexture, MICRO } from './parts.js';
+import { part, cylPart, profilePart, wearTexture, MICRO, pocketBox, pocketLiner } from './parts.js';
 import { buildScope } from './scope.js';
 import { buildIronSights } from './ironsight.js';
 import { rbox as gripBox } from './hands.js';
@@ -15,7 +15,7 @@ const PHYS = { envMapIntensity: 1, specularIntensity: 1 };
 // 셸락 칠한 목재: 길이 방향 결(가는 어두운 줄과 넓은 색 띠), 옹이 자국, 손때로 닳은 밝은 자리. 텍스처 한 장 = 25 cm(repeat 4/m)
 function woodTexture(base, seed) {
   const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
-  const x = c.getContext('2d');
+  const x = c.getContext('2d', { willReadFrequently: true });
   x.fillStyle = base; x.fillRect(0, 0, S, S);
   let a = seed * 9301 + 49297; const r = () => ((a = (a * 9301 + 49297) % 233280) / 233280);
   for (let i = 0; i < 26; i++) { const y = r() * S, h = 4 + r() * 22, d = r() < 0.5; x.fillStyle = d ? `rgba(40,18,6,${0.08 + r() * 0.12})` : `rgba(200,120,60,${0.05 + r() * 0.08})`; x.fillRect(0, y, S, h); }
@@ -71,7 +71,10 @@ function buildAkSights(M) {
 export function buildAK(M, RM) {
   const g = new THREE.Group();
   // 리시버(찍어 낸 강판): 덮개(골 진 윗면), 옆면 리벳과 탄피 배출구, 뒤 고정쇠
-  part(g, M.steel, [0.046, 0.058, 0.27], [0, 0.06, -0.07]);
+  //  밑면에 탄창 자리(폭 29 mm, 길이 66 mm, 깊이 31 mm)가 뚫려 있다. 탄창을 빼면 그 안이 그늘져 보인다(2026-12-06 사용자 지적, 사진: 탄창을 뺀 실제 AK의 탄창 자리)
+  const WELL = { hx: 0.0145, z0: -0.132, z1: -0.066 };
+  pocketBox(g, M.steel, [0.046, 0.058, 0.27], [0, 0.06, -0.07], { ...WELL, depth: 0.031 });
+  pocketLiner(g, M.cavity, 0, WELL.hx, WELL.z0, WELL.z1, 0.031, 0.062);
   part(g, M.steel, [0.044, 0.02, 0.22], [0, 0.096, -0.04]);                  // 덮개
   for (let i = 0; i < 4; i++) part(g, M.steel, [0.046, 0.004, 0.012], [0, 0.104, -0.13 + i * 0.022]);   // 덮개의 골
   cylPart(g, M.worn, 0.004, 0.012, [0, 0.096, 0.075]);                        // 복좌 용수철 누름 단추
@@ -114,6 +117,7 @@ export function buildAK(M, RM) {
   part(mag, RM.bakelite, [0.026, 0.06, 0.056], [0, -0.165, -0.058], [0.6, 0, 0]);
   for (let i = 0; i < 3; i++) for (const s of [-1, 1]) part(mag, RM.bakelite, [0.004, 0.05, 0.008], [s * 0.0135, -0.05 - i * 0.06, -0.008 - i * 0.024], [0.2 + i * 0.22, 0, 0]);
   part(mag, M.steel, [0.028, 0.012, 0.06], [0, -0.198, -0.083], [0.62, 0, 0]);
+  part(mag, M.steel, [0.022, 0.012, 0.055], [0, -0.0015, 0.006]);   // 급탄 입술(수평인 탄창 윗면)
   mag.position.set(0, 0.034, -0.105);
   g.add(mag);
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.072, -0.548); g.add(muzzle);
@@ -144,8 +148,11 @@ export function buildScar(M, RM) {
   cylPart(g, M.worn, 0.004, 0.018, [-0.034, 0.09, -0.125], 'x', 8);
   part(g, M.polymer, [0.002, 0.02, 0.07], [0.0275, 0.082, -0.03]);
   // 폴리머 하부: 넓게 벌어진 탄창 삽입구, 양쪽 탄창 멈치 단추, 노리쇠 멈치, 조정간
-  part(g, RM.fdePoly, [0.05, 0.06, 0.25], [0, 0.034, -0.05]);
-  part(g, RM.fdePoly, [0.058, 0.04, 0.08], [0, 0.008, -0.105]);
+  //  탄창 자리(폭 29 mm, 길이 79 mm)가 입구 밑(높이 −12 mm)에서 하부 리시버 안 45 mm까지 이어진다(2026-12-06, C5와 같은 까닭)
+  const WELL = { hx: 0.0145, z0: -0.137, z1: -0.058 };
+  pocketBox(g, RM.fdePoly, [0.05, 0.06, 0.25], [0, 0.034, -0.05], { ...WELL, depth: 0.041 });
+  pocketBox(g, RM.fdePoly, [0.058, 0.04, 0.097], [0, 0.008, -0.0985], { ...WELL, depth: 0.04 });
+  pocketLiner(g, M.cavity, 0, WELL.hx, WELL.z0, WELL.z1, -0.012, 0.045);
   for (const s of [-1, 1]) {
     cylPart(g, M.worn, 0.006, 0.004, [s * 0.03, 0.016, -0.065], 'x', 10);
     part(g, M.worn, [0.004, 0.012, 0.022], [s * 0.026, 0.044, 0.015]);   // 조정간

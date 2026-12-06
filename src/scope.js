@@ -98,7 +98,7 @@ function lathe(points, seg = 36) {
 // 캔버스에 그린 투명 텍스처를 몸통보다 0.2 mm 큰 원통 조각에 섞어 그린다. alphaTest로 자르면 0.1~0.2 m 앞의 흐린 글자가 화소 단위 점으로 깨져 움직일 때 반짝였다. 칠은 닳아 군데군데 옅어진다
 function dialTexture(seed) {
   const W = 1024, H = 128, c = document.createElement('canvas'); c.width = W; c.height = H;
-  const x = c.getContext('2d'); x.clearRect(0, 0, W, H);
+  const x = c.getContext('2d', { willReadFrequently: true }); x.clearRect(0, 0, W, H);
   x.fillStyle = x.strokeStyle = 'rgba(196,194,186,0.9)';
   // 다이얼 둘레의 눈금 40칸(5칸마다 긴 눈금과 숫자), 윗변 쪽
   for (let i = 0; i < 40; i++) {

@@ -17,13 +17,35 @@ export const MIX = {
   // walk·slow·sprint 칸은 걸음 종류 표(player.js GAIT)의 줄 이름이다. slow(Ctrl 천천히 걷기, 2026-12-02)는 걷기의 0.3배
   step: { walk: 0.12, slow: 0.036, sprint: 0.17, land: 0.14, landK: 0.09, jump: 0.09, vaultHands: 0.1, vaultFeet: 0.07, bot: 0.3, send: 0.25 },
   rustle: { walk: 0.045, slow: 0.018, sprint: 0.08, land: 0.09, move: 0.1, reload: 0.07, switch: 0.1 },
-  reload: { magOut: 0.16, magIn: 0.19, charge: 0.19, dry: 0.15, switchMag: 0.05, magDrop: 0.11, send: 0.2 },
+  // hand: 재장전 손 동작 소리(RELOAD_SND)의 울림 보내기. 마이크에서 30 cm 안의 소리라 직접음이 울림보다 10 dB쯤 커야 한다(send 0.2에서는 방 울림이 직접음보다 컸다, 2026-12-06)
+  reload: { magOut: 0.16, magIn: 0.19, charge: 0.19, dry: 0.15, switchMag: 0.05, magDrop: 0.11, send: 0.2, hand: 0.03 },
   casing: { gain: 0.06, send: 0.15 },          // 첫 번째 닿음. n번째 튐은 gain/(n+1)
   impact: { gain: 0.55, near: 0.5 },           // 탄이 맞은 자리(거리 감쇠 전)
   snap: 0.55, bodyHitSelf: 0.5, bodyHitBot: 0.5, bodyFall: 0.5,
   breath: { base: 0.05, exert: 0.11, send: 0.05 },
   amb: { outdoor: 1.0, indoorOut: 0.16, indoor: 0.32, hall: 0.24 },
 };
+
+// 재장전 소리 표(2026-12-06): 총(kind: carbine·akm·scar·pistol) → 재장전 단계(weapons.js의 이벤트) → [[소리, 이득, 늦춤 초], ...].
+// 게임(main.js)과 측정(offlineStats)이 같이 쓴다. 고치기 전에는 모든 총이 같은 소리 넷(rustle, magOut, magIn, charge)을 썼다.
+// 단계: reloadStart(손이 총을 떠남), magOut(탄창이 빠짐), pouch(손이 주머니에 닿음), magEnter(탄창 끝이 탄창 자리에 들어감), magIn(걸림),
+//  charge(빈 탄창: 장전 손잡이를 당기고(pull) 잠깐 뒤 놓아 노리쇠가 닫힘(slam). 권총은 슬라이드 멈치를 누르자 슬라이드가 닫힘)
+// 동작 소리는 만들 때 봉우리와 20 ms 평균의 차이를 고르게 누르고(tame, RL_CREST), 마이크 사슬의 선형 부분(저음 거름, 3.2 kHz 강조, 코덱 고음 거름, micEq)을
+//  지난 봉우리가 1이 되게 맞춘다(micNorm). 그래서 이득이 곧 녹음된 봉우리를 정한다: 이득 = 10^((RL_PEAK + RL_GUN_DB)/20) / MIC.post(사슬 끝의 이득).
+//  걸림과 노리쇠 닫힘이 가장 크고(가까운 총성보다 10 dB 넘게 작게, 검사 (음2)), 긁힘과 주머니 소리도 실외 주변음보다 들린다(검사 (재1)(재2)).
+//  전에는 소리마다 마이크 앞의 봉우리만 1로 맞춰, 같은 조리법도 변종(난수)과 대역(고음 긁힘은 사슬에서 커진다)에 따라 녹음된 봉우리가 ±3 dB 달랐고,
+//  잰 값으로 맞춘 보정표는 다른 변종에서 어긋났다(PROGRESS.md 2026-12-06 19:37)
+const RL_CREST = 5.5;   // 녹음된 모양(micEq)의 봉우리 − 20 ms 최댓값(dB)
+export const RL_PEAK = { out: -12.8, pouch: -13, enter: -14, seat: -12.2, pull: -14, slam: -12.2 };   // 녹음된 봉우리(dBFS, 방 울림 전. 울림이 1~2 dB 더한다)
+const RL_SLAM_AT = { carbine: 0.22, akm: 0.22, scar: 0.19, pistol: 0.05 };   // 당긴 손잡이를 놓기까지(권총은 멈치를 누르고 슬라이드가 닫히기까지)
+const RL_GUN_DB = { carbine: 0, akm: 0.6, scar: 0.3, pistol: 0 };   // 총마다 더하는 크기(dB): R47·H17은 부품이 무거워 조금 크다
+const rlTable = (k) => { const g = (part) => 10 ** ((RL_PEAK[part] + RL_GUN_DB[k]) / 20) / MIC.post; return {
+  reloadStart: [['rustle', MIX.rustle.reload]],
+  ...Object.fromEntries([['magOut', 'out'], ['pouch', 'pouch'], ['magEnter', 'enter'], ['magIn', 'seat']].map(([stage, part]) => [stage, [[`rl_${k}_${part}`, g(part)]]])),
+  charge: [[`rl_${k}_pull`, g('pull')], [`rl_${k}_slam`, g('slam'), RL_SLAM_AT[k]]],
+}; };
+export const RELOAD_SND = Object.fromEntries(['carbine', 'akm', 'scar', 'pistol'].map((k) => [k, rlTable(k)]));
+export function reloadSounds(kind, stage) { return (RELOAD_SND[kind] || RELOAD_SND.carbine)[stage] || []; }
 
 // ---------- 합성 도구 ----------
 function buf(sec) { return new Float32Array(Math.max(1, Math.floor(sec * SR))); }
@@ -160,6 +182,140 @@ function magOut(r) { const x = buf(0.35); addInto(x, clack(r, 2300, 0.01), 0, 0.
 function magIn(r) { const x = buf(0.2); addInto(x, clack(r, 1700, 0.014, 0.9), 0, 1); addInto(x, clack(r, 3100, 0.006), Math.floor(0.012 * SR), 0.5); return normalize(x, 0.75); }
 function charge(r) { const x = buf(0.4); addInto(x, clack(r, 2100, 0.01), 0, 0.6); addInto(x, onePoleHP(noiseBurst(r, 0.1, 0.03), 2000), Math.floor(0.01 * SR), 0.2); addInto(x, clack(r, 1500, 0.016, 1), Math.floor(0.16 * SR), 1); return normalize(x, 0.75); }
 function dry(r) { return clack(r, 2600, 0.006, 0.4); }
+
+// ---------- 재장전 소리(2026-12-06 사용자 지시 '총 장전할때 소리 추가') ----------
+// 전에는 모든 총이 딸깍 셋(위의 magOut·magIn·charge)을 함께 썼고, 6~16 ms 딸깍 하나씩이라 실외 주변음에 묻혔다(PROGRESS.md 2026-12-06 19:37).
+// 이제 손 동작마다 소리를 낸다: 멈치 누름과 탄창이 빠져나감 / 주머니(덮개와 천, 탄창이 주머니를 스치며 나옴) / 탄창이 탄창 자리를 긁고 들어감 /
+//  걸림(딸깍, 손바닥) / 빈 탄창이면 장전 손잡이를 당겼다 놓아 노리쇠가 닫힘(권총은 슬라이드 멈치를 눌러 슬라이드가 닫힘).
+// 총마다 재질과 무게가 값(RLK)으로 다르다: C5 = 알루미늄 리시버·폴리머 탄창·울리는 완충 용수철, R47 = 찍어 낸 강판·헐거운 맞물림(덜걱임)·무거운 노리쇠,
+//  H17 = 폴리머 하부(울림이 짧다)·무거운 7.62×51 노리쇠, 권총 = 작은 강철 부품(높고 짧다)
+// 봉우리와 20 ms 평균(5 ms씩 밀며 잰 최댓값)의 차이(crest)
+function crestOf(x) {
+  const w = Math.min(x.length, Math.floor(SR * 0.02)), hop = Math.floor(SR * 0.005); let mr = 0, p = 0;
+  for (const v of x) p = Math.max(p, Math.abs(v));
+  for (let i = 0; i + w <= x.length; i += hop) { let e = 0; for (let k = 0; k < w; k++) e += x[i + k] ** 2; mr = Math.max(mr, Math.sqrt(e / w)); }
+  return { p, db: mr > 0 && p > 0 ? 20 * Math.log10(p / mr) : 0 };
+}
+// 마이크 사슬을 지난 모양(micEq)의 crest를 crestDb 아래로 누른다: 녹음기의 빠른 제한기처럼 딸깍의 맨 앞 봉우리만 부드럽게 깎고 다시 잰다(한 번에 6 dB까지, 여덟 번까지).
+//  마이크 앞의 모양으로 재면 저음 둔탁함(H17·권총의 걸림)이 평균을 채워 crest가 작게 나오지만, 사슬이 200 Hz 아래를 걸러 녹음에서는 딸깍만 남아 crest가 4~5 dB 컸다.
+//  같은 조리법의 변종들이 녹음된 봉우리(검사 (음2))와 20 ms 크기(검사 (재1))에서 고르게 나온다
+function tame(x, crestDb = 6) {
+  for (let it = 0; it < 8; it++) {
+    const c = crestOf(micEq(x)).db;
+    if (c <= crestDb + 0.25) break;
+    let p = 0; for (const v of x) p = Math.max(p, Math.abs(v));
+    const over = 10 ** (Math.min(c - crestDb, 6) / 20), knee = 0.6;
+    for (let i = 0; i < x.length; i++) { let v = x[i] / p * over; const m = Math.abs(v); if (m > knee) v = Math.sign(v) * (knee + (1 - knee) * Math.tanh((m - knee) / (1 - knee))); x[i] = v; }
+  }
+  return x;
+}
+// 마이크 사슬(Sound.buildChain)의 선형 부분을 그대로 흉내 낸 필터(RBJ 쌍2차). WebAudio의 highpass·lowpass Q는 dB라 선형으로 바꾼다
+function biquad(x, type, f0, q, gainDb = 0) {
+  const w = TAU * f0 / SR, c = Math.cos(w), al = Math.sin(w) / (2 * q), A = 10 ** (gainDb / 40);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === 'hp') { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = b0; a0 = 1 + al; a1 = -2 * c; a2 = 1 - al; }
+  else if (type === 'lp') { b0 = (1 - c) / 2; b1 = 1 - c; b2 = b0; a0 = 1 + al; a1 = -2 * c; a2 = 1 - al; }
+  else { b0 = 1 + al * A; b1 = -2 * c; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * c; a2 = 1 - al / A; }
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) { const xi = x[i], y = (b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = xi; y2 = y1; y1 = y; x[i] = y; }
+  return x;
+}
+const dbQ = (d) => 10 ** (d / 20);
+const micEq = (x) => biquad(biquad(biquad(biquad(Float32Array.from(x), 'hp', MIC.capsuleHz, dbQ(0.6)), 'hp', MIC.capsuleHz, dbQ(0.6)), 'pk', 3200, 0.9, MIC.presenceDb), 'lp', MIC.codecHz, dbQ(0.7));
+function micNorm(x) { const y = micEq(x); let p = 0; for (const v of y) p = Math.max(p, Math.abs(v)); if (p > 0) for (let i = 0; i < x.length; i++) x[i] /= p; return x; }
+// 긁힘: 대역 노이즈에 붙었다 미끄러지는 거친 진폭(3~6 ms마다 바뀜)과 잔 딸깍임
+function scrape(r, len, fc, q = 1.2, grit = 0.5, atk = 0.012, rel = 0.03) {
+  const x = buf(len), n = x.length;
+  for (let i = 0; i < n; i++) x[i] = r() * 2 - 1;
+  bandpass(x, fc, q);
+  let a = 1, s = 0.5, next = 0;
+  for (let i = 0; i < n; i++) {
+    if (i >= next) { a = 0.2 + r() * 0.8; next = i + Math.floor((0.003 + r() * 0.003) * SR); }
+    s += (a - s) * 0.03; const t = i / SR;
+    x[i] *= s * Math.min(1, t / atk) * Math.max(0, Math.min(1, (len - t) / rel));
+  }
+  const ticks = Math.floor(len * 80 * grit);
+  for (let k = 0; k < ticks; k++) addInto(x, onePoleHP(noiseBurst(r, 0.004, 0.0005, 0.00003), fc * 0.7), Math.floor(r() * Math.max(1, n - 250)), 0.15 + r() * 0.3);
+  return x;
+}
+// 무게가 실린 둔탁함(손바닥, 무거운 노리쇠): 내려가는 저음 한 번
+const thump = (f, w) => { const x = sweep(0.16, f * 2.2, f, 0.035); for (let i = 0; i < x.length; i++) x[i] *= w; return x; };
+// 걸림(탄창 멈치가 탄창에 물림): 딸깍과 리시버의 짧은 울림, 헐거운 총은 잔 덜걱임
+function latch(r, P) {
+  const x = buf(0.3);
+  addInto(x, contact(r, { len: 0.3, click: 0.7, clickMs: 0.5, clickHp: 600, clickLp: 8000, body: 2.4, bodyHz: P.f * 0.6, bodyQ: 0.9, bodyMs: 5,
+    freqs: [P.f, P.f * 1.62, P.f * 2.71, P.f * 3.9], taus: [P.tau, P.tau * 0.8, P.tau * 0.55, P.tau * 0.4], amps: [0.4, 0.38, 0.3, 0.22], bounces: 1, gap: 0.01, bounceK: 0.3 }), 0, 1);
+  addInto(x, thump(P.thump, P.weight), 0, 1);
+  for (let k = 0; k < P.rattle; k++) addInto(x, clack(r, P.f * (1.3 + r() * 0.8), 0.004, 0.8), Math.floor((0.008 + r() * 0.03) * SR), 0.15 + r() * 0.15);
+  return x;
+}
+// 노리쇠(슬라이드)가 닫힘: 두 번 맞닿음(뭉치가 노리쇠를 밀고, 노리쇠가 물림), 리시버의 울림, 용수철의 여운, 무게
+function slam(r, S) {
+  const x = buf(0.45);
+  const hit = () => contact(r, { len: 0.4, click: S.click ?? 1.0, clickMs: 0.45, clickHp: 500, clickLp: 8000, body: S.body ?? 2.8, bodyHz: S.f * 0.55, bodyQ: 0.8, bodyMs: 6, freqs: S.ring, taus: S.ringT, amps: S.ringA.map((a) => a * 1.6), bounces: 0 });
+  addInto(x, hit(), 0, 1); addInto(x, hit(), Math.floor((0.003 + r() * 0.003) * SR), 0.5);
+  addInto(x, thump(S.thump, S.weight), 0, 1);
+  if (S.spring) addInto(x, modes(r, 0.4, S.spring, S.springT, [0.3, 0.2]), Math.floor(0.004 * SR), S.springA);
+  for (let k = 0; k < (S.rattle || 0); k++) addInto(x, clack(r, S.f * (1.2 + r()), 0.004, 0.8), Math.floor((0.01 + r() * 0.04) * SR), 0.12 + r() * 0.12);
+  return x;
+}
+// 총마다의 값. rel: 멈치 딸깍의 높이, out: 탄창이 빠져나가는 긁힘(Hz, 초, 거칠기), rock: R47은 탄창을 앞으로 젖혀 뺀다(앞 걸쇠가 빠지는 덜컥),
+//  enter: 들어가는 긁힘, seat: 걸림, tap: 걸린 뒤 손바닥으로 한 번 침, pouch: 주머니에서 나오는 탄창 재질의 긁힘, pull: 장전 손잡이를 당기는 긁힘(0이면 권총 슬라이드 멈치),
+//  slam: 노리쇠가 닫힘
+const RLK = {
+  carbine: { rel: 3200, out: [2300, 0.12, 0.3], enter: [2600, 0.075], seat: { f: 2400, tau: 0.014, thump: 150, weight: 0.2, rattle: 0 }, tap: 1, pouch: 1700, grit: 0.4,
+    pull: 1900, slam: { f: 1900, click: 0.6, body: 1.5, ring: [1900, 3300, 5200], ringT: [0.06, 0.04, 0.024], ringA: [0.45, 0.35, 0.25], thump: 140, weight: 0.2, spring: [1150, 2350], springT: [0.14, 0.1], springA: 1.0, rattle: 0 } },
+  akm: { rel: 2000, out: [1400, 0.16, 0.9], rock: 1200, enter: [1500, 0.1], seat: { f: 1200, tau: 0.03, thump: 105, weight: 0.45, rattle: 2 }, tap: 0, pouch: 1250, grit: 0.9,
+    pull: 1300, slam: { f: 1100, ring: [720, 1650, 2900], ringT: [0.08, 0.05, 0.03], ringA: [0.55, 0.45, 0.25], thump: 90, weight: 0.5, spring: [880, 1900], springT: [0.09, 0.06], springA: 0.3, rattle: 3 } },
+  scar: { rel: 3000, out: [2500, 0.11, 0.5], enter: [2700, 0.08], seat: { f: 1700, tau: 0.008, thump: 220, weight: 0.55, rattle: 0 }, tap: 1, pouch: 1800, grit: 0.6,
+    pull: 2100, slam: { f: 1400, ring: [1400, 3900, 6200], ringT: [0.015, 0.01, 0.007], ringA: [0.35, 0.35, 0.3], thump: 230, weight: 0.7, spring: null, rattle: 1 } },
+  pistol: { rel: 3400, out: [2900, 0.07, 0.3], enter: [3000, 0.06], seat: { f: 2900, tau: 0.01, thump: 200, weight: 0.1, rattle: 0 }, tap: 1, tapW: 0.15, pouch: 2100, grit: 0.3,
+    pull: 0, slam: { f: 2600, ring: [2600, 4200, 6400], ringT: [0.045, 0.03, 0.018], ringA: [0.45, 0.35, 0.25], thump: 170, weight: 0.1, spring: null, rattle: 0 } },
+};
+function rlOut(r, P) {
+  const x = buf(0.32);
+  addInto(x, clack(r, P.rel, 0.005, 0.6), 0, 0.7);                                   // 멈치(단추, 주걱)를 누름
+  let at = 0.015 + r() * 0.015;
+  if (P.rock) { addInto(x, clack(r, P.rock, 0.012, 0.9), Math.floor(at * SR), 0.8); at += 0.03; }   // 앞 걸쇠가 빠지며 덜컥
+  addInto(x, scrape(r, P.out[1], P.out[0], 1.1, P.out[2]), Math.floor(at * SR), 1.6);   // 탄창이 탄창 자리를 긁으며 빠져나감
+  return fade(normalize(x, 1), 0.001, 0.03);
+}
+function rlPouch(r, P) {
+  const x = buf(0.42);
+  // 덮개(찍찍이나 고무줄 덮개)를 젖힘: 촘촘한 잔 딸깍임
+  const rip = 0.06 + r() * 0.08, n0 = Math.floor(rip * SR);
+  for (let k = 0; k < rip * 900; k++) addInto(x, onePoleHP(noiseBurst(r, 0.003, 0.0004, 0.00003), 2200), Math.floor(r() * n0), (0.2 + r() * 0.5) * (1 - k / (rip * 900)) );
+  addInto(x, rustle(r), Math.floor(0.02 * SR), 0.6);                                   // 천과 장비가 스침
+  addInto(x, scrape(r, 0.16, P.pouch, 0.9, 0.3, 0.02, 0.05), Math.floor((0.12 + r() * 0.04) * SR), 0.9);   // 탄창이 주머니를 스치며 나옴
+  return fade(normalize(x, 1), 0.002, 0.05);
+}
+function rlEnter(r, P) {
+  const x = buf(P.enter[1] + 0.05);
+  addInto(x, scrape(r, P.enter[1], P.enter[0], 1.3, P.grit, 0.006, 0.01), 0, 1.4);   // 탄창 윗부분이 탄창 자리 안쪽을 긁음
+  addInto(x, clack(r, P.enter[0] * 1.3, 0.004, 0.6), Math.floor(P.enter[1] * 0.85 * SR), 0.3);
+  return fade(normalize(x, 1), 0.001, 0.02);
+}
+function rlSeat(r, P) {
+  const x = buf(0.36);
+  addInto(x, latch(r, P.seat), 0, 1);
+  if (P.tap) {   // 손바닥으로 탄창 밑을 한 번 침: 살갗의 짧은 소리와 둔탁함
+    const at = Math.floor((0.05 + r() * 0.03) * SR);
+    addInto(x, onePoleLP(noiseBurst(r, 0.03, 0.004, 0.0003), 2600), at, 0.5); addInto(x, thump(P.seat.thump * 1.3, P.tapW ?? 0.35), at, 1);
+  }
+  return fade(normalize(x, 1), 0.001, 0.03);
+}
+// 장전 손잡이를 당김: 손잡이가 걸쇠에서 빠지는 딸깍, 뭉치가 레일을 긁으며 뒤로, 눌리는 용수철. 놓는 소리(rlSlam)는 표(RL_SLAM_AT)만큼 뒤에 따로 낸다
+//  권총은 슬라이드 멈치를 엄지로 누르는 작은 딸깍과 짧은 마찰이다
+function rlPull(r, P) {
+  const x = buf(0.2);
+  if (!P.pull) { addInto(x, clack(r, P.rel * 0.9, 0.004, 0.5), 0, 0.6); addInto(x, scrape(r, 0.03, P.rel * 0.8, 1.2, 0.2, 0.003, 0.01), Math.floor(0.004 * SR), 0.8); return fade(normalize(x, 1), 0.001, 0.02); }
+  addInto(x, clack(r, P.pull * 1.5, 0.005, 0.7), 0, 0.5);
+  addInto(x, scrape(r, 0.12, P.pull, 1.0, P.grit, 0.01, 0.02), Math.floor(0.008 * SR), 1.5);
+  if (P.slam.spring) addInto(x, modes(r, 0.12, P.slam.spring.map((f) => f * 1.1), [0.04, 0.03], [0.25, 0.15]), Math.floor(0.03 * SR), 0.4);
+  return fade(normalize(x, 1), 0.001, 0.03);
+}
+function rlSlam(r, P) { const x = buf(0.46); addInto(x, slam(r, P.slam), 0, 1); return fade(normalize(x, 1), 0.0005, 0.05); }
+const RL_PARTS = { out: rlOut, pouch: rlPouch, enter: rlEnter, seat: rlSeat, pull: rlPull, slam: rlSlam };
 // 탄피 한 번 떨어짐: 놋쇠 관의 높은 울림 + 바닥에 닿는 딸깍임과 바닥 자신의 소리. 관이 끝·옆으로 번갈아 닿아 짧게 2~3번 덜컥인다
 // (크게 튀는 것은 fx.js의 탄피 물리가 따로 소리를 낸다: onCasingLand)
 function casingTink(r, mat) {
@@ -280,24 +436,44 @@ export function analyze(x, sr) {
     for (let b = 0; b < BANDS.length; b++) if (f >= BANDS[b] / Math.SQRT2 && f < BANDS[b] * Math.SQRT2) bandE[b] += m;
   }
   const tot = bandE.reduce((a, b) => a + b, 0) || 1;
+  // 재장전 소리 검사((재1)~(재3), 2026-12-06): 20 ms RMS 엔벨로프(dB)와 소리 전체의 대역 분포.
+  //  위의 bandEnergyDb는 첫 8192표본(170 ms)만 보므로, 2~3초 이어지는 재장전 소리는 8192표본 창을 겹치지 않게 이어 붙여 더한다
+  //  peak20Db: 같은 창의 봉우리(어느 동작이 (음2)의 봉우리를 만드는지 찾는 데 쓴다)
+  const w20 = Math.floor(sr * 0.02), env20Db = [], peak20Db = [];
+  for (let i = 0; i + w20 <= x.length; i += w20) { let e = 0, p = 0; for (let k = 0; k < w20; k++) { e += x[i + k] ** 2; p = Math.max(p, Math.abs(x[i + k])); } env20Db.push(db(Math.sqrt(e / w20))); peak20Db.push(db(p)); }
+  const allE = BANDS.map(() => 0);
+  for (let o = first; o < last; o += N) {
+    re.fill(0); im.fill(0);
+    for (let i = 0; i < N && o + i < x.length; i++) re[i] = x[o + i] * (0.5 - 0.5 * Math.cos(TAU * i / (N - 1)));
+    fft(re, im);
+    for (let k = 1; k < N / 2; k++) { const f = k * sr / N, m = re[k] * re[k] + im[k] * im[k]; for (let b = 0; b < BANDS.length; b++) if (f >= BANDS[b] / Math.SQRT2 && f < BANDS[b] * Math.SQRT2) allE[b] += m; }
+  }
+  const allTot = allE.reduce((a, b) => a + b, 0) || 1;
   return {
     durationMs: Math.round((last - first) / sr * 1000), peakDb: db(peak), rmsDb: db(rms), clipped: peak >= 0.999,
     tailMs: (tailI - epi) * 10, centroidHz: Math.round(num / (den || 1)),
     bandEnergyDb: Object.fromEntries(BANDS.map((b, i) => [b, +(10 * Math.log10(bandE[i] / tot + 1e-12)).toFixed(1)])),
+    bandEnergyAllDb: Object.fromEntries(BANDS.map((b, i) => [b, +(10 * Math.log10(allE[i] / allTot + 1e-12)).toFixed(1)])),
+    env20Db, peak20Db,
   };
 }
 
 // ---------- 엔진 ----------
 const ZONES = ['outdoor', 'room', 'corridor', 'hall'];
 
+// 이름별 난수: 같은 시드와 이름이면 언제나 같은 소리(다른 소리의 합성 순서와 길이에 묶이지 않는다)
+const nameRng = (seed, name) => { let h = 2166136261 ^ (seed * 31 + 9); for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619); return mulberry32(h >>> 0); };
+
 export class Sound {
   constructor(seed) {
-    this.r = mulberry32(seed * 31 + 9);
+    this.r = mulberry32(seed * 31 + 9); this.seed = seed;
     this.bank = null;
     this.ctx = null;
   }
 
-  async generate(onProgress) {
+  // paint는 로딩 화면을 한 번 그리게 하고 돌아온다(main.js frame). 재질 만들기(textures.js)처럼 마지막으로 그린 뒤 50 ms가 지났을 때만 부른다.
+  //  전에는 단계마다 setTimeout(0)으로 쉬었는데, 이어진 타이머는 브라우저가 4 ms씩 늦춰 72단계에 약 0.3초가 쉬는 데 들었다(검사 (로1), 2026-12-06)
+  async generate(onProgress, paint = () => new Promise((res) => setTimeout(res, 0))) {
     const r = this.r, B = {};
     const steps = [
       ['rifle', () => [0, 1, 2, 3].map(() => gunshot(r, 'rifle'))],
@@ -316,13 +492,30 @@ export class Sound {
       ['rifle_akm', () => [0, 1, 2, 3].map(() => gunshot(r, 'rifle_akm'))], ['rifle_scar', () => [0, 1, 2, 3].map(() => gunshot(r, 'rifle_scar'))],
       ['steel_ring', () => [0, 1, 2].map(() => steelRing(r))],
     ];
-    let i = 0;
-    for (const [k, fn] of steps) { B[k] = fn(); i++; onProgress?.(i / steps.length); await new Promise(res => setTimeout(res, 0)); }
+    // 재장전 소리(2026-12-06): 총 넷 × 손 동작 여섯 × 변종 둘. 소리마다 이름에서 난수를 따로 뽑는다(nameRng).
+    //  하나의 난수 줄을 같이 쓰면 한 총의 소리 길이만 바꿔도 뒤에 오는 모든 총의 소리가 바뀌어, 조율이 서로 얽혔다(PROGRESS.md 2026-12-06 19:37)
+    //  48개를 다듬는 데(tame) 0.4초가 들어 메뉴가 늦게 떴다(검사 (로1) 21.9초). 플레이를 시작할 때까지는 쓰지 않으므로 메뉴에서 쉬는 동안 만든다(prepNext).
+    //  그 전에 시작하면 시작할 때(toBuffers) 남은 것을 한꺼번에 만든다. 이름별 난수라 언제 만들어도 같은 소리다
+    this.late = Object.keys(RLK).flatMap((k) => Object.entries(RL_PARTS).map(([part, fn]) => { const name = `rl_${k}_${part}`, rr = nameRng(this.seed, name); return [name, () => [0, 1].map(() => micNorm(tame(fn(rr, RLK[k]), RL_CREST)))]; }));
+    let i = 0, painted = performance.now();
+    for (const [k, fn] of steps) {
+      B[k] = fn(); i++; onProgress?.(i / steps.length);
+      if (performance.now() - painted >= 50) { await paint(); painted = performance.now(); }
+    }
     this.raw = B;
     return B;
   }
+  // 남은 재장전 소리를 ms 동안 만든다. 더 남았으면 true
+  prepNext(ms = 30) {
+    if (!this.late || !this.raw) return false;
+    const t0 = performance.now();
+    while (this.late.length && performance.now() - t0 < ms) { const [k, fn] = this.late.shift(); this.raw[k] = fn(); }
+    if (!this.late.length) this.late = null;
+    return !!this.late;
+  }
 
   toBuffers() {
+    while (this.prepNext(1e9));
     const out = {};
     for (const k in this.raw) out[k] = this.raw[k].map(d => {
       if (Array.isArray(d)) { const b = new AudioBuffer({ numberOfChannels: 2, length: d[0].length, sampleRate: SR }); b.copyToChannel(d[0], 0); b.copyToChannel(d[1], 1); return b; }
@@ -466,7 +659,9 @@ export class Sound {
   }
 
   // ---------- 오프라인 측정 (npm run audio) ----------
-  async offlineStats() {
+  // reloads: 총(kind)마다 빈 탄창 재장전의 손 동작 시각표 [[단계, 초], ...](weapons.js reloadTimeline). 소리는 게임과 같은 RELOAD_SND 표에서 온다
+  // parts: 재장전 소리를 맞출 때 동작 소리 하나씩의 크기도 잰다(part_<소리 이름>, 검사에는 쓰지 않는다)
+  async offlineStats({ reloads = null, parts = false } = {}) {
     if (!this.raw) await this.generate();
     const bank = this.toBuffers();
     // 이득과 보내기는 게임과 같은 MIX 표에서 온다. 총성은 게임처럼 자동 이득도 같이 움직인다
@@ -505,7 +700,15 @@ export class Sound {
     await add('pistol_indoor_room', 'pistol', { zone: 'room', gain: P.gain, send: P.send, agc: [P.agc, P.agcRecover] });
     // 발소리는 달리기(가장 큰 발소리)
     for (const m of ['concrete', 'gravel', 'metal', 'tile', 'water']) await add('footstep_' + m, 'step_' + m, { zone: 'outdoor', gain: S.sprint, send: 0, seconds: 1, variants: true });
-    await add('reload_rifle', null, { zone: 'room', send: RL.send, seconds: 3, seq: [['magOut', 0, RL.magOut], ['magIn', 1.1, RL.magIn], ['charge', 1.6, RL.charge]] });
+    // 재장전: 총마다 빈 탄창 재장전 한 번(시작부터 끝까지). 게임이 같은 단계에 내는 소리를 같은 시각에 낸다.
+    //  게임은 동작마다 변종 둘 중 하나를 고르므로 변종 0(reload_<kind>)과 변종 1(reload_<kind>_v1)을 모두 잰다
+    for (const [kind, tl] of Object.entries(reloads || {})) {
+      const seq = [];
+      for (const [stage, t] of tl.events) for (const [snd, g, dt = 0] of reloadSounds(kind, stage)) seq.push([snd, t + dt, g]);
+      await add('reload_' + kind, null, { zone: 'room', send: RL.hand, seconds: tl.dur + 0.8, seq });
+      await add('reload_' + kind + '_v1', null, { zone: 'room', send: RL.hand, seconds: tl.dur + 0.8, seq, v: 1 });
+      if (parts) for (const [snd, g] of Object.values(RELOAD_SND[kind]).flat()) await add('part_' + snd, snd, { zone: 'room', send: parts === 'dry' ? 0 : RL.hand, gain: g, seconds: 0.9 });
+    }
     await add('ambient_outdoor', 'ambOut', { zone: 'outdoor', gain: MIX.amb.outdoor, send: 0, seconds: 4, amb: true });
     await add('ambient_indoor', 'ambIn', { zone: 'room', gain: MIX.amb.indoor, send: 0, seconds: 4, amb: true });
     await add('breathing_heavy', 'breathInH', { gain: MIX.breath.base + MIX.breath.exert, send: MIX.breath.send, seconds: 1.5 });

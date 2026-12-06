@@ -7,6 +7,9 @@ const share = (s, bands) => shareOf(s.bandEnergyDb, bands);
 // 변종을 따로 잰 소리(variantBands)는 모든 변종을 본다
 const variants = s => s.variantBands || [s.bandEnergyDb];
 const pct = v => `${Math.round(v * 100)}%`;
+// 재장전 소리를 재는 총 넷(audio.js offlineStats의 reload_<kind>, 빈 탄창 재장전 한 번)
+export const RELOADS = ['carbine', 'akm', 'scar', 'pistol'];
+const RNAME = { carbine: 'C5', akm: 'R47', scar: 'H17', pistol: '권총' };
 
 export function audioChecks(stats, errors = []) {
   const checks = [];
@@ -29,7 +32,7 @@ export function audioChecks(stats, errors = []) {
     detail: shots.map((s, i) => `${s.name.replace('gunshot_', '')} 저음 ${pct(low[i])} 중고음 ${pct(mid[i])}`).join(', ') });
 
   // (음2) 가까운 총성은 마이크를 끝까지 채우고, 몸 가까이의 다른 소리보다 한참 크다
-  const others = ['footstep_concrete', 'footstep_gravel', 'footstep_metal', 'footstep_tile', 'footstep_water', 'reload_rifle', 'breathing_heavy', 'gear_rustle', 'casing_concrete', 'casing_metal'].map(need);
+  const others = ['footstep_concrete', 'footstep_gravel', 'footstep_metal', 'footstep_tile', 'footstep_water', ...RELOADS.flatMap((k) => ['reload_' + k, 'reload_' + k + '_v1']), 'breathing_heavy', 'gear_rustle', 'casing_concrete', 'casing_metal'].map(need);
   const loudOther = others.reduce((a, s) => (s.peakDb > a.peakDb ? s : a));
   const quietShot = shots.reduce((a, s) => (s.peakDb < a.peakDb ? s : a));
   checks.push({ name: '(음2) 가까운 총성이 마이크를 채우고(피크 ≥ −1.5 dBFS) 다른 몸 소리보다 10 dB 이상 크다', ok: quietShot.peakDb >= -1.5 && quietShot.peakDb - loudOther.peakDb >= 10,
@@ -49,6 +52,37 @@ export function audioChecks(stats, errors = []) {
   const hf = hard.map(s => Math.min(...variants(s).map(be => shareOf(be, [4000, 8000]))));   // 변종 가운데 가장 작은 것
   checks.push({ name: '(음4) 단단한 면의 접촉에 4 kHz 이상 성분이 있다(4k·8k 대역 ≥ 5%)', ok: hf.every(v => v >= 0.05),
     detail: hard.map((s, i) => `${s.name} ${pct(hf[i])}`).join(', ') });
+
+  // (재1)~(재3) 재장전 소리(2026-12-06 사용자 지시 '총 장전할때 소리 추가'). 고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2026-12-06 19:37)
+  //  20 ms RMS 엔벨로프(env20Db)로 잰다. 기준은 실외 주변음(가장 시끄러운 바탕)이다.
+  //  처음 정한 (재1) '주변음 최댓값 + 10 dB'와 (재2) 문턱 '주변음 RMS + 6 dB'는 (음2)(몸 소리 봉우리 ≤ −10.1 dBFS)와 함께 만족할 수 없어 새 소리를 재기 전에 고쳤다
+  //  (딸깍의 봉우리와 20 ms RMS는 약 10 dB 차이라, 20 ms RMS −14.5 dB는 봉우리 약 −5 dBFS다. PROGRESS.md 2026-12-06)
+  //  게임은 동작마다 변종 둘 중 하나를 고른다: (재1)(재2)는 두 변종(reload_<kind>, reload_<kind>_v1) 가운데 나쁜 쪽으로, (재3)은 변종 0으로 판단한다
+  const amb = by('ambient_outdoor'), rl = RELOADS.map((k) => [k, by('reload_' + k), by('reload_' + k + '_v1')]);
+  const missing = rl.filter(([, s, s1]) => !s?.env20Db || !s1?.env20Db).map(([k]) => RNAME[k]);
+  if (missing.length || !amb?.env20Db) {
+    for (const n of ['(재1)', '(재2)', '(재3)']) checks.push({ name: `${n} 재장전 소리`, ok: false, detail: `잴 수 없음: 재장전 렌더 없음 [${missing.join(', ')}]${amb?.env20Db ? '' : ', 주변음 엔벨로프 없음'}` });
+  } else {
+    const ambMax = Math.max(...amb.env20Db), thr = amb.rmsDb + 3;
+    const r1 = rl.map(([k, s, s1]) => ({ k, max: Math.min(Math.max(...s.env20Db), Math.max(...s1.env20Db)) }));
+    checks.push({ name: '(재1) 네 총의 빈 탄창 재장전 소리가 실외 주변음보다 크다(20 ms RMS 최댓값이 주변음의 같은 값보다 4 dB 이상)', ok: r1.every((x) => x.max >= ambMax + 4),
+      detail: r1.map((x) => `${RNAME[x.k]} ${x.max.toFixed(1)} dB`).join(', ') + ` / 주변음 ${ambMax.toFixed(1)} dB, 기준 ${(ambMax + 4).toFixed(1)} dB` });
+    // (재2) 따로 들리는 소리 덩어리(주변음 RMS + 3 dB를 넘는 20 ms 창이 이어진 구간, 40 ms 미만의 틈은 잇는다)의 수와 그 창들의 합친 길이
+    const seg = (s) => { const on = s.env20Db.map((v) => v > thr); let n = 0, gap = 99, secs = 0;
+      for (const o of on) { if (o) { if (gap >= 2) n++; gap = 0; secs += 0.02; } else gap++; }
+      return { n, secs }; };
+    const r2 = rl.map(([k, s, s1]) => {
+      const a = seg(s), b = seg(s1), n = Math.min(a.n, b.n), secs = Math.min(a.secs, b.secs);
+      const need = k === 'pistol' ? [4, 0.25] : [5, 0.35];
+      return { k, n, secs, ok: n >= need[0] && secs >= need[1] - 1e-9, need };
+    });
+    checks.push({ name: '(재2) 재장전 동안 소리가 이어진다(소리 덩어리 소총 5개·권총 4개 이상, 주변음 RMS + 3 dB를 넘는 시간 소총 0.35초·권총 0.25초 이상)', ok: r2.every((x) => x.ok),
+      detail: r2.map((x) => `${RNAME[x.k]} ${x.n}개 ${x.secs.toFixed(2)}초`).join(', ') + ` / 문턱 ${thr.toFixed(1)} dB` });
+    // (재3) 대역 분포(소리 전체, 옥타브 대역 dB, −40 dB 아래는 −40으로)의 차이: 대역별 차이의 RMS
+    const bd = (s) => Object.values(s.bandEnergyAllDb).map((v) => Math.max(-40, v)), pairs = [];
+    for (let i = 0; i < rl.length; i++) for (let j = i + 1; j < rl.length; j++) { const a = bd(rl[i][1]), b = bd(rl[j][1]); pairs.push({ p: `${RNAME[rl[i][0]]}–${RNAME[rl[j][0]]}`, d: Math.sqrt(a.reduce((s, v, q) => s + (v - b[q]) ** 2, 0) / a.length) }); }
+    checks.push({ name: '(재3) 네 총의 재장전 소리가 서로 다르다(모든 쌍의 대역 분포 차이 ≥ 3 dB)', ok: pairs.every((x) => x.d >= 3), detail: pairs.map((x) => `${x.p} ${x.d.toFixed(1)}`).join(', ') });
+  }
 
   const clipped = stats.sounds.filter(s => s.clipped).map(s => s.name);
   checks.push({ name: '최종 출력 클리핑(0 dBFS 초과) 없음', ok: clipped.length === 0, detail: clipped.join(', ') || '없음' });

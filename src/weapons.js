@@ -8,7 +8,7 @@ import { buildScope, SCOPE } from './scope.js';
 import { buildIronSights } from './ironsight.js';
 import { bakeSelfOcclusion } from './selfocc.js';
 import { Carry } from './carry.js';
-import { rbox, part, cylPart, wearTexture, MICRO } from './parts.js';
+import { rbox, part, cylPart, wearTexture, MICRO, pocketBox, pocketLiner } from './parts.js';
 import { buildAK, buildScar, rifleMaterials, rifleGrip } from './rifles.js';
 import { createHand, makeSkeleton, fitGrasp, rbox as gripBox, setPose, lerpPose, CUFF_PIVOT, ARM_R, FORE_LEN, RIDE_MAX, capsulesWorld } from './hands.js';
 
@@ -238,11 +238,16 @@ const STEEL = [0.55, 0.55, 0.55], ALU = [0.88, 0.89, 0.9];
 // 결 반사 세기를 반사율의 2배에서 1.2배로 낮췄다(2026-12-05 손바닥 받침). 손을 돌리자 손등 천과 소매가 가슴 카메라에 스치는 각으로 보여
 // 검사 (l) ③(천 전체 실효 반사율 ≤ 표의 1.3배)이 손등 천 1.39·소매 1.33으로 넘었다. 1.2배에서 1.17·1.27(out/dev/grip3/sheen.mjs)
 const fiber = (hex) => ({ envMapIntensity: 1, specularIntensity: 0, sheen: 1, sheenColor: new THREE.Color(hex).multiplyScalar(1.2), sheenRoughness: 0.6 });
-export function buildMaterials() {
+// 천 지도 둘(fabricMaps, 화소마다 fbm)이 한 단계에 1.8초 걸려 로딩 화면이 2.1~2.5초 멈췄다(검사 (로2), 2026-12-06). 지도마다 끊는다(Viewmodel.build의 yield*)
+export function* buildMaterials() {
   // 금속 부품은 어두운 회색, 핸드가드와 개머리판과 탄창은 탄색이다. 부품마다 색이 달라야 판정 시트 크기에서 총으로 읽힌다(검은 단색으로 바꿨을 때 "형태가 읽히지 않는 덩어리"로 보였다)
   const blk = wearTexture('#353533', 3), tan = wearTexture('#4c4942', 7), stl = wearTexture('#3c3d3b', 11);
   // 천 표면(fabric.js): 장갑 UV는 바인드 포즈 위치 × 22(hands.js)라 한 칸이 1/22 m, 소매 UV는 둘레(약 0.36 m) × 팔뚝 길이(약 0.26 m)
-  const gloveF = fabricMaps(GLOVE_HEX, { kind: 'knit', seed: 5 }), sleeveF = fabricMaps('#3b3d36', { kind: 'ripstop', seed: 9 });
+  yield;
+  const gloveF = fabricMaps(GLOVE_HEX, { kind: 'knit', seed: 5 });
+  yield;
+  const sleeveF = fabricMaps('#3b3d36', { kind: 'ripstop', seed: 9 });
+  yield;
   gloveF.repeatFor(1 / 22, 1 / 22); sleeveF.repeatFor(0.36, 0.26);
   const M = {
     // 거칠기: 검은 폴리머와 인산염 강철은 실측 0.4~0.55다. 0.7로 올려 두었던 것은 형광등 반사를 원판으로 넓혀 윗면에 회색 막이 깔렸기 때문인데,
@@ -255,6 +260,8 @@ export function buildMaterials() {
     scopeBody: bcMaterial({ map: wearTexture('#2f3031', 17), roughness: 0.54, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { bare: ALU, polish: 0.42, micro: MICRO.anodized }, body: true }),
     worn: bcMaterial({ color: 0x59595b, roughness: 0.45, metalness: 1.0, envMapIntensity: 1 }, { grime: 0, finish: { bare: STEEL, polish: 0.42, micro: MICRO.anodized }, body: true }),
     tan: bcMaterial({ map: tan, roughness: 0.45, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.52, micro: MICRO.polymer }, body: true }),
+    // 탄창 자리 안쪽(parts.js pocketLiner): 그늘진 안쪽 면. 검은 폴리머와 같은 셰이더(값만 다르다)에 반사율을 약 1/9로 낮췄다
+    cavity: bcMaterial({ map: blk, color: 0x6a6a6a, roughness: 0.8, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.48, micro: MICRO.polymer }, body: true }),
     glove: bcMaterial({ map: gloveF.map, normalMap: gloveF.normalMap, roughness: 0.8, ...fiber(GLOVE_HEX), vertexColors: true }, { grime: 0, physical: true, gloss: true, body: true, surf: 'glove' }),
     sleeve: bcMaterial({ map: sleeveF.map, normalMap: sleeveF.normalMap, roughness: 1.0, ...fiber('#3b3d36'), side: THREE.DoubleSide, vertexColors: true }, { grime: 0, physical: true, body: true }),
   };
@@ -279,11 +286,16 @@ function sleeveSurfaceMaterial(M, S) {
 function buildRifle(M) {
   const g = new THREE.Group();
   // 원점 = 권총손잡이 윗부분(오른손 위치). -z가 총구 방향
-  part(g, M.steel, [0.05, 0.06, 0.28], [0, 0.034, -0.07]);              // 하부 리시버
+  // 하부 리시버: 탄창 자리(폭 29 mm, 길이 75 mm)가 밑면에서 46 mm 올라간다. 그 밑에 22 mm 높이의 탄창 입구(벽 4 mm, 아래 끝이 2 mm 벌어진 테)를 단다.
+  //  전에는 속이 찬 상자 밑에 탄창이 붙어 있어 탄창을 빼면 매끈한 밑면만 남았다(2026-12-06 사용자 지적, 사진: 탄창을 뺀 실제 소총의 빈 탄창 자리)
+  const WELL = { hx: 0.0145, z0: -0.1675, z1: -0.0925 };
+  pocketBox(g, M.steel, [0.05, 0.06, 0.28], [0, 0.034, -0.07], { ...WELL, depth: 0.046 });
+  pocketBox(g, M.steel, [0.037, 0.022, 0.083], [0, -0.007, -0.13], { ...WELL, depth: 0.022 });
+  pocketBox(g, M.steel, [0.041, 0.004, 0.087], [0, -0.016, -0.13], { hx: 0.0155, z0: -0.1685, z1: -0.0915, depth: 0.004 });
+  pocketLiner(g, M.cavity, 0, WELL.hx, WELL.z0, WELL.z1, -0.018, 0.05);
   part(g, M.steel, [0.054, 0.052, 0.34], [0, 0.086, -0.09]);            // 상부 리시버
   part(g, M.worn, [0.004, 0.026, 0.07], [0.028, 0.088, -0.06]);         // 배출구 덮개
   cylPart(g, M.steel, 0.012, 0.03, [0.03, 0.09, 0.0], 'x', 10);         // 노리쇠 전진기
-  part(g, M.polymer, [0.024, 0.06, 0.03], [0, 0.03, -0.13]);            // 탄창 삽입구 앞
   part(g, M.tan, [0.064, 0.07, 0.31], [0, 0.072, -0.385]);              // 핸드가드
   for (let i = 0; i < 7; i++) part(g, M.polymer, [0.012, 0.016, 0.024], [-0.033, 0.072, -0.27 - i * 0.04]); // 구멍 (왼쪽)
   for (let i = 0; i < 7; i++) part(g, M.polymer, [0.012, 0.016, 0.024], [0.033, 0.072, -0.27 - i * 0.04]);
@@ -308,7 +320,9 @@ function buildRifle(M) {
   part(mag, M.tan, [0.027, 0.09, 0.064], [0, -0.135, -0.018], [0.32, 0, 0]);
   for (let i = 0; i < 4; i++) part(mag, M.polymer, [0.029, 0.006, 0.05], [0, -0.03 - i * 0.03, -0.002 - i * 0.005], [0.15 + i * 0.05, 0, 0]);
   part(mag, M.polymer, [0.03, 0.014, 0.075], [0, -0.182, -0.035], [0.32, 0, 0]);
-  mag.position.set(0, 0.0, -0.13);
+  // 급탄 입술: 탄창 윗면은 몸통이 기울어도 수평이다(탄창을 빼 들었을 때 보이는 윗면). 탄창 자리(WELL) 안에 앞뒤로 들어간다
+  part(mag, M.steel, [0.022, 0.014, 0.06], [0, 0.002, 0.004]);
+  mag.position.set(0, 0.0, -0.133);
   g.add(mag);
   cylPart(g, M.steel, 0.016, 0.22, [0, 0.072, 0.17]);                   // 완충관
   // 개머리판: 견착 거리(방아쇠~개머리판 끝) 0.33 m(13인치). 이전에는 0.386 m(15.2인치)로 조사한 카빈(13.5~13.8인치)보다 길어, 개머리판 끝을 몸에 붙인
@@ -350,14 +364,19 @@ function buildPistol(M) {
   const slide = part(g, M.steel, [0.03, 0.032, 0.19], [0, 0.058, -0.06]);   // 슬라이드
   for (let i = 0; i < 6; i++) part(slide, M.polymer, [0.031, 0.024, 0.003], [0, 0, 0.07 + i * 0.006]); // 톱니
   part(g, M.polymer, [0.028, 0.025, 0.16], [0, 0.03, -0.05]); // 프레임
-  part(g, M.polymer, [0.031, 0.11, 0.05], [0, -0.03, 0.02], [-0.26, 0, 0]); // 손잡이(아래가 뒤로 누웠다)
+  // 손잡이(아래가 뒤로 누웠다). 속에 탄창 자리(폭 23 mm, 앞뒤 33 mm, 손잡이 축을 따라 밑면에서 65 mm)가 있다(2026-12-06, 위 C5와 같은 까닭).
+  //  구멍은 밑판(탄창 group) 윗면 가운데에 맞춰 손잡이 가운데보다 3 mm 뒤에 있다. 앞 손잡이 벽 11.5 mm, 뒤 5.5 mm
+  const gp = new THREE.Group(); gp.position.set(0, -0.03, 0.02); gp.rotation.x = -0.26; g.add(gp);
+  const PW = { hx: 0.0115, z0: -0.0135, z1: 0.0195 };
+  pocketBox(gp, M.polymer, [0.031, 0.11, 0.05], [0, 0, 0], { ...PW, depth: 0.065 });
+  pocketLiner(gp, M.cavity, 0, PW.hx, PW.z0, PW.z1, -0.055, 0.01);
   part(g, M.polymer, [0.01, 0.008, 0.045], [0, 0.005, -0.03]);
   part(g, M.steel, [0.006, 0.01, 0.006], [0, 0.079, -0.145]);
   part(g, M.steel, [0.022, 0.01, 0.008], [0, 0.079, 0.025]);
   const mag = new THREE.Group(); part(mag, M.steel, [0.024, 0.02, 0.04], [0, 0, 0]); mag.position.set(0, -0.085, 0.035); g.add(mag);
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.058, -0.16); g.add(muzzle);
   const ejection = new THREE.Object3D(); ejection.position.set(0.02, 0.07, -0.03); g.add(ejection);
-  return { group: g, mag, muzzle, ejection, slide, sightY: 0.08,
+  return { group: g, mag, muzzle, ejection, slide, sightY: 0.08, magAxis: V(0, Math.cos(0.26), -Math.sin(0.26)),   // 탄창이 들어가는 방향(손잡이 축)
     // 오른손은 손잡이를 감싸고, 왼손은 손잡이 왼쪽 빈자리를 손바닥으로 메우며 오른손 손가락 위를 감싼다(두 엄지는 앞으로)
     grip: (() => {
       const pg = gripBox([0, -0.03, 0.02], [0.031, 0.11, 0.05], [-0.26, 0, 0], 0.008);
@@ -675,6 +694,16 @@ class Spring {
   kick(v) { this.v.add(v); }
 }
 
+// 재장전 손 동작의 시각표(측정용, 2026-12-06): startReload가 난수로 흔드는 비율의 가운데 값으로 빈 탄창 재장전 한 번의 이벤트 시각(초)을 낸다.
+// 소리 측정(audio.js offlineStats)이 게임과 같은 순서·간격으로 재장전 소리를 렌더링한다
+export const RELOAD_U = { out: 0.22, reach: 0.46, insert: 0.71 };
+export function reloadTimeline(def, empty = true) {
+  const U = RELOAD_U, dur = def.reload * 1.01 + (empty ? def.emptyExtra ?? 0.35 : 0);
+  const ev = [['reloadStart', 0], ['magOut', U.out * dur], ['pouch', (U.reach - 0.02) * dur], ['magEnter', (U.reach + 0.85 * (U.insert - U.reach)) * dur], ['magIn', U.insert * dur]];
+  if (empty) ev.push(['charge', (U.insert + 0.1 + 0.55 * (0.93 - U.insert - 0.1)) * dur]);
+  return { dur, events: ev };
+}
+
 export class Viewmodel {
   // 짓는 일은 build()가 단계마다 끊어 한다. new Viewmodel(...)은 한꺼번에 짓는다. 불러오기(main.js)는 Viewmodel.create로 짓고
   // 단계 사이마다 화면에 돌려준다(로딩 시간 묶음: 총과 손이 한 덩어리 1.6초, GPU가 셰이더를 컴파일하는 동안에는 3초였다). 짓는 순서와 결과는 같다
@@ -684,20 +713,27 @@ export class Viewmodel {
   }
   static async create(scene, rng, y) {
     const vm = new Viewmodel(scene, rng, true);
-    while (!vm._build.next().done) await y();
+    // 단계마다 걸린 시간(ms): 로딩 화면이 오래 멈추면(검사 (로2)) 어느 단계인지 본다(window.__bc.game().vm.buildMs)
+    vm.buildMs = [];
+    for (let t0 = performance.now(), done = false; !done; ) { done = vm._build.next().done; vm.buildMs.push(Math.round(performance.now() - t0)); if (!done) await y(); t0 = performance.now(); }
     vm._build = null;
     return vm;
   }
   *build(scene, rng) {
     this.rng = rng;
-    this.M = buildMaterials();
+    this.M = yield* buildMaterials();
     yield;
     this.root = new THREE.Group();
     scene.add(this.root);
     const rifle = buildRifle(this.M);
     yield;
     this.RM = rifleMaterials(this.M);
-    this.rifles = { carbine: rifle, akm: buildAK(this.M, this.RM), scar: buildScar(this.M, this.RM) };
+    // 총마다 끊는다. R47·H17·권총을 한 단계에 지었더니 로딩 화면이 1.2~2.5초 멈췄다(검사 (로2), 2026-12-06)
+    const akm = buildAK(this.M, this.RM);
+    yield;
+    const scar = buildScar(this.M, this.RM);
+    yield;
+    this.rifles = { carbine: rifle, akm, scar };
     this.primary = 'carbine'; this.pendingPrimary = null;
     this.models = { rifle, pistol: buildPistol(this.M) };
     yield;
@@ -786,6 +822,8 @@ export class Viewmodel {
     this.events = [];
   }
   get def() { return WEAPONS[this.current]; }
+  // 지금 든 총의 종류(carbine·akm·scar·pistol). 재장전 소리 표(audio.js RELOAD_SND)를 고른다
+  get kind() { return this.current === 'rifle' ? this.primary : 'pistol'; }
   get ammo() { return this.state[this.current].ammo; }
   get model() { return this.models[this.current]; }
 
@@ -885,7 +923,7 @@ export class Viewmodel {
       out: 0.18 + r() * 0.08, reach: 0.42 + r() * 0.08, insert: 0.68 + r() * 0.06, slapped: false, outDone: false, charged: false, fumble: r() < 0.12 + this.stress * 0.15,
     };
     if (this.reload.empty) this.reload.dur += this.def.emptyExtra ?? 0.35;
-    this.events.push({ type: 'reloadStart', weapon: this.current });
+    this.events.push({ type: 'reloadStart', weapon: this.current, kind: this.kind });
     return true;
   }
 
@@ -942,7 +980,7 @@ export class Viewmodel {
       const env = Math.sin(Math.min(1, u * 1.15) * Math.PI) ** 0.6;
       rl.w = env; rl.R = R;   // 다루는 자세(handle)로 섞는 정도
       if (!R.outDone && u > R.out) {
-        R.outDone = true; mdl.mag.visible = false; this.events.push({ type: 'magOut', weapon: this.current });
+        R.outDone = true; mdl.mag.visible = false; this.events.push({ type: 'magOut', weapon: this.current, kind: this.kind });
         this.dropMag(mdl);
       }
       // 탄창을 가지러 떠나는 자리는 지금 쥔 자리다(낮춤·견착·조준 자리를 지난 프레임의 무게로 섞은 점, 아래 '왼손'과 같은 순서)
@@ -954,6 +992,8 @@ export class Viewmodel {
       const magWell = mdl.magPos.clone().add(V(0, -0.1, 0)), seated = magWell.clone().add(V(0, 0.06, 0));
       const smooth = (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
       rl.handW = 1;
+      // 재장전 소리의 단계(2026-12-06): 손이 주머니에 닿기 직전(pouch), 들고 온 탄창 끝이 탄창 자리에 들어가기 시작할 때(magEnter, 아래)
+      if (!R.pouched && u >= R.reach - 0.02) { R.pouched = true; this.events.push({ type: 'pouch', weapon: this.current, kind: this.kind }); }
       if (u > R.out - 0.08 && u < R.reach) {
         const k = (u - (R.out - 0.08)) / (R.reach - R.out + 0.08), e = Math.sin(k * Math.PI * 0.5);
         rl.handL = lh.clone().lerp(pouch, e); rl.handW = e;
@@ -961,10 +1001,11 @@ export class Viewmodel {
         const k = (u - R.reach) / (R.insert - R.reach);
         rl.handL = pouch.clone().lerp(magWell, k * k * (3 - 2 * k));
         if (R.fumble && k > 0.6 && k < 0.8) rl.handL.x += Math.sin(k * 40) * 0.01;
+        if (!R.entered && k >= 0.85) { R.entered = true; this.events.push({ type: 'magEnter', weapon: this.current, kind: this.kind }); }
         this.showHeldMag(mdl, true);
       } else if (u >= R.insert && u < R.insert + 0.1) {
         rl.handL = magWell.clone().add(V(0, 0.06 * Math.min(1, (u - R.insert) / 0.04), 0));
-        if (!R.slapped) { R.slapped = true; mdl.mag.visible = true; this.showHeldMag(mdl, false); this.events.push({ type: 'magIn', weapon: this.current }); this.carry.impulse(V(0, 0.08, -0.02), V(0.45, 0.05, 0.35)); }
+        if (!R.slapped) { R.slapped = true; mdl.mag.visible = true; this.showHeldMag(mdl, false); this.events.push({ type: 'magIn', weapon: this.current, kind: this.kind }); this.carry.impulse(V(0, 0.08, -0.02), V(0.45, 0.05, 0.35)); }
       } else if (u >= R.insert + 0.1 && R.empty && u < 0.93) {
         const k = (u - R.insert - 0.1) / (0.93 - R.insert - 0.1);
         const charge = this.current === 'rifle' ? (mdl.charge || V(0, 0.11, 0.12)).clone() : V(0, 0.06, -0.05);
@@ -972,7 +1013,7 @@ export class Viewmodel {
         if (k < 0.5) rl.handL = seated.clone().lerp(charge, Math.sin(k * Math.PI));
         else if (k < 0.7) rl.handL = charge.clone();
         else { const e = smooth((k - 0.7) / 0.3); rl.handL = charge.clone().lerp(lh, e); rl.handW = 1 - e; }
-        if (!R.charged && k > 0.55) { R.charged = true; this.events.push({ type: 'charge', weapon: this.current }); this.carry.impulse(V(0, -0.02, 0.12), V(-0.2, 0.05, 0)); }
+        if (!R.charged && k > 0.55) { R.charged = true; this.events.push({ type: 'charge', weapon: this.current, kind: this.kind }); this.carry.impulse(V(0, -0.02, 0.12), V(-0.2, 0.05, 0)); }
       } else if (u >= R.insert + 0.1 && !R.empty) {
         const span = Math.min(0.18, 0.98 - R.insert - 0.1), e = smooth((u - R.insert - 0.1) / span);
         if (e < 1) { rl.handL = seated.clone().lerp(lh, e); rl.handW = 1 - e; }

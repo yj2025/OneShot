@@ -982,8 +982,60 @@ async function main() {
       rec('(안4) README가 있고 조작표·명령·파일과 맞다', has && missH.length === 0 && same && missC.length === 0 && missF.length === 0,
         has ? `빠진 절 [${missH.join(', ')}], 조작 부분 ${same ? '조작표와 같음' : blk ? '조작표와 다름(npm run readme로 다시 만든다)' : '표시(controls:start/end) 없음'}, 명령 ${cmds.length}개 중 없음 [${missC.join(', ')}], 파일 ${files.length}개 중 없음 [${missF.join(', ')}]` : 'README.md가 없다');
     }
+    await closeChecks();   // (키1)(키2). 전체 실행 줄은 그대로 둔다(local/god.patch가 그 줄을 고친다)
   }
   if (process.env.CHECK_ONLY === 'controls') { await controlsChecks(); return; }
+  // 2-12z. 탭 닫힘 막기(2026-12-06 사용자 지시 '웹에서 ctrl + w 누르면 창 종료되는 단축키 때문에 키보드 조작할때 불편해 이거 막는거 필요해보이고').
+  //  Ctrl은 천천히 걷기 켜고 끄기라, W를 누른 채 Ctrl을 누르면 W의 자동 반복이 Ctrl+W가 되어 탭이 닫힌다. Chrome은 Ctrl+W를 페이지가 막을 수 없는 단축키로 두므로
+  //  대전·연습 중에는 탭을 닫으려 할 때 나가기 확인(beforeunload)을 띄우고, 막을 수 있는 Ctrl 조합(Ctrl+R 새로 고침, Ctrl+S 저장, Ctrl+D 북마크 따위)은 기본 동작을 막는다
+  //  (키1) 대전 중 탭을 닫으면(page.close의 runBeforeUnload) 나가기 확인이 뜨고, 취소하면 게임이 그대로다. 메뉴에서는(눌러 본 페이지라도) 뜨지 않는다.
+  //        일시정지에서 품질을 바꿔 다시 불러올 때도 뜨지 않는다
+  //  (키2) 플레이 중 Ctrl과 함께 누른 게임 키(W A S D R C B 1 2 Space)의 브라우저 기본 동작을 막는다
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2026-12-06 19:37). 바꾼 품질이 다른 검사에 남지 않게 따로 연 문맥에서 한다. CHECK_ONLY=close 이면 이 검사만 돈다
+  async function closeChecks() {
+    const ctx = await L.browser.newContext({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+    const watch = (P) => { const d = []; P.on('dialog', async (x) => { d.push(x.type()); await x.dismiss().catch(() => {}); }); return d; };
+    const tryClose = async (P) => { await P.close({ runBeforeUnload: true }).catch(() => {}); for (let i = 0; i < 20 && !P.isClosed(); i++) await sleep(100); return P.isClosed(); };
+    // 나가기 확인을 취소한 페이지는 page.close()가 끝나지 않는다(Chromium, out/dev/reloadfx/closehang.mjs로 확인). 페이지는 finally의 ctx.close()가 함께 닫는다
+    const done = async (g) => { extraErrors.push(...g.errors); extraExternal.push(...g.external); };
+    try {
+      // ① 대전 중 탭 닫기
+      const g1 = await openGame(ctx, 'test=1&clock=manual&seed=11'); await clickStart(g1.page); await g1.page.evaluate(() => window.__bc.step(30));
+      const d1 = watch(g1.page), closed1 = await tryClose(g1.page);
+      const ph1 = closed1 ? '닫힘' : await g1.page.evaluate(() => window.__bc.state().phase);
+      // ② 메뉴에서 탭 닫기(설정을 열고 닫아 사용자 활성화가 있는 페이지)
+      const g2 = await openGame(ctx, 'test=1&clock=manual&seed=11');
+      await g2.page.click('#btn-settings'); await g2.page.click('#btn-settings-back');
+      const d2 = watch(g2.page), closed2 = await tryClose(g2.page);
+      // ③ 대전 중 일시정지 → 설정 → 품질 바꾸기(다시 불러온다)
+      const g3 = await openGame(ctx, 'test=1&clock=manual&seed=11'), P3 = g3.page; await clickStart(P3); await P3.evaluate(() => window.__bc.step(10));
+      const d3 = watch(P3);
+      await P3.evaluate(() => window.__bc.game().pause()); await P3.click('#btn-settings2');
+      const next = await P3.evaluate(() => { const el = document.getElementById('set-quality'); return [...el.options].map((o) => o.value).find((v) => v !== el.value); });
+      const nav = P3.waitForEvent('load', { timeout: 20000 }).then(() => true).catch(() => false);
+      await P3.selectOption('#set-quality', next);
+      const reloaded = await nav;
+      let ph3 = '다시 불러오지 않음';
+      if (reloaded) { await P3.waitForFunction(() => window.__bc && window.__bc.ready, null, { timeout: 120000 }).catch(() => {}); ph3 = await P3.evaluate(() => window.__bc.state().phase).catch(() => '읽지 못함'); }
+      const ok1 = !closed1 && d1.includes('beforeunload') && (ph1 === 'playing' || ph1 === 'paused') && closed2 && d2.length === 0 && reloaded && d3.length === 0 && ph3 === 'menu';
+      rec('(키1) 대전 중 탭을 닫으면 나가기 확인이 뜨고 취소하면 그대로다. 메뉴와 품질 바꾸기(다시 불러오기)에서는 뜨지 않는다', ok1,
+        `대전 중: 확인 창 [${d1.join(', ') || '없음'}], ${closed1 ? '탭이 닫혔다' : '취소 뒤 ' + ph1} / 메뉴: 확인 창 [${d2.join(', ') || '없음'}], ${closed2 ? '닫힘' : '닫히지 않음'} / 품질 ${next}로 바꿈: 확인 창 [${d3.join(', ') || '없음'}], ${ph3}`);
+      // (키2) 대전 중 Ctrl + 게임 키. 판 ①이 닫혔으면 새 판에서
+      const g4 = closed1 ? await openGame(ctx, 'test=1&clock=manual&seed=11') : g1, P4 = g4.page;
+      if (closed1) await clickStart(P4);
+      await P4.evaluate(() => { window.__kd = []; addEventListener('keydown', (e) => { if (e.ctrlKey) window.__kd.push([e.code, e.defaultPrevented]); }); });
+      const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'KeyC', 'KeyB', 'Digit1', 'Digit2', 'Space'];
+      await P4.keyboard.down('Control');
+      for (const k of KEYS) { await P4.keyboard.press(k); await P4.evaluate(() => window.__bc.step(2)); }
+      await P4.keyboard.up('Control');
+      const kd = await P4.evaluate(() => window.__kd);
+      const open = KEYS.filter((k) => !kd.some(([c, p]) => c === k && p));
+      rec('(키2) 플레이 중 Ctrl과 함께 누른 게임 키의 브라우저 기본 동작을 막는다(W A S D R C B 1 2 Space)', kd.length >= KEYS.length && open.length === 0,
+        open.length ? `막지 않음 [${open.join(', ')}]` : `${KEYS.length}개 모두 막음`);
+      for (const g of [g1, g2, g3, g4]) await done(g);
+    } finally { await ctx.close(); }
+  }
+  if (process.env.CHECK_ONLY === 'close') { await closeChecks(); return; }
   // 2-13a. 사격 연습장, 소총 세 종, B키 무기 고르기(2026-12-05 사용자 지시 '연습모드용으로 사격 훈련장', 'AK47, FN-SCAR 두 종류 리서치해서 추가', '총기 변경은 발로란트의 B단축키').
   //  게임 안 이름은 SPEC에 따라 새로 지었다(R47 = AKM 계열, H17 = SCAR-H 계열, docs/rifle-research.md)
   //  (연1) 메뉴의 '사격 연습'으로 들어가면 봇이 보이지도 쏘지도 않고, 사격선(마당 남쪽)에 서고, 표적이 여섯 개 이상 있다. 40초 동안 판이 끝나지 않고 예비 탄창이 줄지 않는다
@@ -1436,7 +1488,70 @@ async function main() {
     const stats = await page.evaluate(() => window.__bc.audioTest());
     await L.browser.close();
     for (const c of audioChecks(stats, errors)) rec(`소리 ${c.name}`, c.ok, c.detail);
+    await reloadChecks();   // (재4)(탄1). 전체 실행 줄은 그대로 둔다(local/god.patch가 그 줄을 고친다)
   }
+  // 2-16a. 게임 안 재장전 소리와 빈 탄창 자리(2026-12-06 사용자 지시 '총 장전할때 소리 추가 + 사진처럼 탄창 제거하면 3번쨰 사진처럼 빈공간 있어야지')
+  //  (재4) 연습장에서 네 총(C5, R47, H17, 권총)을 빈 탄창과 남은 탄창으로 재장전한다. 탄창이 빠짐, 손이 주머니에 닿음, 탄창이 걸림, 빈 탄창이면 장전 손잡이를 놓음의
+  //        순간마다 0.15초 안에 재장전 소리가 난다(숨, 발소리, 주변음, 떨어진 탄창이 바닥에 닿는 소리는 빼고 본다). 네 총이 낸 소리 이름의 묶음이 서로 다르다
+  //  (탄1) 탄창을 뺀 네 총에서 탄창 윗면 가운데와 그 앞뒤 15 mm 자리 아래에서 위로 쏜 광선이 탄창 윗면보다 20 mm(권총 25 mm) 넘게 위에서 처음 총에 닿는다(__bc.magWell).
+  //        광선은 탄창이 들어가는 방향이다(소총은 위, 권총은 15° 누운 손잡이 축)
+  //  고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2026-12-06 19:37). CHECK_ONLY=reload 이면 이 검사만 돈다
+  async function reloadChecks() {
+    const g = await openGame(L.context, 'test=1&clock=manual&seed=11'), P = g.page;
+    const step = (n) => P.evaluate((k) => window.__bc.step(k), n);
+    const has = await P.waitForSelector('#btn-range', { state: 'visible', timeout: 60000 }).then(() => true).catch(() => false);
+    if (has) { await P.click('#btn-range'); await P.waitForFunction(() => window.__bc.state().phase === 'playing', null, { timeout: 15000 }).catch(() => {}); }
+    await step(60);
+    const KINDS = [['carbine', 'C5'], ['akm', 'R47'], ['scar', 'H17'], ['pistol', '권총']];
+    // (탄1)
+    const mw = await P.evaluate(() => (window.__bc.magWell ? window.__bc.magWell() : null));
+    const NEED = { carbine: 0.02, akm: 0.02, scar: 0.02, pistol: 0.025 }, wr = [], wbad = [];
+    for (const [k, nm] of KINDS) {
+      const m = mw && mw[k];
+      if (!m) { wbad.push(`${nm} 잴 수 없음`); continue; }
+      const depth = m.hits.some((h) => h == null) ? null : Math.min(...m.hits) - m.magTop;
+      wr.push(`${nm} 윗면 ${(m.magTop * 1000).toFixed(0)} mm, 닿은 높이 [${m.hits.map((h) => (h == null ? '없음' : (h * 1000).toFixed(0))).join(', ')}] mm → 깊이 ${depth == null ? '뚫림' : (depth * 1000).toFixed(1) + ' mm'}`);
+      if (depth == null || depth < NEED[k]) wbad.push(nm);
+    }
+    rec('(탄1) 탄창을 빼면 탄창 자리가 비어 있다(위로 쏜 광선이 탄창 윗면보다 20 mm, 권총 25 mm 넘게 위에서 닿음)', !wbad.length, wr.join(' / ') + (wbad.length ? ` / 못 넘음: ${wbad.join(', ')}` : ''));
+    // (재4)
+    const SKIP = /^(breath|step_|amb|wind|tink_)/, rows = [], bad = [], names = {};
+    for (const [kind, nm] of KINDS) {
+      if (kind === 'pistol') { await P.keyboard.down('Digit2'); await step(2); await P.keyboard.up('Digit2'); await step(60); }
+      else { await P.evaluate((k) => window.__bc.selectRifle(k), kind); await step(60); }
+      names[kind] = new Set();
+      for (const empty of [true, false]) {
+        await P.evaluate((e) => { const v = window.__bc.game().vm, st = v.state[v.current]; st.ammo = e ? 0 : 5; st.spare = 3; }, empty);
+        await P.evaluate(() => window.__bc.soundLog(true));
+        await P.keyboard.down('KeyR'); await step(2); await P.keyboard.up('KeyR');
+        const tr = await P.evaluate(() => {
+          const G = window.__bc.game(), out = [];
+          for (let f = 0; f < 480; f++) {
+            window.__bc.step(1); const R = G.vm.reload;
+            if (!R) { if (out.length) break; continue; }
+            out.push({ t: G.time, u: R.t / R.dur, reach: R.reach, out: R.outDone, seat: R.slapped, charged: R.charged });
+          }
+          return out;
+        });
+        const log = (await P.evaluate(() => window.__bc.soundLog(false))).filter((e) => !SKIP.test(e.name));
+        for (const e of log) names[kind].add(e.name);
+        const at = (fn) => { const x = tr.find(fn); return x ? x.t : null; };
+        const M = { '탄창 빠짐': at((x) => x.out), '주머니': at((x) => x.u >= x.reach), '탄창 걸림': at((x) => x.seat) };
+        if (empty) M['장전'] = at((x) => x.charged);
+        const miss = Object.entries(M).filter(([, m]) => m == null || !log.some((e) => Math.abs(e.t - m) <= 0.15)).map(([n]) => n);
+        rows.push(`${nm} ${empty ? '빈 탄창' : '남은 탄창'} 소리 ${log.length}개${miss.length ? ` (없음: ${miss.join(', ')})` : ''}`);
+        if (!tr.length) bad.push(`${nm} 재장전이 시작되지 않음`); else if (miss.length) bad.push(`${nm} ${empty ? '빈' : '남은'} ${miss.join('·')}`);
+        await step(30);
+      }
+    }
+    const same = [];
+    for (let i = 0; i < KINDS.length; i++) for (let j = i + 1; j < KINDS.length; j++) { const a = names[KINDS[i][0]], b = names[KINDS[j][0]]; if (a.size === b.size && [...a].every((x) => b.has(x))) same.push(`${KINDS[i][1]}=${KINDS[j][1]}`); }
+    if (same.length) bad.push(`소리 묶음이 같음 ${same.join(', ')}`);
+    extraErrors.push(...g.errors); extraExternal.push(...g.external); await P.close();
+    rec('(재4) 게임 안 재장전의 손 동작(탄창 빠짐, 주머니, 탄창 걸림, 장전)마다 0.15초 안에 소리가 나고, 네 총의 소리가 다르다', !bad.length,
+      rows.join(', ') + ` / 소리 이름: ${KINDS.map(([k, nm]) => `${nm} [${[...names[k]].join(' ')}]`).join(' ')}` + (bad.length ? ` / 벗어남: ${bad.join('; ')}` : ''));
+  }
+  if (process.env.CHECK_ONLY === 'reload') { await reloadChecks(); return; }
   if (process.env.CHECK_ONLY === 'sound') { await soundChecks(); return; }
   // 2-15. 멈춘 측정이 저절로 끝난다(검사 도구 정비, 2026-11-22). 4단계 ④에서 npm run shots가 한 장면에서 멈춰 2시간 넘게 끝나지 않았다.
   //  게임 코드는 그대로 두고, dist에 '__bc의 step·state·autoplan이 N번째 호출부터 대답하지 않는' 스크립트를 붙인 사본을 out/hang/에 만들어

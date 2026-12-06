@@ -18,7 +18,8 @@ export function ensureDir(p) { fs.mkdirSync(p, { recursive: true }); return p; }
 // 고르게 1.5배쯤 늘어 (로1)과 교전 성능이 실패했고, 그때마다 약 1시간짜리 전체 check를 다시 돌렸다(Ctrl 묶음 네 번, 다가옴 묶음 한 번).
 // 알려진 게임은 이름(tasklist)으로, 모르는 게임은 GPU 사용(nvidia-smi pmon, 이 검사의 크롬 말고 SM 20% 이상)으로 본다.
 // 런처와 겹쳐 그리기(NexonPlug 1~6%, Epic의 EOSOverlayRenderer-Win64-Shipping)는 늘 떠 있고 이것들이 있을 때도 check가 통과했으므로 세지 않는다. League는 SM 7%로도 결과를 흔들어 이름으로 잡는다.
-const GAME_RE = /^(League of Legends\.exe|TFTClient.*\.exe|Hearthstone\.exe|VALORANT.*\.exe)$/i;
+// Apex(r5apex)도 이름으로 잡는다: GPU 27%로 잡혀 2분 기다린 뒤 20% 밑으로 내려가 '조용함'으로 쟀는데, 바꾸지 않은 로딩 단계가 모두 10~25% 느렸다((로1) 21.9초, 2026-12-06)
+const GAME_RE = /^(League of Legends\.exe|TFTClient.*\.exe|Hearthstone\.exe|VALORANT.*\.exe|r5apex.*\.exe)$/i;
 export function otherLoad() {
   const games = [];
   try {
