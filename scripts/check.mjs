@@ -537,7 +537,7 @@ async function main() {
     for (const [name, vp, bots, i] of WALKS) {
       const g = await open(vp, bots);
       // 발 밑 땅 높이: 실내 바닥에서 땅 함수가 바깥 땅을 주면(0.45 m 넘게 차이) 봇이 선 높이를 쓴다
-      const fr = await g.page.evaluate((i) => { const gr = (j, b) => { const h = window.__bc.ground(j[0], j[2], j[1] + 0.3); return h > -0.4 && Math.abs(h - b.pos[1]) < 0.45 ? h : b.pos[1]; }; window.__bc.step(30); const o = []; for (let k = 0; k < 90; k++) { window.__bc.step(1); const b = window.__bc.botJ(i); b.g = [gr(b.J[11], b), gr(b.J[14], b)]; o.push(b); } return o; }, i);
+      const fr = await g.page.evaluate((i) => { const gr = (j, b) => { const h = window.__bc.ground(j[0], j[2], j[1] + 0.3); return h > -0.4 && Math.abs(h - b.pos[1]) < 0.45 ? h : b.pos[1]; }; window.__bc.step(30); const o = []; for (let k = 0; k < 90; k++) { window.__bc.step(1); const b = window.__bc.botJ(i); b.g = [gr(b.J[11], b), gr(b.J[14], b)]; b.gun = window.__bc.botGun(i); o.push(b); } return o; }, i);
       await close(g);
       let foot = 0, body = 0;
       for (let k = 1; k < fr.length; k++) {
@@ -548,7 +548,7 @@ async function main() {
           if (a.J[f][1] - a.g[gi] < 0.09 && b.J[f][1] - b.g[gi] < 0.09) foot += Math.hypot(b.J[f][0] - a.J[f][0], b.J[f][2] - a.J[f][2]);
         }
       }
-      slips.push({ name, r: foot / Math.max(body, 1e-6), body });
+      slips.push({ name, r: foot / Math.max(body, 1e-6), body, gl: Math.max(...fr.map((b) => b.gun.len)), gs: Math.max(...fr.map((b) => b.gun.sling)) });
     }
     rec('(r) 봇이 걸을 때 디딘 발이 미끄러지지 않는다', slips.every(s => s.r <= 0.1 && s.body > 0.5),
       slips.map(s => `${s.name} ${(s.r * 100).toFixed(0)}% (몸 ${s.body.toFixed(1)} m)`).join(', ') + ' (10% 이하)');
@@ -559,22 +559,32 @@ async function main() {
       const w = await g.page.evaluate((i) => {
         const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], nrm = (a) => { const l = Math.hypot(...a) || 1; return a.map(x => x / l); };
-        let worst = 0;
+        let worst = 0, gl = 0, ge = 0, gs = 0;
+        const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
         for (let k = 0; k < 240; k++) {
           window.__bc.step(1);
           const J = window.__bc.botJ(i).J;
+          const G = window.__bc.botGun(i);
+          gl = Math.max(gl, G.len); gs = Math.max(gs, G.sling);
+          if (G.phys) ge = Math.max(ge, dist(G.back, G.phys[0]), dist(G.front, G.phys[1]));
           const fwd = nrm(cross(sub(J[1], J[0]), sub(J[6], J[3])));
           for (const [h, kn, f] of [[9, 10, 11], [12, 13, 14]]) {
             const ax = nrm(sub(J[f], J[h])), v = sub(J[kn], J[h]), t = dot(v, ax), perp = [v[0] - ax[0] * t, v[1] - ax[1] * t, v[2] - ax[2] * t];
             worst = Math.max(worst, -dot(perp, fwd));
           }
         }
-        return worst;
+        return { worst, gl, ge, gs };
       }, i);
       await close(g);
-      worst.push({ name, w });
+      worst.push({ name, w: w.worst, gl: w.gl, ge: w.ge, gs: w.gs });
     }
     rec('(s) 쓰러질 때 무릎이 거꾸로 꺾이지 않는다', worst.every(x => x.w <= 0.03), worst.map(x => `${x.name} ${(x.w * 100).toFixed(1)} cm`).join(', ') + ' (3 cm 이하)');
+    // (봇총1) 봇의 소총이 사람 키보다 긴 막대로 보이지 않는다(2026-12-07 봇의 몸과 자세 묶음). A/B 76·133에서 판정자들이 '쓰러질 때 소총이 사람 키보다 긴 막대'라고 적었다.
+    //  보이는 소총(메시의 앞뒤 끝)이 0.95 m 이하(실제 카빈 0.84~0.9 m)이고, 쓰러지는 4초 동안 보이는 두 끝이 물리 막대(바닥·몸과 부딪는 두 점)의 두 끝에서 6 cm 안이며,
+    //  어깨에서 총까지 잇는 멜빵이 0.9 m 이하다(서서 걷고 달릴 때와 쓰러질 때). 고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2026-12-07)
+    const gAll = [...slips.map((s) => ({ name: s.name, gl: s.gl, gs: s.gs, ge: 0 })), ...worst.map((x) => ({ name: x.name + ' 쓰러짐', gl: x.gl, gs: x.gs, ge: x.ge }))];
+    rec('(봇총1) 봇의 소총이 0.95 m 이하이고, 쓰러질 때 보이는 총이 물리 막대와 6 cm 안에서 맞으며, 멜빵이 0.9 m 이하다', gAll.every((x) => x.gl <= 0.95 && x.ge <= 0.06 && x.gs <= 0.9),
+      gAll.map((x) => `${x.name}: 총 ${x.gl.toFixed(2)} m, 멜빵 최대 ${x.gs.toFixed(2)} m` + (x.name.endsWith('쓰러짐') ? `, 끝 어긋남 최대 ${(x.ge * 100).toFixed(0)} cm` : '')).join(' / '));
   }
   // (t)(u)(v)(w) 봇의 엄폐·시야·제압·우회가 보이는 형상과 맞는다(3단계 ①, 2026-11-18). 기준은 탄이 쓰는 보이는 삼각형(BVH)이다.
   //  봇의 지각과 엄폐와 우회가 충돌 상자로 판단해서, 상자가 없는 드럼통과 방벽 뒤를 엄폐로 여기지 않고, 선반 빈틈 너머를 못 보고, 상자보다 낮은 그림 너머로 쏠 수 있었다.

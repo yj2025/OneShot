@@ -23,7 +23,7 @@ import { ScopeView } from './scope.js';
 import { LocalProbe } from './localprobe.js';
 import { OSD } from './osd.js';
 import { bakeLight, skyGain, volUniforms, probeLight } from './lightbake.js';
-import { bcMaterial, setBodyArms, setHandCaps, handUniforms, gloveDust, gloveSpec, markCoreMaterials, microOn } from './materials.js';
+import { bcMaterial, setBodyArms, setHandCaps, handUniforms, gloveDust, gloveSpec, markCoreMaterials, microOn, botK } from './materials.js';
 import { GLOVE_PANELS } from './hands.js';
 
 // 공개용 빌드(npm run release, 4단계 ④)는 주소의 매개변수를 읽지 않는다: 시험용 진입 경로(test, clock, view, tour, vp …)와 window.__bc가 열리지 않는다
@@ -347,6 +347,9 @@ class Game {
     handUniforms.uHandK.value = this.settings.quality === 'low' ? 0 : 1.5;
     // 렌즈 앞 총의 고운 결(materials.js uMicro): 낮은 품질에서 끈다
     microOn.value = this.settings.quality === 'low' ? 0 : 1;
+    // 봇의 몸 캡슐 가림(몸이 몸을 가린 간접광, 형광등 그림자, 팔다리마다의 바닥 그림자): 낮은 품질에서 끈다(바닥 그림자는 캡슐 하나로 돌아간다)
+    //  세기 3: 캡슐을 축 위의 가장 가까운 구 하나로 보면 긴 팔다리와 몸통이 가리는 하늘을 덜 센다(손가락 uHandK 1.5와 같은 까닭, 굵은 몸통은 더 크다)
+    botK.value = this.settings.quality === 'low' ? 0 : 3;
     this.scope?.setQuality(this.settings.quality);
     this.fx?.setQuality(this.settings.quality);
     if (this.probe && this.vm) this.probe.attach(this.vm.nodes, this.settings.quality !== 'low');
@@ -1329,6 +1332,15 @@ class Game {
       // 봇 판단 검사(3단계 ①, scripts/aiaudit 쪽): src/aiaudit.js의 측정을 부른다
       ai(name, opts = {}) { return AIAUDIT[name](g, opts); },
       botJ(i) { const b = g.bots[i]; return { J: b.J.map(v => [v.x, v.y, v.z]), pos: [b.pos.x, b.pos.y, b.pos.z], alive: b.alive, speed: b.speed }; },
+      // 봇 소총의 그린 두 끝(총 메시의 앞뒤 끝), 쓰러진 뒤의 물리 막대 두 끝, 멜빵 길이(검사 (봇총1), 2026-12-07)
+      botGun(i) {
+        const b = g.bots[i], gun = b.gun; gun.updateMatrixWorld(true);
+        let z0 = Infinity, z1 = -Infinity;
+        gun.traverse((m) => { if (!m.isMesh) return; m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox; z0 = Math.min(z0, m.position.z + bb.min.z); z1 = Math.max(z1, m.position.z + bb.max.z); });
+        const w = (z) => { const v = gun.localToWorld(new THREE.Vector3(0, 0.03, z)); return [v.x, v.y, v.z]; };
+        const R = b.ragdoll;
+        return { back: w(z1), front: w(z0), len: z1 - z0, phys: R ? [[R.gun.a.x, R.gun.a.y, R.gun.a.z], [R.gun.b.x, R.gun.b.y, R.gun.b.z]] : null, sling: b.parts.sling.scale.y, alive: b.alive };
+      },
       step(n = 1) { if (!MANUAL) return null; for (let i = 0; i < n; i++) g.tick(1 / 60); return { time: g.time, phase: g.phase, playerHits: g.stats.playerHits, shotsFired: g.stats.shotsFired }; },
     };
   }

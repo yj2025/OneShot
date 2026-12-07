@@ -1,6 +1,6 @@
 // 상대 봇: 사람 비율의 관절 인형, 절차 보행, 상태기계 AI(순찰·경계·교전·엄폐·측면 우회), 버렛 래그돌
 import * as THREE from 'three';
-import { shadowMaterial, bcMaterial } from './materials.js';
+import { shadowMaterial, bcMaterial, botCapUniforms } from './materials.js';
 import { noise1 } from './rng.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { createBody, Gear, BIND_J } from './body.js';
@@ -78,8 +78,10 @@ export class Bot {
     // 몸: 거리장으로 지은 옷 입은 사람 하나를 뼈 11개에 스키닝한다(body.js). 재질은 영역마다 하나(셔츠, 바지, 조끼, 장갑, 부츠, 얼굴 가리개, 띠, 보호대).
     // 영역마다 옷차림 표(KITS)의 색이고, 위장 무늬는 봇마다 정점 색으로 칠한다(paintBody)
     // 몸 메시의 UV는 0.25 m가 1이다. 천 맵 한 장(4 cm)이 실제 치수가 되게 반복한다
-    const fab = (c, rough, grime, seed) => { const F = fabricMaps(c, { kind: 'ripstop', seed }); for (const tx of [F.map, F.normalMap]) tx.repeat.set(6.25, 6.25); return bcMaterial({ map: F.map, normalMap: F.normalMap, roughness: rough, envMapIntensity: 0.5, vertexColors: true }, { grime }); };
-    const plain = (c, rough, grime) => bcMaterial({ color: new THREE.Color(c), roughness: rough, vertexColors: true }, { grime });
+    // 몸 캡슐(materials.js botCapUniforms): 이 봇의 몸 재질과 바닥 그림자가 함께 읽는다. render가 매 프레임 관절에서 채운다
+    this.capU = botCapUniforms();
+    const fab = (c, rough, grime, seed) => { const F = fabricMaps(c, { kind: 'ripstop', seed }); for (const tx of [F.map, F.normalMap]) tx.repeat.set(6.25, 6.25); return bcMaterial({ map: F.map, normalMap: F.normalMap, roughness: rough, envMapIntensity: 0.5, vertexColors: true }, { grime, bot: this.capU }); };
+    const plain = (c, rough, grime) => bcMaterial({ color: new THREE.Color(c), roughness: rough, vertexColors: true }, { grime, bot: this.capU });
     const G = Object.fromEntries(['shirt', 'pants', 'vest'].map((k) => [k, garment(kit[k])]));
     const M = {
       shirt: fab(G.shirt.hex, 0.95, 0.3, idx * 4 + 1), pants: fab(G.pants.hex, 1, 0.5, idx * 4 + 2),
@@ -135,14 +137,16 @@ export class Bot {
     // 소총
     const gun = new THREE.Group();
     const gb = (sx, sy, sz, x, y, z) => { const m = box(M.gun, sx, sy, sz); m.position.set(x, y, z); gun.add(m); };
-    gb(0.05, 0.07, 0.42, 0, 0.03, -0.1); gb(0.055, 0.06, 0.26, 0, 0.04, -0.42); gb(0.02, 0.02, 0.24, 0, 0.04, -0.67);
-    gb(0.04, 0.08, 0.2, 0, 0.0, 0.2); gb(0.03, 0.1, 0.05, 0, -0.06, 0.0); gb(0.028, 0.13, 0.06, 0, -0.07, -0.16);
-    this.gun = gun; this.gunMuzzle = V(0, 0.04, -0.8);
+    // 봇의 소총(2026-12-07): 1.09 m였던 것을 실제 카빈 길이(0.84~0.9 m)인 0.86 m로 줄였다. A/B 76·133에서 '쓰러질 때 사람 키보다 긴 막대'로 읽혔다.
+    //  개머리 끝(z +0.26)이 어깨에 닿고, 손잡이·탄창·총열 덮개는 실제 비율(개머리에서 0.23·0.35·0.44~0.68 m)을 따른다
+    gb(0.05, 0.07, 0.30, 0, 0.03, -0.04); gb(0.055, 0.06, 0.24, 0, 0.04, -0.30); gb(0.02, 0.02, 0.18, 0, 0.04, -0.51);
+    gb(0.04, 0.08, 0.16, 0, 0.0, 0.18); gb(0.03, 0.1, 0.05, 0, -0.06, 0.03); gb(0.028, 0.13, 0.06, 0, -0.07, -0.09);
+    this.gun = gun; this.gunMuzzle = V(0, 0.04, -0.60);
     grp.add(gun);
     grp.traverse(m => { if (m.isMesh) m.frustumCulled = false; });
     game.scene.add(grp);
     // 바닥 그림자: 몸이 가린 빛만큼 바닥을 어둡게 하는 판(materials.js shadowMaterial)
-    this.blob = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 3.6).rotateX(-Math.PI / 2), shadowMaterial());
+    this.blob = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 3.6).rotateX(-Math.PI / 2), shadowMaterial(this.capU));
     this.blob.frustumCulled = false;
     this.blob.renderOrder = 1;
     game.scene.add(this.blob);
@@ -351,21 +355,45 @@ export class Bot {
     const sU = chest.clone().sub(pelvis).normalize();
     const headDir = sU.clone().addScaledVector(tf, 0.12 + this.aimPitch * 0.15).normalize().multiplyScalar(0.215 * H).add(this.hrH).setLength(0.215 * H);
     this.J[J.head].copy(chest).add(headDir);
-    this.J[J.shL].copy(chest).addScaledVector(tr, -0.19 * H).add(V(0, -0.04, 0));
-    this.J[J.shR].copy(chest).addScaledVector(tr, 0.19 * H).add(V(0, -0.04, 0));
-    // 총 방향: 조준 중이면 aimYaw/aimPitch, 아니면 앞으로 낮게. 낮춰 든 총은 걸음마다 좌우로 조금 흔들린다
-    const gp = this.aimPitch * this.aimRaise + (-0.5) * (1 - this.aimRaise);
-    const gy = this.aimYaw + Math.sin(this.gaitC * Math.PI * 2) * 0.06 * Math.min(1, this.speed) * (1 - this.aimRaise);
+    // 자세 틀(2026-12-07 봇의 몸과 자세 묶음). 그 전에는 받침손을 개머리에서 0.5 m 앞에 고정해 어깨에서 손까지 0.65~0.82 m가 되었고,
+    //  팔(0.6 m)이 어느 자세에서나 곧게 펴진 채 뼈가 9~37% 늘어나 네 봇이 같은 뻣뻣한 실루엣이었다(PROGRESS.md 2026-12-07 원인 3).
+    //  이제 받침손은 총열 덮개 위에서 팔이 닿는 자리를 찾고, 받침팔 어깨가 총 쪽으로 나오며, 두 팔꿈치는 뼈 길이를 지키는 두 마디 IK로 굽는다.
+    //  낮춰 든 총은 총구가 몸 앞을 가로질러 왼쪽 아래(아래로 0.7 rad, 왼쪽으로 봇마다 0.25~1.0 rad, CARRY)를 본다(오른손잡이의 낮춤 자세). 서 있는 동안 총구와 고개가 조금씩 움직인다(살아 있는 몸).
+    //  중간 A/B 165에서 아래로 0.55 rad·개머리를 가슴 높이로 든 자세는 옆에서 '허리 높이에 수평으로 고정한 게임식 자세', 정면에서 '몸 앞에 수직으로 늘어진 막대'로 읽혀 기준선에 졌다
+    const low = 1 - this.aimRaise, mr = this.idx * 7.3;
+    this.J[J.shL].copy(chest).addScaledVector(tr, -0.19 * H).add(V(0, -0.04, 0)).addScaledVector(tf, 0.02 + 0.03 * low);
+    this.J[J.shR].copy(chest).addScaledVector(tr, 0.19 * H).add(V(0, -0.04, 0)).addScaledVector(tf, 0.01);
+    // 총 방향: 조준 중이면 aimYaw/aimPitch, 아니면 앞으로 낮게 몸 앞을 가로질러. 낮춰 든 총은 걸음마다 좌우로 조금 흔들리고, 서 있으면 천천히 떠돈다
+    const drift = idle * low;
+    const gp = this.aimPitch * this.aimRaise + (-0.7) * low + noise1(t * 0.45 + mr, 3) * 0.035 * drift;
+    const gy = this.aimYaw + Math.sin(this.gaitC * Math.PI * 2) * 0.06 * Math.min(1, this.speed) * low + CARRY[this.idx % CARRY.length] * low + noise1(t * 0.38 + mr, 5) * 0.05 * drift;
     const gdir = V(-Math.sin(gy) * Math.cos(gp), Math.sin(gp), -Math.cos(gy) * Math.cos(gp));
     const gside = V(Math.cos(gy), 0, -Math.sin(gy));
-    const stock = this.J[J.shR].clone().addScaledVector(gside, -0.05).add(V(0, -0.02 - (1 - this.aimRaise) * 0.12, 0)).addScaledVector(gdir, 0.06 + (1 - this.aimRaise) * 0.1);
+    const stock = this.J[J.shR].clone().addScaledVector(gside, -0.08).add(V(0, -0.02 - low * 0.1, 0)).addScaledVector(gdir, 0.06);
     const grip = stock.clone().addScaledVector(gdir, 0.2).add(V(0, -0.06, 0));
-    const fore = stock.clone().addScaledVector(gdir, 0.5).add(V(0, -0.03, 0)).addScaledVector(gside, -0.01);
+    // 받침손: 총열 덮개(개머리에서 0.44~0.56 m) 위에서 왼어깨에서 팔 길이의 92% 안에 드는 가장 앞 자리. 그래도 멀면 어깨가 6 cm까지 더 나온다
+    const ARM = 0.6 * H * 0.92, shL = this.J[J.shL];
+    const foreAt = (k) => stock.clone().addScaledVector(gdir, k).add(V(0, -0.03, 0)).addScaledVector(gside, -0.01);
+    let fs = 0.56; while (fs > 0.44 && foreAt(fs).distanceTo(shL) > ARM) fs -= 0.02;
+    const fore = foreAt(fs);
+    { const d = fore.clone().sub(shL), l = d.length(); if (l > ARM) shL.addScaledVector(d, Math.min(0.06, l - ARM) / l); }
     this.J[J.haR].copy(grip); this.J[J.haL].copy(fore);
-    const elbow = (sh, ha, out) => { const mid = sh.clone().lerp(ha, 0.5); const len = 0.3 * H; const d = sh.distanceTo(ha); const k = Math.sqrt(Math.max(0, len * len - (d / 2) ** 2)); return mid.add(V(0, -k * 0.85, 0)).addScaledVector(out, k * 0.5); };
-    this.J[J.elR].copy(elbow(this.J[J.shR], grip, tr));
-    this.J[J.elL].copy(elbow(this.J[J.shL], fore, tr.clone().negate()));
-    this.gunPose = { pos: stock.clone().addScaledVector(gdir, 0.25), dir: gdir, side: gside };
+    // 두 마디 IK: 위팔과 아래팔이 0.3 m씩. 팔꿈치는 어깨-손 축에 수직인 방향 중 pole 쪽으로 굽는다
+    const elbow = (sh, ha, pole) => {
+      const l = 0.3 * H, d = ha.clone().sub(sh), L = Math.min(d.length(), 2 * l * 0.999); d.normalize();
+      const p = pole.clone().addScaledVector(d, -pole.dot(d)); if (p.lengthSq() < 1e-8) p.set(0, -1, 0); p.normalize();
+      return sh.clone().addScaledVector(d, L / 2).addScaledVector(p, Math.sqrt(Math.max(0, l * l - L * L / 4)));
+    };
+    this.J[J.elR].copy(elbow(this.J[J.shR], grip, V(0, -1 + 0.45 * this.aimRaise, 0).addScaledVector(tr, 0.45 + 0.35 * this.aimRaise).addScaledVector(tf, -0.1)));
+    this.J[J.elL].copy(elbow(shL, fore, V(0, -1, 0).addScaledVector(tr, -0.25)));
+    this.gunPose = { pos: stock.clone().addScaledVector(gdir, GUN_BUTT.z), dir: gdir, side: gside };
+    // 고개: 낮춰 든 동안은 조금 숙이고, 1.5~3.5초마다 둘러볼 곳을 바꿔 0.3초쯤에 걸쳐 돌린다. 조준하면 조준 방향을 본다
+    if (dt > 0) {
+      this.scanT = (this.scanT ?? 0) - dt;
+      if (this.scanT <= 0) { const n = this.scanN = (this.scanN || 0) + 1; this.scanT = 1.5 + (noise1(n * 0.71 + mr, 13) * 0.5 + 0.5) * 2; this.scanAim = noise1(n * 1.37 + mr, 11) * 0.4; }   // 쓰러짐의 변주(this.mr)와 따로 둔다
+      this.scanCur = (this.scanCur ?? 0) + ((this.scanAim ?? 0) * low - (this.scanCur ?? 0)) * (1 - Math.exp(-dt * 7));
+    }
+    this.headLook = [this.aimPitch * 0.6 * this.aimRaise - low * (0.1 + 0.25 * lean) + noise1(t * 0.3 + mr, 9) * 0.04 * low, this.aimYaw + (this.scanCur ?? 0)];
     // 살펴보기용(테스트 진입 경로 ?bots=…,bind): 몸 메시의 바인드 자세 그대로 세운다
     if (this.testBind) for (let i = 0; i < 15; i++) { const b = BIND_J[i]; this.J[i].copy(this.pos).addScaledVector(r, b.x).addScaledVector(f, -b.z); this.J[i].y += b.y; }
   }
@@ -378,18 +406,41 @@ export class Bot {
     const hu = j[J.head].clone().sub(j[J.chest]);
     placeBasis(P.head, j[J.head], side, hu);
     // 머리는 조준 방향을 본다
-    if (this.alive) { P.head.rotation.set(-this.aimPitch * 0.6 * this.aimRaise, this.aimYaw + 0, 0, 'YXZ'); }
+    //  고개를 드는 방향은 +x다(얼굴이 -z를 본다). 그 전에는 -aimPitch로 위를 겨누면 고개를 숙였다
+    if (this.alive) { const hl = this.headLook || [0, this.aimYaw]; P.head.rotation.set(hl[0], hl[1], 0, 'YXZ'); }
     P.head.updateMatrix();
     // 몸: 관절을 따라 뼈를 놓는다(머리 뼈는 헬멧과 같은 틀)
     this.body.pose(j, P.head.matrix);
     const dt = this.g.lastDt || 1 / 60;
     for (const gr of this.gear) gr.update(this.body.boneMatrix(gr.bone), dt);
-    placeLimb(P.sling, j[J.shL].clone().addScaledVector(fwdT, -0.12), this.gun.position);
     if (this.alive) {
       const gp = this.gunPose;
       _m.lookAt(V(0, 0, 0), gp.dir, UP);
       this.gun.quaternion.setFromRotationMatrix(_m);
       this.gun.position.copy(gp.pos);
+    }
+    placeLimb(P.sling, j[J.shL].clone().addScaledVector(fwdT, -0.12), this.gun.position);
+    // 몸 캡슐(materials.js bcBotOcc·bcBotVis와 바닥 그림자). 차례는 몸 메시의 뼈(body.js BONES)와 같고 11·12는 발, 13은 소총이다.
+    //  반지름은 옷과 조끼를 입은 두께(몸통 가슴 쪽 0.15 m, 허벅지 0.085 m, 위팔 0.06 m)
+    {
+      const C = this.capU.uBotC.value, uN = up.lengthSq() > 1e-8 ? up.clone().normalize() : V(0, 1, 0), hN = hu.lengthSq() > 1e-8 ? hu.clone().normalize() : uN;
+      const cap = (k, a, ra, b, rb) => { C[2 * k].set(a.x, a.y, a.z, ra); C[2 * k + 1].set(b.x, b.y, b.z, rb); };
+      const pel = j[J.pelvis], ch = j[J.chest], mid = pel.clone().lerp(ch, 0.5);
+      cap(0, pel.clone().addScaledVector(uN, 0.02), 0.135, mid, 0.14);
+      cap(1, mid, 0.14, ch.clone().addScaledVector(uN, -0.07), 0.15);
+      cap(2, ch.clone().lerp(j[J.head], 0.35), 0.065, j[J.head].clone().addScaledVector(hN, 0.02), 0.125);
+      cap(3, j[J.shL], 0.06, j[J.elL], 0.05); cap(4, j[J.elL], 0.048, j[J.haL], 0.042);
+      cap(5, j[J.shR], 0.06, j[J.elR], 0.05); cap(6, j[J.elR], 0.048, j[J.haR], 0.042);
+      cap(7, j[J.hipL], 0.085, j[J.knL], 0.065); cap(8, j[J.knL], 0.06, j[J.ftL], 0.05);
+      cap(9, j[J.hipR], 0.085, j[J.knR], 0.065); cap(10, j[J.knR], 0.06, j[J.ftR], 0.05);
+      // 발: 발목에서 발끝 쪽으로 13 cm. 발끝은 몸통 앞쪽을 정강이에 수직으로 세운 방향(누우면 위를 본다)
+      for (const [k, kn, ft] of [[11, J.knL, J.ftL], [12, J.knR, J.ftR]]) {
+        const sd = j[ft].clone().sub(j[kn]); if (sd.lengthSq() < 1e-8) sd.set(0, -1, 0); sd.normalize();
+        const ff = fwdT.clone().addScaledVector(sd, -fwdT.dot(sd)); if (ff.lengthSq() < 1e-8) ff.copy(side); ff.normalize();
+        const a = j[ft].clone().addScaledVector(sd, 0.015);
+        cap(k, a, 0.05, a.clone().addScaledVector(ff, 0.13).addScaledVector(sd, 0.02), 0.04);
+      }
+      cap(13, GUN_BUTT.clone().applyQuaternion(this.gun.quaternion).add(this.gun.position), 0.035, this.muzzleWorld(), 0.025);
     }
     const gh = this.alive ? this.pos.y : this.g.level.groundHeight(j[J.pelvis].x, j[J.pelvis].z, j[J.pelvis].y + 0.3, 0.05, 0.4);
     // 그림자 캡슐: 두 발 사이에서 머리까지. 쓰러지면 누운 몸을 따라간다
@@ -493,7 +544,7 @@ export class Bot {
     const prev = P.map((p, i) => p.clone().addScaledVector(vel[i], -dt));
     const rest = EDGES.map(([a, b]) => P[a].distanceTo(P[b]));
     // 총: 두 점 강체
-    const g0 = this.gun.position.clone(), g1 = this.muzzleWorld();
+    const g0 = GUN_BUTT.clone().applyQuaternion(this.gun.quaternion).add(this.gun.position), g1 = this.muzzleWorld();
     // 근육이 남은 인형(2단계 ②): 몸통 틀에 대한 관절 자리를 기억해 두고, 관절마다 정한 시간에 걸쳐 그 자세로 당기는 힘을 푼다.
     //  다리는 바로 풀려 무릎이 꺾이고, 팔은 0.06~0.2초, 등과 머리는 0.15~0.45초 버틴다. 풀리는 차례와 시간은 매번 다르다
     const m = this.mr, fr = ragFrame(P), loc = P.map(p => { const v = p.clone().sub(P[0]); return [v.dot(fr.s), v.dot(fr.u), v.dot(fr.f)]; });
@@ -572,8 +623,14 @@ export class Bot {
           q.x = p.x - (p.x - q.x) * 0.55; q.z = p.z - (p.z - q.z) * 0.55;
           if (q.y < p.y) q.y = p.y + (q.y - p.y) * -0.15;
         }
-        L.collide(p, rad, p.y - 0.05, 0.1, 0.0);
+        const px = p.x, pz = p.z;
+        L.collide(p, rad, rad < 0.05 ? p.y - rad * 0.5 : p.y - 0.05, 0.1, 0.0);
+        // 한 번에 크게 밀리면 그 이동을 속도로 남기지 않는다
+        if ((p.x - px) ** 2 + (p.z - pz) ** 2 > 0.04) { q.x = p.x; q.z = p.z; }
       }
+      // 멜빵: 총의 원점(멜빵 고리)은 왼어깨에서 0.7 m 밖으로 나가지 않는다. 총이 대부분 끌려오고 어깨도 조금 당겨진다
+      { const G = R.gun, sh = R.P[J.shL], c = G.a.clone().lerp(G.b, GUN_BUTT.z / G.len), d = c.clone().sub(sh), l = d.length();
+        if (l > 0.7) { const k = (l - 0.7) / l; G.a.addScaledVector(d, -k * 0.85); G.b.addScaledVector(d, -k * 0.85); sh.addScaledVector(d, k * 0.15); } }
       // 총은 몸통을 뚫지 않는다
       for (const p of [R.gun.a, R.gun.b]) for (const i of [0, 1, 2, 3, 6, 9, 12]) { const d = p.clone().sub(R.P[i]), l = d.length(), rr = RAD[i] + 0.04; if (l < rr && l > 1e-5) p.addScaledVector(d, (rr - l) / l); }
       // 경첩: 무릎은 몸 앞쪽으로만, 팔꿈치는 몸 앞쪽으로 크게 꺾이지 않는다
@@ -586,7 +643,7 @@ export class Bot {
     for (let i = 0; i < 15; i++) this.J[i].copy(R.P[i]);
     const gd = R.gun.b.clone().sub(R.gun.a).normalize();
     _m.lookAt(V(0, 0, 0), gd, UP); this.gun.quaternion.setFromRotationMatrix(_m);
-    this.gun.position.copy(R.gun.a).addScaledVector(gd, 0.25);
+    this.gun.position.copy(R.gun.a).sub(GUN_BUTT.clone().applyQuaternion(this.gun.quaternion));
   }
 
   // ===== AI =====
@@ -978,6 +1035,11 @@ function ragFrame(P) {
   const u = P[1].clone().sub(P[0]).normalize(), s = P[6].clone().sub(P[3]); s.addScaledVector(u, -s.dot(u)).normalize();
   return { u, s, f: new THREE.Vector3().crossVectors(u, s) };
 }
+// 낮춰 든 총이 몸 앞을 가로지르는 정도(rad, 봇마다 버릇이 다르다). 0.45 하나로 두면 정면에서 비켜 선 봇의 총이 카메라를 곧장 향해
+//  짧은 수직 막대로 줄어 보였다(중간 A/B 165의 홀 장면)
+const CARRY = [0.25, 0.5, 1.0, 0.7];
+// 봇 소총의 개머리 끝(총 메시 좌표). 든 자세의 어깨 점이고 쓰러질 때 물리 막대의 한 끝이다
+const GUN_BUTT = new THREE.Vector3(0, 0.04, 0.26);
 const RAD = [0.13, 0.14, 0.11, 0.08, 0.055, 0.05, 0.08, 0.055, 0.05, 0.09, 0.065, 0.06, 0.09, 0.065, 0.06];
 function hinge(P) {
   const fr = ragFrame(P);

@@ -27,6 +27,11 @@ export function setBodyArms(camera, elbows, shoulders) {
 // 화면 공간 차폐(SSAO)는 렌즈 0.7 m 안을 건너뛰고 몸 가림(uBodyS)은 손가락 크기를 몰라서, 손가락 사이, 엄지 밑, 두 손이 겹친 자리,
 // 손가락이 손잡이에 닿은 자리가 손등과 같은 밝기였다(1인칭에서 손이 벙어리장갑 덩어리로 읽힌 원인). uHandK: 세기(낮은 품질 0)
 export const HAND_CAPS = 15;
+// 봇의 몸 캡슐 수(셰이더 bcBotOcc·bcBotVis, 바닥 그림자). 봇마다 uBotC 한 벌을 그 봇의 몸 재질과 바닥 그림자가 나눠 쓴다(bots.js render가 매 프레임 채운다).
+//  botK는 모든 봇이 나눠 쓰는 세기이고 낮은 품질에서 0이다(그때 바닥 그림자는 캡슐 하나로 돌아간다)
+export const BOT_CAPS = 14;
+export const botK = { value: 3 };
+export function botCapUniforms() { return { uBotC: { value: Array.from({ length: BOT_CAPS * 2 }, () => new THREE.Vector4(0, -50, 0, 0.001)) }, uBotK: botK, uBotN: { value: BOT_CAPS } }; }
 // 장갑 표면 층 ⑥ 먼지와 닳음의 값(materials.js bcGloveSurf): x 세기(먼지 자리의 반사율 배수 − 1), y 잡음 문턱, z 평균 보정, w 손가락 옆 솔기 반폭
 //  z는 먼지가 더한 평균 밝기를 되돌린다(방·마당·권총 세 장면에서 z = 1일 때 장갑이 +7.5%, +6.8%, +10.1% 밝아졌다. 1/1.08)
 export const gloveDust = { value: new THREE.Vector4(3, 0.58, 1, 0.2) };
@@ -89,6 +94,9 @@ varying vec2 vBcSUv;
 #ifdef BC_SURF_GLOVE
 attribute vec4 aSurf; varying vec4 vBcSurf; attribute vec4 aSurf2; varying vec4 vBcSurf2; attribute vec4 aSurf3; varying vec4 vBcSurf3;
 #endif
+#ifdef BC_BOT
+flat varying float vBotPart;
+#endif
 `;
 const VERT_BODY = `
   {
@@ -104,6 +112,16 @@ const VERT_BODY = `
     #endif
     #ifdef BC_SURF_GLOVE
     vBcSurf = aSurf; vBcSurf2 = aSurf2; vBcSurf3 = aSurf3;
+    #endif
+    #ifdef BC_BOT
+    #ifdef USE_SKINNING
+    { float bw = skinWeight.x; vBotPart = skinIndex.x;
+      if (skinWeight.y > bw) { bw = skinWeight.y; vBotPart = skinIndex.y; }
+      if (skinWeight.z > bw) { bw = skinWeight.z; vBotPart = skinIndex.z; }
+      if (skinWeight.w > bw) { vBotPart = skinIndex.w; } }
+    #else
+    vBotPart = -1.0;
+    #endif
     #endif
   }
 `;
@@ -233,7 +251,7 @@ uniform float uBody; uniform float uLocEnv;
 // (카메라 좌표 = 셰이더의 시점 좌표, m. xyz 중심, w 반지름). 위팔은 그 프레임의 팔꿈치를 따라 JS가 채운다(setBodyArms). 뷰모델(총, 장갑, 소매)만 쓴다(uBody)
 #define BC_NB 9
 uniform vec4 uBodyS[BC_NB];
-#ifdef BC_BODY
+#if defined(BC_BODY) || defined(BC_BOT)
 // 구 하나가 점 p(법선 n)의 하늘을 가리는 코사인 가중 입체각(지평선에 걸친 경우까지 맞는 식, Quilez)
 float bcSphOcc(vec3 p, vec3 n, vec4 s) {
   vec3 di = s.xyz - p; float l = length(di);
@@ -245,6 +263,65 @@ float bcSphOcc(vec3 p, vec3 n, vec4 s) {
   }
   return clamp(res, 0.0, 1.0);
 }
+#endif
+#ifdef BC_BOT
+// 봇의 몸 캡슐(2026-12-07 봇의 몸과 자세 묶음): 관절(J)에서 매 프레임 만든 캡슐 BC_NBC개(월드 좌표, a.xyz·a.w 반지름, b.xyz·b.w).
+//  차례는 몸 메시의 뼈(body.js BONES)와 같다: 0 골반 쪽 몸통, 1 가슴 쪽 몸통, 2 목과 머리, 3·4 왼팔 위·아래, 5·6 오른팔 위·아래, 7·8 왼다리 허벅지·정강이,
+//  9·10 오른다리, 11·12 왼발·오른발, 13 소총. 화소의 주인 뼈(vBotPart, 가장 큰 스키닝 가중치)의 캡슐과, 화소가 안에 든 캡슐(마디가 겹친 자리)은 가리지 않는다.
+//  그래서 몸통 옆의 안쪽 팔, 사타구니와 허벅지 안쪽, 헬멧과 턱 밑, 총 뒤의 가슴처럼 몸이 몸을 가린 자리만 어두워진다. 자세를 따르므로 서기, 걷기, 엄폐, 쓰러짐 모두에 맞는다
+#define BC_NBC ${BOT_CAPS}
+flat varying float vBotPart;
+uniform vec4 uBotC[BC_NBC * 2]; uniform float uBotK;
+// 루프 길이는 uniform(uBotN = BC_NBC)이다. 상수면 D3D 컴파일러가 형광등마다 캡슐 14개를 펼쳐 봇 프로그램 컴파일이 1초 늘었다((로1) 20.1초, 2026-12-07)
+uniform int uBotN;
+bool bcBotSkip(int i, int own) { return i == own || (own == 8 && i == 11) || (own == 10 && i == 12); }
+// 점 p와 캡슐 i 축 위의 가장 가까운 점(c), 그 자리의 반지름(r)
+float bcBotNear(int i, vec3 p, out vec3 c) {
+  vec4 a = uBotC[2 * i], b = uBotC[2 * i + 1];
+  vec3 ba = b.xyz - a.xyz;
+  float t = clamp(dot(p - a.xyz, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
+  c = a.xyz + ba * t;
+  return mix(a.w, b.w, t);
+}
+// 몸이 가린 하늘(간접광과 반사에 곱한다). 캡슐은 가장 가까운 축 위의 구로 보고, 길이 방향으로 넓은 만큼 uBotK로 보탠다
+float bcBotOcc(vec3 p, vec3 n) {
+  if (uBotK <= 0.0) return 0.0;
+  int own = int(floor(vBotPart + 0.5)); float v = 1.0;
+  for (int i = 0; i < uBotN; i++) {
+    if (bcBotSkip(i, own)) continue;
+    vec3 c; float r = bcBotNear(i, p, c); vec3 di = c - p; float d2 = dot(di, di);
+    if (d2 < 1.1 * r * r || d2 > 25.0 * r * r) continue;
+    v *= 1.0 - bcSphOcc(p, n, vec4(c, r));
+  }
+  return min((1.0 - v) * uBotK, 0.85);
+}
+// 선분 p1-q1과 p2-q2의 가장 짧은 거리. s, t는 두 선분 위 가장 가까운 점의 자리(0~1)
+float bcSegSeg(vec3 p1, vec3 q1, vec3 p2, vec3 q2, out float s, out float t) {
+  vec3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
+  float a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r), c = dot(d1, r), b = dot(d1, d2);
+  float den = a * e - b * b;
+  s = den > 1e-6 ? clamp((b * f - c * e) / den, 0.0, 1.0) : 0.0;
+  t = clamp((b * s + f) / max(e, 1e-6), 0.0, 1.0);
+  s = clamp((b * t - c) / max(a, 1e-6), 0.0, 1.0);
+  return length(p1 + d1 * s - (p2 + d2 * t));
+}
+// 형광등(월드 lp)까지의 선을 몸이 가리지 않는 비율. 관이 길어 가리는 것이 화소에서 멀수록 반그림자가 넓고 옅다
+float bcBotVis(vec3 p, vec3 lp) {
+  if (uBotK <= 0.0) return 1.0;
+  int own = int(floor(vBotPart + 0.5)); float v = 1.0, L = length(lp - p);
+  for (int i = 0; i < uBotN; i++) {
+    if (bcBotSkip(i, own)) continue;
+    vec3 c; float r0 = bcBotNear(i, p, c);
+    if (dot(c - p, c - p) < 1.1 * r0 * r0) continue;
+    vec4 a = uBotC[2 * i], b = uBotC[2 * i + 1];
+    float s, t, d = bcSegSeg(p, lp, a.xyz, b.xyz, s, t), r = mix(a.w, b.w, t);
+    float pen = 0.02 + 0.9 * s * L / max((1.0 - s) * L, 0.3);
+    v *= 1.0 - (1.0 - smoothstep(r - pen * 0.5, r + pen, d)) * clamp(1.6 * r / pen, 0.0, 1.0);
+  }
+  return v;
+}
+#endif
+#ifdef BC_BODY
 float bcBodyOcc(vec3 p, vec3 n) { float o = 0.0; for (int i = 0; i < BC_NB; i++) o += bcSphOcc(p, n, uBodyS[i]); return min(o, 0.9); }
 // 거울 방향 r이 몸에 닿는 정도(0~1). 반사가 퍼지는 만큼(거칠기) 경계가 무르다
 float bcBodyRefl(vec3 p, vec3 r, float rough) {
@@ -762,10 +839,12 @@ bcR0 = material.roughness;
 // 점광원마다 가시도(형광등 그림자)와 몸 가림을 곱하고, 직접광은 광원의 모양과 크기를 넣은 bcDirectPoint로 받는다(아래 TUBE_DIRECT)
 const LIGHTS_BEGIN = THREE.ShaderChunk.lights_fragment_begin
   // 손가락 캡슐의 맞닿음 가림은 화소마다 한 번 구해 직접광, 간접광, 반사에 함께 쓴다
-  .replace('IncidentLight directLight;', 'IncidentLight directLight;\n#ifdef BC_BODY\n float bcHO = uBody > 0.5 ? bcHandOcc( geometryPosition, geometryNormal ) : 0.0;\n#endif\n')
+  // 봇의 몸이 형광등을 가리는 비율(bcBotVis)은 three.js가 펼치는 점광원 루프 밖에서 광원마다 미리 구한다. 루프 안에 두면 캡슐 루프가 광원 수만큼 복사되어
+  //  봇 프로그램 컴파일이 길어졌다(compileWait 1.5초 → 2.4초, 2026-12-07). 길이를 uniform과의 min으로 두어(uBotN 14는 늘 광원 수보다 크다) 이 루프도 펼치지 않게 한다
+  .replace('IncidentLight directLight;', 'IncidentLight directLight;\n#ifdef BC_BODY\n float bcHO = uBody > 0.5 ? bcHandOcc( geometryPosition, geometryNormal ) : 0.0;\n#endif\n#if defined( BC_BOT ) && NUM_POINT_LIGHTS > 0\n float bcBV[ NUM_POINT_LIGHTS ];\n for ( int k = 0; k < min( NUM_POINT_LIGHTS, uBotN ); k ++ ) bcBV[ k ] = bcBotVis( vBcW, transpose( mat3( viewMatrix ) ) * ( pointLights[ k ].position - viewMatrix[ 3 ].xyz ) );\n#endif\n')
   .replace(
   'getPointLightInfo( pointLight, geometryPosition, directLight );',
-  'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= bcPV( uLmA[ i ], uLmB[ i ], uLm1[ i ] ); if ( uBody < 0.5 ) directLight.color *= uLmS[ i ];\n#ifdef BC_BODY\n if ( uBody > 0.5 ) directLight.color *= bcBodyVis( geometryPosition, pointLight.position ) * ( 1.0 - 0.7 * bcHO );\n#endif\n')
+  'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= bcPV( uLmA[ i ], uLmB[ i ], uLm1[ i ] ); if ( uBody < 0.5 ) directLight.color *= uLmS[ i ];\n#ifdef BC_BODY\n if ( uBody > 0.5 ) directLight.color *= bcBodyVis( geometryPosition, pointLight.position ) * ( 1.0 - 0.7 * bcHO );\n#endif\n#ifdef BC_BOT\n directLight.color *= bcBV[ i ];\n#endif\n')
   .replace('#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )', 'material.roughness = bcR0;\n#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )')
   // 점광원 구간(첫 RE_Direct)만 형광등 관과 광원 크기를 넣은 bcDirectPoint로 바꾼다. 표준 재질이 아니면 그대로 둔다
   .replace('RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );',
@@ -828,6 +907,12 @@ const FRAG_LIGHT = `
 #ifdef BC_BODY
   bcE *= 1.0 - bcHO;
 #endif
+  // 봇: 몸이 몸을 가린 하늘(팔 안쪽, 사타구니, 턱 밑, 총 뒤)
+  float bcKO = 0.0;
+#ifdef BC_BOT
+  bcKO = bcBotOcc(vBcW, bcWN);
+  bcE *= 1.0 - bcKO;
+#endif
   irradiance += bcE;
   // 천의 결 반사(sheen): 섬유가 비스듬한 빛을 되돌려 접힌 마루와 가장자리가 회색으로 빛난다. 환경맵 조도(iblIrradiance)는
   // 볼륨이 대신하므로 0으로 두는데, three.js는 그 값으로 결 반사의 간접광을 셈해 천이 하늘빛과 반사광을 받지 못했다. 볼륨 조도로 셈한다
@@ -847,6 +932,7 @@ const FRAG_LIGHT = `
 #ifdef BC_BODY
     bcAOv *= 1.0 - bcHO;
 #endif
+    bcAOv *= 1.0 - bcKO;
     radiance *= saturate(pow(bcNV + bcAOv, exp2(-16.0 * material.roughness - 1.0)) - 1.0 + bcAOv);
   #endif
 }
@@ -871,7 +957,7 @@ if (uDamp > 0.9) {
 // finish: 닳는 모서리 { bare: 드러나는 금속 색(선형, 없으면 null = 폴리머), polish: 닳은 자리의 거칠기 }. 형상에 markEdges가 있어야 보인다
 // gloss: 형상의 aGloss 속성이 표시한 자리를 매끈한 유전체로 그린다(장갑의 합성 가죽과 보호대)
 // body: 입은 사람의 몸(가슴 카메라 뒤의 몸통과 머리)이 빛과 반사를 가린다. 뷰모델(총, 장갑, 소매)만 켠다
-export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical = false, weather = 0, finish = null, gloss = false, body = false, rust = 0, surf = null } = {}) {
+export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical = false, weather = 0, finish = null, gloss = false, body = false, rust = 0, surf = null, bot = null } = {}) {
   const m = physical ? new THREE.MeshPhysicalMaterial({ envMapIntensity: 0.5, ...params }) : new THREE.MeshStandardMaterial({ envMapIntensity: 0.5, ...params });
   const bare = finish && finish.bare ? new THREE.Vector4(finish.bare[0], finish.bare[1], finish.bare[2], 1) : new THREE.Vector4(0, 0, 0, 0);
   const local = { uGrime: { value: grime }, uAO: { value: ao }, uDamp: { value: damp }, uWeather: { value: weather }, uRust: { value: rust },
@@ -881,6 +967,8 @@ export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical 
   if (surf) { local.uSurf = { value: 1 }; m.userData.surf = local.uSurf; if (surf.isTexture) local.tSurf = { value: surf }; }
   if (surf === 'glove') local.uGDust = gloveDust;
   if (gloss) local.uGSpec = gloveSpec;
+  // bot: 그 봇의 몸 캡슐(botCapUniforms). 봇의 몸 메시(스키닝) 재질만 켠다
+  if (bot) Object.assign(local, bot);
   m.userData.bc = local;
   // 셰이더 블록은 이 재질의 선택 사항이 켤 때만 컴파일한다(로딩 시간 묶음, 2026-11-26). D3D 컴파일러는 uniform 값으로 건너뛰는 분기도
   // 모두 컴파일하고 잡음 함수(bcFbm)를 부를 때마다 펼친다. 그래서 한 재질을 위해 넣은 블록이 모든 재질 셰이더의 컴파일 시간을 늘렸다
@@ -897,6 +985,7 @@ export function bcMaterial(params = {}, { grime = 1, ao = 1, damp = 0, physical 
   if (finish) D.BC_FINISH = '';
   if (gloss) D.BC_GLOSSON = '';
   if (body) D.BC_BODY = '';
+  if (bot) D.BC_BOT = '';
   if (surf && surf.isTexture) D.BC_SURF_TEX = '';
   if (surf === 'glove') D.BC_SURF_GLOVE = '';
   m.onBeforeCompile = (sh) => {
@@ -947,6 +1036,9 @@ uniform highp sampler3D uAmb; uniform highp sampler3D uVisA; uniform highp sampl
 uniform vec3 uVolMin; uniform vec3 uVolInv; uniform float uVolOff; uniform vec3 uVisMin; uniform vec3 uVisInv; uniform float uVisOff;
 uniform float uVolOn; uniform float uLmOn; uniform vec4 uSkyU; uniform float uGndE;
 uniform vec3 uCA; uniform vec3 uCB; uniform float uCR; uniform vec3 uLP[8]; uniform float uLI[8];
+// 봇의 몸 캡슐(materials.js BOT_CAPS, bots.js render). uBotK > 0이면 캡슐 하나 대신 팔다리와 발마다의 캡슐로 가린다(2026-12-07)
+#define BC_NBC ${BOT_CAPS}
+uniform vec4 uBotC[BC_NBC * 2]; uniform float uBotK; uniform int uBotN;   // 루프 길이는 uniform(펼쳐 컴파일하지 않게)
 float irr(vec4 sh, vec3 n) { return max(sh.w + dot(sh.xyz, n), sh.w * 0.2); }
 // 선분 p1-q1과 p2-q2 사이의 가장 짧은 거리, 그리고 두 번째 선분 위 가장 가까운 점의 위치(0~1)
 float segDist(vec3 p1, vec3 q1, vec3 p2, vec3 q2, out float t) {
@@ -966,11 +1058,25 @@ void main(){
   float amb = mix(max(uSkyU.w + uSkyU.y, 0.0), irr(textureLod(uAmb, vq.xzy, 0.0), n), inV);
   // 캡슐이 가린 하늘(코사인 가중 입체각)
   float occ = 0.0;
-  for (int i = 0; i < 6; i++) {
-    vec3 d = mix(uCA, uCB, (float(i) + 0.5) / 6.0) - P; float dl = max(length(d), 0.08);
-    occ += uCR * uCR / (dl * dl) * max(d.y / dl, 0.0);
+  if (uBotK > 0.0) {
+    // 캡슐 하나를 축 위의 구 셋으로 보고, 구 셋보다 넓은 만큼(길이 × 지름) 무게를 준다. 발과 정강이가 바닥에 닿는 자리가 가장 어둡다
+    for (int i = 0; i < uBotN; i++) {
+      vec4 a = uBotC[2 * i], b = uBotC[2 * i + 1];
+      float rm = 0.5 * (a.w + b.w), w = (2.0 * rm * length(b.xyz - a.xyz) + 3.1416 * rm * rm) / (9.4248 * rm * rm);
+      for (int j = 0; j < 3; j++) {
+        float u = (float(j) + 0.5) / 3.0, r = mix(a.w, b.w, u);
+        vec3 d = mix(a.xyz, b.xyz, u) - P; float dl = max(length(d), r * 0.8);
+        occ += w * r * r / (dl * dl) * max(d.y / dl, 0.0);
+      }
+    }
+    occ = min(occ * 0.9, 0.8);
+  } else {
+    for (int i = 0; i < 6; i++) {
+      vec3 d = mix(uCA, uCB, (float(i) + 0.5) / 6.0) - P; float dl = max(length(d), 0.08);
+      occ += uCR * uCR / (dl * dl) * max(d.y / dl, 0.0);
+    }
+    occ = min(occ * 0.9, 0.7);
   }
-  occ = min(occ * 0.9, 0.7);
   float lit = amb * (1.0 - occ), tot = amb;
   if (uLmOn > 0.5) {
     vec3 lq = (P + n * uVisOff - uVisMin) * uVisInv; vec3 ld = min(lq, 1.0 - lq);
@@ -981,11 +1087,25 @@ void main(){
         float c = clamp(1.0 - pow(dist / 9.5, 4.0), 0.0, 1.0);
         float e = uLI[i] * c * c / max(pow(dist, 1.6), 0.01) * max(l.y / dist, 0.0) * (i < 4 ? va[i] : vb[i - 4]);
         if (e < 1e-4) continue;
-        float t; float d = segDist(P, uLP[i], uCA, uCB, t);
-        // 관이 길어서 반그림자는 가리는 곳이 바닥에서 높을수록 넓다
-        float hc = mix(uCA.y, uCB.y, t) - P.y;
-        float pen = 0.05 + 0.55 * max(hc, 0.0) / max(uLP[i].y - P.y - hc, 0.4);
-        float sh = 1.0 - smoothstep(uCR - pen * 0.4, uCR + pen, d);
+        float sh;
+        if (uBotK > 0.0) {
+          // 팔다리와 몸통, 총이 저마다 그림자를 드리운다. 높이 있는 몸통의 그림자는 반그림자가 넓어 옅다
+          float vis = 1.0;
+          for (int k = 0; k < uBotN; k++) {
+            vec4 a = uBotC[2 * k], b = uBotC[2 * k + 1];
+            float t; float d = segDist(P, uLP[i], a.xyz, b.xyz, t);
+            float r = mix(a.w, b.w, t), hc = mix(a.y, b.y, t) - P.y;
+            float pen = 0.05 + 0.55 * max(hc, 0.0) / max(uLP[i].y - P.y - hc, 0.4);
+            vis *= 1.0 - (1.0 - smoothstep(r - pen * 0.4, r + pen, d)) * clamp(2.0 * r / pen, 0.0, 1.0);
+          }
+          sh = 1.0 - vis;
+        } else {
+          float t; float d = segDist(P, uLP[i], uCA, uCB, t);
+          // 관이 길어서 반그림자는 가리는 곳이 바닥에서 높을수록 넓다
+          float hc = mix(uCA.y, uCB.y, t) - P.y;
+          float pen = 0.05 + 0.55 * max(hc, 0.0) / max(uLP[i].y - P.y - hc, 0.4);
+          sh = 1.0 - smoothstep(uCR - pen * 0.4, uCR + pen, d);
+        }
         lit += e * (1.0 - sh); tot += e;
       }
     }
@@ -995,8 +1115,8 @@ void main(){
   a *= 1.0 - smoothstep(1.3, 1.7, length(P.xz - mid));
   gl_FragColor = vec4(0.0, 0.0, 0.0, clamp(a, 0.0, 0.85));
 }`;
-export function shadowMaterial() {
-  const local = { uCA: { value: new THREE.Vector3() }, uCB: { value: new THREE.Vector3(0, 1.7, 0) }, uCR: { value: 0.2 }, uLP: { value: Array.from({ length: 8 }, () => new THREE.Vector3(0, -100, 0)) }, uLI: { value: new Array(8).fill(0) } };
+export function shadowMaterial(cap = null) {
+  const local = { ...(cap || { uBotC: { value: Array.from({ length: BOT_CAPS * 2 }, () => new THREE.Vector4(0, -50, 0, 0.001)) }, uBotK: { value: 0 }, uBotN: { value: BOT_CAPS } }), uCA: { value: new THREE.Vector3() }, uCB: { value: new THREE.Vector3(0, 1.7, 0) }, uCR: { value: 0.2 }, uLP: { value: Array.from({ length: 8 }, () => new THREE.Vector3(0, -100, 0)) }, uLI: { value: new Array(8).fill(0) } };
   const m = new THREE.ShaderMaterial({ vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, uniforms: { ...volUniforms, ...local }, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
   m.userData.local = local;
   return m;
