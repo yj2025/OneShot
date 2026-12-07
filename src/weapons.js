@@ -237,7 +237,9 @@ const GLOVE_HEX = '#302f2c';
 const STEEL = [0.55, 0.55, 0.55], ALU = [0.88, 0.89, 0.9];
 // 결 반사 세기를 반사율의 2배에서 1.2배로 낮췄다(2026-12-05 손바닥 받침). 손을 돌리자 손등 천과 소매가 가슴 카메라에 스치는 각으로 보여
 // 검사 (l) ③(천 전체 실효 반사율 ≤ 표의 1.3배)이 손등 천 1.39·소매 1.33으로 넘었다. 1.2배에서 1.17·1.27(out/dev/grip3/sheen.mjs)
-const fiber = (hex) => ({ envMapIntensity: 1, specularIntensity: 0, sheen: 1, sheenColor: new THREE.Color(hex).multiplyScalar(1.2), sheenRoughness: 0.6 });
+// 장갑은 0.9배(2026-12-08 렌즈 앞 소총과 손): 렌즈 기울기와 함께 낮춤 자세의 기울임을 0.38로 바꾸자(받침손이 보이게) 받침손 손등 천을 더 스치는 각으로 보게 돼
+// (l) ③이 손등 천 1.33~1.36·네오프렌 1.27로 넘었다(기울임 0.22 1.17, 0.30 1.31, out/dev/hand/check-*-surface.log). 소매는 1.21이라 1.2배 그대로 둔다
+const fiber = (hex, k = 1.2) => ({ envMapIntensity: 1, specularIntensity: 0, sheen: 1, sheenColor: new THREE.Color(hex).multiplyScalar(k), sheenRoughness: 0.6 });
 // 천 지도 둘(fabricMaps, 화소마다 fbm)이 한 단계에 1.8초 걸려 로딩 화면이 2.1~2.5초 멈췄다(검사 (로2), 2026-12-06). 지도마다 끊는다(Viewmodel.build의 yield*)
 export function* buildMaterials() {
   // 금속 부품은 어두운 회색, 핸드가드와 개머리판과 탄창은 탄색이다. 부품마다 색이 달라야 판정 시트 크기에서 총으로 읽힌다(검은 단색으로 바꿨을 때 "형태가 읽히지 않는 덩어리"로 보였다)
@@ -262,7 +264,7 @@ export function* buildMaterials() {
     tan: bcMaterial({ map: tan, roughness: 0.45, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.52, micro: MICRO.polymer }, body: true }),
     // 탄창 자리 안쪽(parts.js pocketLiner): 그늘진 안쪽 면. 검은 폴리머와 같은 셰이더(값만 다르다)에 반사율을 약 1/9로 낮췄다
     cavity: bcMaterial({ map: blk, color: 0x6a6a6a, roughness: 0.8, metalness: 0.0, ...PHYS }, { grime: 0, physical: true, finish: { polish: 0.48, micro: MICRO.polymer }, body: true }),
-    glove: bcMaterial({ map: gloveF.map, normalMap: gloveF.normalMap, roughness: 0.8, ...fiber(GLOVE_HEX), vertexColors: true }, { grime: 0, physical: true, gloss: true, body: true, surf: 'glove' }),
+    glove: bcMaterial({ map: gloveF.map, normalMap: gloveF.normalMap, roughness: 0.8, ...fiber(GLOVE_HEX, 0.9), vertexColors: true }, { grime: 0, physical: true, gloss: true, body: true, surf: 'glove' }),
     sleeve: bcMaterial({ map: sleeveF.map, normalMap: sleeveF.normalMap, roughness: 1.0, ...fiber('#3b3d36'), side: THREE.DoubleSide, vertexColors: true }, { grime: 0, physical: true, body: true }),
   };
   for (const k in M) M[k].name = k;   // 살펴보기(__bc.vmMat)와 검사에서 재질을 이름으로 고른다
@@ -1082,8 +1084,9 @@ export class Viewmodel {
     // 고쳐 쥐는 잔움직임(렌즈 앞 소총과 손 묶음, 2026-12-08): 위의 떠도는 자세(0.1~0.2 Hz)와 손떨림(8~12 Hz) 사이의 0.7~2 Hz 띠.
     //  팔 근육이 총의 무게를 받치며 쉬지 않고 고쳐 잡는 몫이다. 이것이 없으면 제자리에 선 1초 동안 총이 화면에서 1~3 px만 움직이는 초가 있었다
     //  (out/dev/hand/sway.mjs, 1280×720 원시 투영). A/B 179 판정 둘이 '제자리 1초 동안 총과 손이 화면의 같은 자리에 고정'을 공통 격차로 적었다.
-    //  조준하면 끄고(조준경 안 흔들림은 위 hold가 맡는다), 경계 자세에서는 반으로 줄인다(견착해 단단히 쥔다)
-    const mb = hold * (1 - this.ads) * (1 - 0.5 * a);
+    //  조준하면 끄고(조준경 안 흔들림은 위 hold가 맡는다), 총을 든 경계 자세에서도 끈다(견착해 단단히 쥔다. 탄은 총구 축으로 나가므로 겨눈 총을 흔들지 않는다).
+    //  처음에는 경계에서 반을 남겼더니 연사 뒤 총구가 멈추는 시간이 늘어 (반2)의 'C5가 가장 빨리 멈춤'이 C5 0.50 / H17 0.53초로 깨졌다. tune.carry(검사가 떠도는 자세를 끄는 값)도 따른다
+    const mb = hold * (1 - this.ads) * (1 - a) * (T.carry ?? 1);
     const mX = (noise1(hp * 0.83, 35) * 0.7 + noise1(hp * 1.9, 36) * 0.3) * 0.01 * mb, mY = (noise1(hp * 0.71, 37) * 0.7 + noise1(hp * 1.6, 38) * 0.3) * 0.009 * mb;
     const mPitch = noise1(hp * 0.77, 39) * 0.016 * mb, mYaw = noise1(hp * 0.67, 47) * 0.013 * mb, mRoll = noise1(hp * 0.9, 48) * 0.03 * mb;
     // 몸에 들린 질량(carry.js): 가슴의 가속도, 걸음, 반동, 숨, 손떨림. u는 카메라 기준 병진, th는 지지점(PIVOT)을 축으로 한 회전이다
