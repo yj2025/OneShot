@@ -184,10 +184,14 @@ const cuffRx = (pz) => {
 export const GLOVE_PANELS = [
   { key: 'knit', albedo: 0.030, gloss: 0 },       // 손등 천(검은 합성섬유 니트)
   { key: 'leather', albedo: 0.0186, gloss: 1 },   // 합성 가죽(손바닥, 손가락 안쪽, 손끝)
-  { key: 'rubber', albedo: 0.026, gloss: 1 },     // 고무(마디 보호대, 손등·엄지 패드, 당김 고리)
+  { key: 'rubber', albedo: 0.026, gloss: 1, aoNorm: true },     // 고무(마디 보호대, 손등·엄지 패드, 당김 고리)
   { key: 'neoprene', albedo: 0.0258, gloss: 0 },  // 네오프렌(소맷부리. 겉은 저지 천)
-  { key: 'strap', albedo: 0.0375, gloss: 0 },     // 벨크로 고리 천(조임 띠)
+  { key: 'strap', albedo: 0.0375, gloss: 0, aoNorm: true },     // 벨크로 고리 천(조임 띠)
 ];
+// aoNorm: 덧댄 작은 판(고무 보호대·패드·당김 고리, 조임 띠). 판 둘레의 틈 그늘(아래 ao)이 판 넓이의 큰 몫이라 판 평균이 표보다 10% 어두웠다(넓이 가중 0.90).
+//  솔기(materials.js BC_SURF_GLOVE)까지 더해 보는 각에 따라 실효 반사율이 표의 0.71~0.80배로 흔들렸다(검사 (l)②, 하한 0.75. 렌즈 앞 총과 손 묶음 2026-12-07의
+//  낮춤 자세에서 오른손이 화면에 들어오며 0.74·0.71이 됐다). 이 판은 틈 그늘을 판 평균이 1이 되게 나눠, 틈은 그대로 어둡고 판 평균은 표 값이 되게 한다.
+//  넓은 판(손등 천, 가죽, 네오프렌)은 둘레의 몫이 작아 그대로 둔다
 const PANEL = Object.fromEntries(GLOVE_PANELS.map((p, i) => [p.key, i]));
 const PANEL_REL = GLOVE_PANELS.map((p) => p.albedo / GLOVE_PANELS[0].albedo);
 function handField(J) {
@@ -379,7 +383,7 @@ function buildRightHandData() {
   for (let i = 0; i < 4; i++) for (let k = 0; k < 3; k++) segs.push({ bone: 1 + i * 3 + k, chain: i, a: J.f[i][k], b: J.f[i][k + 1] });
   for (let k = 0; k < 3; k++) segs.push({ bone: 13 + k, chain: 4, a: J.t[k], b: J.t[k + 1] });
   const segDist = (p, s) => { const ab = s.b.clone().sub(s.a), t = Math.max(0, Math.min(1, p.clone().sub(s.a).dot(ab) / ab.lengthSq())); return p.distanceTo(s.a.clone().addScaledVector(ab, t)); };
-  const skinIndex = new Uint16Array(nv * 4), skinWeight = new Float32Array(nv * 4), color = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), gloss = new Float32Array(nv), panel = new Float32Array(nv), surf = new Float32Array(nv * 4), surf2 = new Float32Array(nv * 4), surf3 = new Float32Array(nv * 4);
+  const aoV = new Float32Array(nv), skinIndex = new Uint16Array(nv * 4), skinWeight = new Float32Array(nv * 4), color = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), gloss = new Float32Array(nv), panel = new Float32Array(nv), surf = new Float32Array(nv * 4), surf2 = new Float32Array(nv * 4), surf3 = new Float32Array(nv * 4);
   const p = V(0, 0, 0), n = V(0, 0, 0);
   for (let v = 0; v < nv; v++) {
     p.set(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]); n.set(nrm[v * 3], nrm[v * 3 + 1], nrm[v * 3 + 2]);
@@ -441,6 +445,7 @@ function buildRightHandData() {
     let occ = 0;
     for (let s = 1; s <= 5; s++) { const dd = 0.0035 * s; occ += Math.max(0, dd - field(p.x + n.x * dd, p.y + n.y * dd, p.z + n.z * dd)) / Math.pow(2, s); }
     const ao = Math.max(0.3, 1 - occ * 95);
+    aoV[v] = ao;
     color[v * 3] = color[v * 3 + 1] = color[v * 3 + 2] = c * ao;
     // 매끈한 면(materials.js aGloss): 합성 가죽 손바닥과 손끝, 고무 보호대·패드·당김 고리는 천이 아니라 정반사가 있다
     gloss[v] = gl;
@@ -473,6 +478,15 @@ function buildRightHandData() {
     if (ay >= ax && ay >= Math.abs(n.z)) { uv[v * 2] = p.x * 22; uv[v * 2 + 1] = p.z * 22; }
     else if (ax >= Math.abs(n.z)) { uv[v * 2] = p.z * 22; uv[v * 2 + 1] = p.y * 22; }
     else { uv[v * 2] = p.x * 22; uv[v * 2 + 1] = p.y * 22; }
+  }
+  // 덧댄 작은 판의 틈 그늘을 판 평균으로 나눈다(GLOVE_PANELS aoNorm)
+  for (let k = 0; k < GLOVE_PANELS.length; k++) {
+    if (!GLOVE_PANELS[k].aoNorm) continue;
+    let s = 0, m = 0;
+    for (let v = 0; v < nv; v++) if (panel[v] === k) { s += aoV[v]; m++; }
+    if (!m || !(s > 0)) continue;
+    const f = m / s;
+    for (let v = 0; v < nv; v++) if (panel[v] === k) { color[v * 3] *= f; color[v * 3 + 1] *= f; color[v * 3 + 2] *= f; }
   }
   _cache = { pos, nrm, index, skinIndex, skinWeight, color, uv, gloss, panel, surf, surf2, surf3, nv, ms: performance.now() - t0 };
   return _cache;

@@ -39,6 +39,16 @@ const FAST = {
 const lerp3 = (a, k) => (k < 1 ? a[0] + (a[1] - a[0]) * k : a[1] + (a[2] - a[1]) * (k - 1));
 // 달리기 자세(총을 가슴에 당겨 붙임)에서 가슴의 가속 가운데 팔이 더 받아 내는 몫. 걷다 뛰기 시작하는 가속에 총이 옆으로 200 px 넘게 흔들렸다(2단계 ④ 원인 6)
 const BRACE_SPRINT = 0.6;
+// 걸을 때 늘어진 팔의 중력 처짐 가운데 남기는 몫(렌즈 앞 총과 손 묶음, 2026-12-07). 처짐은 흔들림의 평형점만 옮긴다(흔들림의 크기와 빠르기는
+//  늘어진 팔의 단단함과 관성력이 정한다). 다 두면 걷는 동안 총이 서 있을 때보다 약 5 cm 내려가고 개머리판 끝을 축으로 4~7° 더 숙어, 두 손과 총 대부분이
+//  화면 아래로 빠졌다(시점 0에서 화면의 총 17.5% → 5.8%, 소매 1.6% → 0%, out/dev/vmlink/walksag.mjs). 판정자는 그 장면을 '조준경만 떠 있다'로 읽었다
+//  (A/B 94 기준선 승 3쌍 11-stepped-outside·strip-strafe-yard·strip-walking, critic 72·82 '걷기·낮춤 장면에서 손 없이 오른쪽 아래에 붙은 총').
+//  걸으며 낮춰 든 총은 팔이 느슨해도 몸통에 붙은 개머리판과 받침손이 무게를 받치므로 평형점이 그만큼 내려가지 않는다
+const SAG_KEEP = 0.3;
+// 걸음 충격의 처짐·숙임을 팔이 되미는 시간(초). 디딜 때의 충격은 아래로, 총구 숙임으로만 들어가서(옆과 돌림은 발마다 부호가 바뀐다)
+//  되밀지 않으면 걷는 동안 평균 숙임이 −0.06 rad(−3.4°), 평균 처짐이 1.5~3 cm였다(SAG_KEEP 0.3을 넣은 뒤, walksag.mjs). 실제로는 디딘 순간 몸이
+//  위로 받쳐져 늦게 따라온 총이 한 걸음 안에 다시 올라온다(가슴의 가속은 한 걸음에 걸쳐 합이 0이다). 걸음 간격(약 0.45초)에 맞춘다
+const FOOT_BLEED = 0.45;
 
 export class Carry {
   constructor(rng) {
@@ -53,13 +63,15 @@ export class Carry {
     this.fireAct = 0;   // 사격의 세기(발마다 오르고 0.6초에 걸쳐 가라앉는다). 반동에 흔들린 자세를 다시 세우는 몸의 흔들림을 키운다
     this.prevPos = null; this.prevVel = null; this.acc = V(0, 0, 0);
     this.breath = 0; this.lastFoot = null; this.sprintAgo = 9;
-    this.out = { u: V(0, 0, 0), th: V(0, 0, 0) };
+    this.ffU = 0; this.ffT = 0;   // 걸음 충격 가운데 아직 되밀지 않은 몫(아래 속도 m/s, 숙임 rad/s). FOOT_BLEED에 걸쳐 되민다
+    this.out ={ u: V(0, 0, 0), th: V(0, 0, 0) };
     this._qi = new THREE.Quaternion(); this._a = V(0, 0, 0); this._f = V(0, 0, 0); this._t = V(0, 0, 0);
   }
   reset() {
     this.u.set(0, 0, 0); this.uv.set(0, 0, 0); this.th.set(0, 0, 0); this.tv.set(0, 0, 0); this.hold.set(0, 0, 0);
     this.fu.set(0, 0, 0); this.fuv.set(0, 0, 0); this.fth.set(0, 0, 0); this.ftv.set(0, 0, 0);
     this.prevPos = null; this.prevVel = null; this.acc.set(0, 0, 0); this.lastFoot = null; this.sprintAgo = 9;
+    this.ffU = 0; this.ffT = 0;
   }
   // 지난번에 가져간 뒤로 가슴이 받은 반작용(총에 준 충격량과 크기가 같고 방향이 반대인 힘의 적분, 총의 단위 질량 기준)
   takeReaction() { const o = { rot: this.reactR.clone(), pos: this.reactU.clone() }; this.reactR.set(0, 0, 0); this.reactU.set(0, 0, 0); return o; }
@@ -71,8 +83,13 @@ export class Carry {
     const r = this.rng, g = () => 0.5 + r();
     // 발이 땅을 디디면 몸이 위로 받쳐지고(가슴의 가속도가 따로 들어온다) 팔에 든 총은 늦게 따라와 처지고 숙여진다.
     // 오른발(총을 든 쪽)은 오른 어깨를 밀어 올려 총끝이 왼쪽으로 돌고 윗면이 왼쪽으로 기운다. 왼발은 반대
-    this.uv.add(V(side * 0.05 * g() * k, -0.1 * g() * k, (r() - 0.5) * 0.06 * k));
-    this.tv.add(V(-0.6 * g() * k, side * 0.45 * g() * k + (r() - 0.5) * 0.25 * k, side * 1.0 * g() * k + (r() - 0.5) * 0.4 * k));
+    const sx = side * 0.05 * g() * k, du = -0.1 * g() * k;   // 난수를 쓰는 차례는 그 전과 같다
+    this.uv.add(V(sx, du, (r() - 0.5) * 0.06 * k));
+    const dp = -0.6 * g() * k;
+    this.tv.add(V(dp, side * 0.45 * g() * k + (r() - 0.5) * 0.25 * k, side * 1.0 * g() * k + (r() - 0.5) * 0.4 * k));
+    // 처짐과 숙임은 한쪽으로만 들어간다(옆과 돌림은 발마다 부호가 바뀐다). 팔이 그만큼을 다음 발까지 되밀지 않으면
+    // 걷는 동안 평형점이 내려앉는다(update의 되밀기, FOOT_BLEED)
+    this.ffU += du; this.ffT += dp;
   }
 
   // 한 발 쐈다. kind: 'rifle' | 'pistol', k: 반동 세기(무기 반동 × 조준 감쇠), t: 게임 시간
@@ -148,6 +165,12 @@ export class Carry {
       }
       this.lastFoot = o.foot;
     }
+    // 2-1. 걸음 충격의 되밀기: 디딜 때 처지고 숙여진 만큼을 팔이 FOOT_BLEED에 걸쳐 되민다. 디딘 순간의 덜컥임은 그대로 보이고 평균 자리는 내려앉지 않는다
+    if (this.ffU !== 0 || this.ffT !== 0) {
+      const bl = 1 - Math.exp(-dt / FOOT_BLEED), bu = this.ffU * bl, bt = this.ffT * bl;
+      this.uv.y -= bu; this.tv.x -= bt; this.ffU -= bu; this.ffT -= bt;
+      if (Math.abs(this.ffU) < 1e-6 && Math.abs(this.ffT) < 1e-6) this.ffU = this.ffT = 0;
+    }
 
     // 3. 바로잡기: 쏘는 동안은 0.15~0.25초마다 끊어서 잡는다(매번 일부만 잡는다). 마지막 발에서 반응 시간이 지나면 빠르게 평형점으로 돌아온다
     const since = T - this.lastShot;
@@ -181,7 +204,7 @@ export class Carry {
     const F = this._f.copy(this.acc).multiplyScalar(-(0.55 + 1.2 * walkLoose) * brace);
     const tq = this._t.copy(A.lever).cross(this.acc.clone().multiplyScalar(-1)).multiplyScalar((0.3 + walkLoose) * brace / A.lever.lengthSq());
     // 중력: 자세의 자리는 평소 단단함에서 무게를 받친 자리다. 팔이 늘어진 만큼(1 - (1 - loose)², 걷기의 더 늘어진 몫은 넣지 않는다)만 더 처지고 총구가 숙여진다(무게중심이 지지점 앞에 있다)
-    const sag = 1 - (1 - loose) * (1 - loose);
+    const sag = SAG_KEEP * (1 - (1 - loose) * (1 - loose));
     if (sag > 0) {
       const g = V(0, -9.8, 0).applyQuaternion(this._qi.copy(o.camQuat).invert());
       F.addScaledVector(g, sag);
