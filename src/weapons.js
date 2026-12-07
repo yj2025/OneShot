@@ -518,7 +518,10 @@ const POSES = {
     //  지금 자리는 오른손 장갑이 화면의 0.9~1.5%로 아래 끝에 들어오고 받침팔 소매가 두 배쯤 보인다(out/dev/vmlink/search3.json, pose5·6).
     //  조준경은 오른쪽 끝에 둔다(안쪽으로 0.1 넘게 돌리면 접안부가 화면 가운데 위로 올라 A/B 92의 '하늘로 세운 총'이 된다, pose4 P1)
     //  기울임 0.1에서는 손바닥 받침 손이 핸드가드에 더 가려 (받4) 낮춤 방이 0.036%로 기준(0.04%) 밑이었다. 0.22에서 세 장면 최소 0.06%(그 전 자세와 같다, search4)
-    low: { b: V(0.2, -0.065, 0.04), r: V(-0.42, 0.03, 0.22) },
+    //  2026-12-08(렌즈 앞 소총과 손): 기울임 0.22 → 0.38. 렌즈 기울기(main.js LENS_TILT)를 넣자 (받4)가 재는 원시 직선 투영에서 화면 아래쪽 물체의
+    //  면적이 cos³만큼 줄어 낮춤 방이 0.037%로 떨어졌다. 0.30에서 마당·홀·방 0.064/0.054/0.042%, 0.38에서 0.075/0.064/0.053%(out/dev/hand/b4.mjs).
+    //  바깥으로 기울이면(음수) 받침손이 핸드가드 밑으로 숨어 0.01% 아래가 된다(band-roll16.json)
+    low: { b: V(0.2, -0.065, 0.04), r: V(-0.42, 0.03, 0.38) },
     // 쏘기(견착한 경계): 개머리판 끝을 어깨 주머니 쪽으로 붙이고(z 0.03 → 0.075) 가운데로 조금(x 0.155 → 0.12) 옮겼다(견착 파지법 묶음, 2026-12-01).
     //  받침손이 덮개 앞쪽(grip.L.fire)을 쥐어도 왼쪽 어깨에서 0.65 m 안에 들게 하려는 것이다. 더 가운데(x 0.06)로 옮기면 조준경 대물렌즈가 렌즈 앞 가운데를 덮었다
     //  탄은 총구 축으로 나가므로, 옮긴 만큼 좌우 각(r.y)을 0.015 → 0.0116으로 줄여 총구 축이 카메라 중앙선과 만나는 거리를 예전(개머리판에서 약 10 m)대로 두었다
@@ -1076,6 +1079,13 @@ export class Viewmodel {
     const pick = (k) => { const o = T[k] ? { p: T[k].p && V(...T[k].p), b: T[k].b && V(...T[k].b), r: V(...T[k].r) } : P[k]; return o.b && BT ? { ...o, p: fromButt(o.b, o.r, BT) } : o; };
     const PL = pick('low'), PF = pick('fire'), PH = pick('handle');
     const a = smooth01(this.alert);
+    // 고쳐 쥐는 잔움직임(렌즈 앞 소총과 손 묶음, 2026-12-08): 위의 떠도는 자세(0.1~0.2 Hz)와 손떨림(8~12 Hz) 사이의 0.7~2 Hz 띠.
+    //  팔 근육이 총의 무게를 받치며 쉬지 않고 고쳐 잡는 몫이다. 이것이 없으면 제자리에 선 1초 동안 총이 화면에서 1~3 px만 움직이는 초가 있었다
+    //  (out/dev/hand/sway.mjs, 1280×720 원시 투영). A/B 179 판정 둘이 '제자리 1초 동안 총과 손이 화면의 같은 자리에 고정'을 공통 격차로 적었다.
+    //  조준하면 끄고(조준경 안 흔들림은 위 hold가 맡는다), 경계 자세에서는 반으로 줄인다(견착해 단단히 쥔다)
+    const mb = hold * (1 - this.ads) * (1 - 0.5 * a);
+    const mX = (noise1(hp * 0.83, 35) * 0.7 + noise1(hp * 1.9, 36) * 0.3) * 0.01 * mb, mY = (noise1(hp * 0.71, 37) * 0.7 + noise1(hp * 1.6, 38) * 0.3) * 0.009 * mb;
+    const mPitch = noise1(hp * 0.77, 39) * 0.016 * mb, mYaw = noise1(hp * 0.67, 47) * 0.013 * mb, mRoll = noise1(hp * 0.9, 48) * 0.03 * mb;
     // 몸에 들린 질량(carry.js): 가슴의 가속도, 걸음, 반동, 숨, 손떨림. u는 카메라 기준 병진, th는 지지점(PIVOT)을 축으로 한 회전이다
     const cr = this.carry.update(dt, t, {
       anchor: p.anchor, camQuat: p.camQuat || p.aimQuat, kind: this.current, ads: this.ads, alert: a, sprint: this.sprint, sprintIntent: p.sprint || 0,
@@ -1101,15 +1111,15 @@ export class Viewmodel {
     }
     const drop = switchDrop, sw = smooth01(this.stow);
     bp.lerp(P.stow.p, sw); br.lerp(P.stow.r, sw);
-    const pos = bp.add(V(dX, dY - this.lower * 0.06 - drop * 0.25, this.lower * 0.06)).add(cr.u);
+    const pos = bp.add(V(dX + mX, dY + mY - this.lower * 0.06 - drop * 0.25, this.lower * 0.06)).add(cr.u);
     const sh = p.shake || [0, 0, 0], rc = p.camRecoil || [0, 0, 0];
 
     // 총 회전(총 기준): 반동, 달리기 자세, 벽 앞에서 내림, 재장전 기울임
     // 걸음, 반동, 점프와 착지로 총이 늦게 끄덕이고 도는 것은 몸에 들린 질량(cr.th, 지지점 축)이 맡는다
-    const rotX = br.x - this.lower * 0.75 - drop * 0.9 + dPitch - sh[0] * 0.25 - rc[0];
-    const rotY = br.y - sh[1] * 0.25 - rc[1];
+    const rotX = br.x - this.lower * 0.75 - drop * 0.9 + dPitch + mPitch - sh[0] * 0.25 - rc[0];
+    const rotY = br.y - sh[1] * 0.25 - rc[1] + mYaw;
     // 비스듬히 기울여 든다(cant). 조준하면 바로 세운다. 카메라가 걸음에 따라 기울면 총은 그 25%만큼 늦는다
-    const rotZ = br.z - sh[2] * 0.25 - rc[2] + dRoll;
+    const rotZ = br.z - sh[2] * 0.25 - rc[2] + dRoll + mRoll;
     // 볼 받침: 조준경을 들여다보면 뺨이 개머리판에 붙어 눈(카메라)이 사출동공 가까이 머문다.
     // 흔들림, 걸음, 반동이 총을 밀어도 눈과 사출동공의 어긋남은 일부(조준 끝에서 12%)만 남는다. 남은 만큼 조준경 그림자가 생긴다
     // 소총의 축은 지금 개머리판 끝(몸에 붙은 점)이다. 달리기·재장전·파쿠르 자세로 갈수록 겨드랑이 밑 고정점으로 옮긴다

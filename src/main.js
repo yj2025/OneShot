@@ -91,6 +91,11 @@ function loadSettings() {
 function hasSavedSettings() { try { return !!localStorage.getItem('bc-settings'); } catch (e) { return false; } }
 function saveSettings(s) { try { localStorage.setItem('bc-settings', JSON.stringify(s)); } catch (e) {} }
 const SCALE = { high: 1.0, medium: 0.8, low: 0.62 };
+// 렌즈 기울기(rad, applyLensTilt, 렌즈 앞 소총과 손 묶음 2026-12-08): 가슴 카메라의 렌즈 축이 몸통 정면보다 9° 아래를 본다.
+//  레퍼런스의 겨누지 않은 장면은 소실점이 화면 높이 0.3~0.42(렌즈 축 8~12° 아래)이고, 이 기울기가 없을 때 정지 화면은 0.42~0.5였다.
+//  낮춰 든 소총의 손목은 렌즈 축에서 34~47° 아래인데 최종 화면(어안 뒤)의 아래 끝은 37°라, 기울기 없이는 손이 화면 밖이었다(검사 (손1))
+const LENS_TILT = 0.16;
+const TILT_M = new THREE.Matrix4();
 // 키 잠금(enterFullscreen): 지원하는 브라우저의 navigator.keyboard, 잠글 키(게임 키 + Ctrl과 함께 탭·창을 여닫는 W·T·N + Esc).
 //  Ctrl·Shift·Alt·Windows 키는 잠그지 않는다. Windows에서 이 키를 잠그면 Chrome이 운영체제 단계의 키 가로채기를 걸어 Alt+Tab·Windows 키·Ctrl+Shift+Esc까지 페이지가 가져간다.
 //  Ctrl+W를 잡는 데는 W만 잠그면 된다(잠근 키는 어떤 수식 키와 눌러도 페이지로 온다). Tab도 잠그지 않는다(Alt+Tab)
@@ -893,6 +898,18 @@ class Game {
     if (!TEST) document.exitPointerLock?.();
   }
 
+  // 렌즈 기울기(투영에만 건다): 가슴 카메라의 렌즈 축은 몸통 정면보다 LENS_TILT만큼 아래를 본다. 총·탄·조준(aimQuat)과 카메라 회전은 그대로이고
+  //  그려지는 창만 아래로 기운다. 총을 들어 겨누면(경계, 조준) 가슴이 펴져 렌즈가 몸통 정면으로 돌아온다
+  applyLensTilt(dt) {
+    const vm = this.vm, c = this.camera;
+    const a = vm ? Math.min(1, Math.max(0, vm.alert)) : 0, raise = a * a * (3 - 2 * a);
+    const want = this.tiltOverride ?? (vm ? LENS_TILT * (1 - raise) * (1 - Math.min(1, vm.ads)) : LENS_TILT);
+    if (this.lensTilt === undefined || this.tiltOverride !== undefined) this.lensTilt = want;
+    else this.lensTilt += (want - this.lensTilt) * (1 - Math.exp(-Math.max(0, dt) * 7));
+    c.updateProjectionMatrix();
+    if (this.lensTilt) { c.projectionMatrix.multiply(TILT_M.makeRotationX(this.lensTilt)); c.projectionMatrixInverse.copy(c.projectionMatrix).invert(); }
+  }
+
   renderFrame(dt) {
     const P = this.post.params, p = this.player;
     if (this.phase !== 'playing' && this.phase !== 'paused' && this.phase !== 'won') {
@@ -901,6 +918,7 @@ class Game {
       this.camera.position.copy(ct.pos); this.camera.quaternion.copy(ct.quat);
       for (const b of this.bots) b.render();
     }
+    this.applyLensTilt(dt);
     this.sky.position.copy(this.camera.position);
     this.sky.material.uniforms.uTime.value = this.time;
     // 후처리 매개변수
@@ -1164,6 +1182,8 @@ class Game {
       // 충돌 상자 목록과 플레이어 옮기기(검사와 살펴보기용)
       boxes() { return g.level.boxes.map(b => ({ min: b.min, max: b.max, mat: b.mat, thin: !!b.thin, cover: !!b.cover })); },
       vmView(c) { g.vmView = c || null; },
+      // 살펴보기용: 렌즈 기울기를 덮어쓴다(rad). null이면 게임 값
+      camTilt(v) { g.tiltOverride = v ?? undefined; return g.lensTilt; },
       // 살펴보기용: 총 자세 값을 덮어쓴다({ low: { p: [x,y,z], r: [숙임,돌림,기울임] }, alert, carry, handle, handleW })
       vmTune(o) { g.vm.tune = o || null; },
       // 사격 연습과 소총 세 종(2026-12-05, 검사 (연1)(연2)(무1)~(무3))

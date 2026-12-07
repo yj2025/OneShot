@@ -440,6 +440,60 @@ async function main() {
     rec('(받5) 견착한 경계 자세에서 받침손이 총열 덮개를 쥔다(낮춤과 달리기는 그대로)', !b5.length,
       `쏘기 손바닥 z ${rg(fireZ)}(−0.29 이하), 팔꿈치−손목 ${elb.join('; ')}, 낮춤·달리기 손바닥 z ${rg(restZ)}(−0.27 이상)${b5.length ? ` 벗어남: ${b5.slice(0, 4).join('; ')}` : ''}`);
   }
+  // (손1) 낮춰 든 소총을 쥔 손과 팔이 최종 화면(어안 왜곡 뒤)에 보인다(렌즈 앞 소총과 손 묶음, 2026-12-08).
+  //  critic 85~89 다섯 라운드의 판정 셋 모두가 '손과 팔 없이 오른쪽 아래에 떠 있는 총'을 가장 큰 격차로 꼽았다. 지난 묶음들은 손의 보임을 렌즈 효과 없는(raw) 화면에서
+  //  쟀는데, 그 화면은 화각이 OVERSCAN배 넓고 가운데 확대(uNorm)가 없어 최종 화면이 자르는 아래쪽 손까지 셌다(raw 0.6~0.8%인 오른손이 최종 화면에서는 0~0.06%).
+  //  그래서 이 검사는 뷰모델을 단색으로 칠해 raw로 그린 뒤 post.js lensQ와 같은 식(게임의 uK, uK2, uNorm, uOver)으로 최종 화면 좌표로 옮겨 센다. 경통 테두리 밖(상 높이 0.8 넘음)은 세지 않는다.
+  //  낮춤 자세 시점 0·1·2·4·5·6(정지 화면 01·02·03·05·06·07과 같은 시점, 156프레임)에서
+  //   ① 장갑(두 손)과 소매가 화면 아래 14%를 뺀 가운데 띠(x 0.035~0.965, y 0.2~0.86, critic 비교 시트가 남기는 영역)에서 띠 넓이의 1.0% 이상(여섯 시점의 중앙값)
+  //   ② 권총손잡이를 쥔 오른손 장갑이 최종 화면의 0.3% 이상인 시점이 여섯 중 넷 이상
+  //  기준값은 고치기 전에 정했다: 고치기 전 빌드(5d5cf33)는 ① 0.045%, ② 0개였다. 경계 자세(시점 3·7)의 띠 안 손과 소매는 4.6~4.9%다. CHECK_ONLY=handview 이면 이 검사만 돈다
+  async function handViewChecks() {
+    const sharp = (await import('sharp')).default;
+    const W = 1280, H = 720, VIEWS = [0, 1, 2, 4, 5, 6], rows = [];
+    for (const view of VIEWS) {
+      const g = await openGame(L.context, `test=1&clock=manual&seed=11&view=${view}`), Q = g.page; await clickStart(Q);
+      await Q.evaluate((k) => window.__bc.step(k), 156);
+      const lens = await Q.evaluate(() => {
+        const g = window.__bc.game(), U = g.post.mCam.uniforms;
+        const col = (o, rgb) => o.traverse((c) => {
+          if (!c.isMesh || !c.material || Array.isArray(c.material)) return;
+          const src = c.material; if (!src.color || !src.emissive) { c.visible = false; return; }
+          const m = src.clone(); m.vertexColors = false; m.map = null; m.normalMap = null; m.color.setRGB(0, 0, 0); m.emissive.setRGB(...rgb); m.emissiveIntensity = 1; m.envMapIntensity = 0; if (m.sheenColor) m.sheenColor.setRGB(0, 0, 0); m.specularIntensity = 0; m.roughness = 1; m.metalness = 0; m.needsUpdate = true; c.material = m;
+        });
+        const arms = [g.vm.foreR, g.vm.foreL, g.vm.upR, g.vm.upL, g.vm.elR, g.vm.elL].filter(Boolean);
+        col(g.vm.root, [0, 0, 1]);
+        for (const p of arms) col(p, [0, 1, 0]);
+        for (const p of [g.vm.root, ...arms]) p.traverse((c) => { if (c.isMesh && c.material && (c.material.name === 'sleeve' || (c.userData && c.userData.sleeve))) c.material.emissive.setRGB(0, 1, 0); });
+        col(g.vm.handL, [1, 0, 0]); col(g.vm.handR, [1, 1, 0]);
+        window.__bc.vmView({ fp: true, raw: true });
+        return { k: U.uK.value, k2: U.uK2.value, norm: U.uNorm.value, over: U.uOver.value, rimS: U.uRimS.value };
+      });
+      await Q.evaluate((k) => window.__bc.step(k), 2);
+      await Q.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const { data, info } = await sharp(await Q.screenshot({ type: 'png' })).raw().toBuffer({ resolveWithObject: true });
+      const AS = W / H, full = { gL: 0, gR: 0, sl: 0, gun: 0 }, band = { gL: 0, gR: 0, sl: 0, gun: 0 };
+      let nF = 0, nB = 0;
+      for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) {
+        const px = ((x + 0.5) / W - 0.5) * AS, py = 0.5 - (y + 0.5) / H;
+        if (Math.hypot(px * lens.rimS, py) > 0.8) continue;
+        const r2 = px * px + py * py, f = (1 + lens.k * r2 + lens.k2 * r2 * r2) / lens.norm;
+        const u = px * f / AS / lens.over + 0.5, v = 0.5 - py * f / lens.over;
+        if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
+        const i = (Math.floor(v * info.height) * info.width + Math.floor(u * info.width)) * info.channels, R = data[i], G = data[i + 1], B = data[i + 2];
+        const c = (R > 200 && G < 60 && B < 60) ? 'gL' : (R > 200 && G > 200 && B < 60) ? 'gR' : (G > 200 && R < 60 && B < 60) ? 'sl' : (B > 200 && R < 60 && G < 60) ? 'gun' : null;
+        const inB = x / W >= 0.035 && x / W < 0.965 && y / H >= 0.2 && y / H < 0.86;
+        nF++; if (inB) nB++;
+        if (c) { full[c]++; if (inB) band[c]++; }
+      }
+      const pc = (n, d) => n / d * 100;
+      rows.push({ view, hands: pc(band.gL + band.gR + band.sl, nB), gR: pc(full.gR, nF), gL: pc(full.gL, nF), sl: pc(full.sl, nF), gunB: pc(band.gun, nB) });
+      extraErrors.push(...g.errors); extraExternal.push(...g.external); await Q.close();
+    }
+    const med = [...rows.map((r) => r.hands)].sort((a, b) => a - b), median = (med[2] + med[3]) / 2, nR = rows.filter((r) => r.gR >= 0.3).length;
+    rec('(손1) 낮춰 든 소총을 쥔 손과 팔이 최종 화면에 보인다(띠 안 손·소매 중앙값 1.0% 이상, 오른손 0.3% 이상인 시점 넷 이상)', median >= 1.0 && nR >= 4,
+      `띠 안 손·소매 중앙값 ${median.toFixed(2)}%, 오른손 0.3% 이상 ${nR}/6 | ${rows.map((r) => `시점 ${r.view}: 띠 안 ${r.hands.toFixed(2)}% 오른손 ${r.gR.toFixed(2)}% 왼손 ${r.gL.toFixed(2)}% 소매 ${r.sl.toFixed(2)}% 띠 안 총 ${r.gunB.toFixed(1)}%`).join('; ')}`);
+  }
   // (표1) 소매와 장갑의 표면 결이 최종 화면의 중간 띠에 남는다(장갑과 소매 표면 묶음, 2026-11-28). A/B 117~119의 판정자와 critic 65 셋이
   //  '소매와 장갑에 천의 결, 봉제선, 마모, 손가락 마디가 없어 점토처럼 읽힌다'를 공통 격차로 들었다. 잰 원인: 화면에서 4~16화소(렌즈 0.4 m에서 3~12 mm)의
   //  표면 정보를 만드는 도구가 없었다. 천 노멀 맵(0.3~5 mm 결)은 화소 하나 안팎이라 꺼도 띠 1~4가 0.03 안에서 같았고, 솔기와 골의 선은 꼭짓점(2~2.5 mm 간격)의 정점 색뿐이었다.
@@ -2097,6 +2151,7 @@ async function main() {
   if (process.env.CHECK_ONLY === 'approach') { await approachChecks(); return; }
   if (process.env.CHECK_ONLY === 'arms') { await armChecks(); return; }
   if (process.env.CHECK_ONLY === 'grip') { await gripChecks(); return; }
+  if (process.env.CHECK_ONLY === 'handview') { await handViewChecks(); return; }
   // (자1) 팔뚝이 총을 따라 앞으로 뻗는다(파지법 묶음, 2026-11-29. 외부 플레이어 피드백 '총기 파지법이 아직도 어색하고 이상하다', 사용자가 '손과 팔의 자세'로 좁힘).
   //  그린 팔뚝(팔꿈치 → 손목, __bc.vmArms().drawn)과 총구 방향(__bc.vmBore())이 이루는 각을 잰다. 실제 사람은 받침손을 핸드가드에 두면 팔뚝이 총을 따라
   //  앞 안쪽으로 뻗고(엄지 걸침 쥐기는 팔꿈치가 아래 또는 비스듬히 바깥 아래, docs/grip-research.md), 권총을 두 손으로 들면 두 팔뚝이 앞으로 모인다.
@@ -2439,7 +2494,7 @@ async function main() {
       ` / ④ 소매 채도 ${satBad.length ? '0.8배 미만 ' + satBad.join(', ') : '모든 시점 0.8배 이상'}` +
       (unseen.length ? ` / 잴 수 없는 시점 ${unseen.join(', ')}` : ''));
   }
-  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await approachChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await rangeChecks(); await slowChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await solidChecks(); await loadChecks(); }
+  if (!process.env.CHECK_ONLY) { await motionChecks(); await armChecks(); await gripChecks(); await handViewChecks(); await postureChecks(); await surfChecks(); await opticChecks(); await sleeveChecks(); await botMotionChecks(); await aiChecks(); await layoutChecks(); await contactChecks(); await approachChecks(); await feedbackChecks(); await difficultyChecks(); await qualityChecks(); await controlsChecks(); await rangeChecks(); await slowChecks(); await releaseChecks(); await soundChecks(); await guardChecks(); await seamChecks(); await wearChecks(); await volumeChecks(); await solidChecks(); await loadChecks(); }
   if (process.env.CHECK_ONLY === 'move' || process.env.CHECK_ONLY === 'surface') return;
 
   const { page, errors, external } = await openGame(L.context, 'test=1&seed=7');
