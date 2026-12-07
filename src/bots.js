@@ -358,25 +358,35 @@ export class Bot {
     // 자세 틀(2026-12-07 봇의 몸과 자세 묶음). 그 전에는 받침손을 개머리에서 0.5 m 앞에 고정해 어깨에서 손까지 0.65~0.82 m가 되었고,
     //  팔(0.6 m)이 어느 자세에서나 곧게 펴진 채 뼈가 9~37% 늘어나 네 봇이 같은 뻣뻣한 실루엣이었다(PROGRESS.md 2026-12-07 원인 3).
     //  이제 받침손은 총열 덮개 위에서 팔이 닿는 자리를 찾고, 받침팔 어깨가 총 쪽으로 나오며, 두 팔꿈치는 뼈 길이를 지키는 두 마디 IK로 굽는다.
-    //  낮춰 든 총은 총구가 몸 앞을 가로질러 왼쪽 아래(아래로 0.7 rad, 왼쪽으로 봇마다 0.25~1.0 rad, CARRY)를 본다(오른손잡이의 낮춤 자세). 서 있는 동안 총구와 고개가 조금씩 움직인다(살아 있는 몸).
+    //  낮춰 든 총은 몸 앞을 가로질러 왼쪽 아래(몸통 정면에서 왼쪽으로 0.75 rad·아래로 0.75 rad 안팎, CARRY)를 보고, 개머리는 오른 어깨 앞 바깥에 둔다(오른손잡이의 낮춤 자세).
+    //  개머리가 몸 앞 바깥에 있어 앞에 가까운 시점에서도 총이 몸 윤곽 밖에 걸린다. 뒤에서 보면 총구와 받침팔이 몸에 가린다(남은 한계, BACKLOG '봇').
+    //  몸통 기준이라 고개나 시선이 돌아도 총이 몸에 대해 같은 자리에 있다. 서 있는 동안 총구와 고개가 조금씩 움직인다(살아 있는 몸).
     //  중간 A/B 165에서 아래로 0.55 rad·개머리를 가슴 높이로 든 자세는 옆에서 '허리 높이에 수평으로 고정한 게임식 자세', 정면에서 '몸 앞에 수직으로 늘어진 막대'로 읽혀 기준선에 졌다
     const low = 1 - this.aimRaise, mr = this.idx * 7.3;
     this.J[J.shL].copy(chest).addScaledVector(tr, -0.19 * H).add(V(0, -0.04, 0)).addScaledVector(tf, 0.02 + 0.03 * low);
     this.J[J.shR].copy(chest).addScaledVector(tr, 0.19 * H).add(V(0, -0.04, 0)).addScaledVector(tf, 0.01);
-    // 총 방향: 조준 중이면 aimYaw/aimPitch, 아니면 앞으로 낮게 몸 앞을 가로질러. 낮춰 든 총은 걸음마다 좌우로 조금 흔들리고, 서 있으면 천천히 떠돈다
+    // 총 방향: 조준 중이면 aimYaw/aimPitch, 아니면 몸통 앞 아래. 둘 사이는 aimRaise로 잇는다. 낮춰 든 총은 걸음마다 좌우로 조금 흔들리고, 서 있으면 천천히 떠돈다
     const drift = idle * low;
-    const gp = this.aimPitch * this.aimRaise + (-0.7) * low + noise1(t * 0.45 + mr, 3) * 0.035 * drift;
-    const gy = this.aimYaw + Math.sin(this.gaitC * Math.PI * 2) * 0.06 * Math.min(1, this.speed) * low + CARRY[this.idx % CARRY.length] * low + noise1(t * 0.38 + mr, 5) * 0.05 * drift;
+    const C = CARRY;
+    const ty = this.yaw + twist, cv = CARRY_V[this.idx % CARRY_V.length];
+    // 낮춘 총의 좌우각은 시선에서 잰 몸통의 각(−π~π)에 몸통 기준 각을 더해 잇는다. 총의 각끼리 빼면 시선과 총이 반대쪽 근처일 때 ±π를 넘으며 한 프레임에 돌았다
+    const cyRel = angDiff(ty, this.aimYaw) + C.yaw + cv * C.vary + Math.sin(this.gaitC * Math.PI * 2) * 0.06 * Math.min(1, this.speed) + noise1(t * 0.38 + mr, 5) * 0.05 * drift;
+    const gp = this.aimPitch * this.aimRaise + (C.pitch + cv * C.pvary) * low + noise1(t * 0.45 + mr, 3) * 0.035 * drift;
+    const gy = this.aimYaw + cyRel * low;
     const gdir = V(-Math.sin(gy) * Math.cos(gp), Math.sin(gp), -Math.cos(gy) * Math.cos(gp));
     const gside = V(Math.cos(gy), 0, -Math.sin(gy));
-    const stock = this.J[J.shR].clone().addScaledVector(gside, -0.08).add(V(0, -0.02 - low * 0.1, 0)).addScaledVector(gdir, 0.06);
+    const stock = this.J[J.shR].clone().addScaledVector(gside, -0.08 * this.aimRaise).addScaledVector(tr, C.sx * low).addScaledVector(tf, C.sz * low).add(V(0, -0.02 - C.sy * low, 0)).addScaledVector(gdir, 0.06);
     const grip = stock.clone().addScaledVector(gdir, 0.2).add(V(0, -0.06, 0));
-    // 받침손: 총열 덮개(개머리에서 0.44~0.56 m) 위에서 왼어깨에서 팔 길이의 92% 안에 드는 가장 앞 자리. 그래도 멀면 어깨가 6 cm까지 더 나온다
+    // 받침손: 총열 덮개(개머리에서 0.44 m~CARRY.fs) 위에서 왼어깨에서 팔 길이의 92% 안에 드는 가장 앞 자리. 그래도 멀면 어깨가 6 cm까지 더 나온다
     const ARM = 0.6 * H * 0.92, shL = this.J[J.shL];
     const foreAt = (k) => stock.clone().addScaledVector(gdir, k).add(V(0, -0.03, 0)).addScaledVector(gside, -0.01);
-    let fs = 0.56; while (fs > 0.44 && foreAt(fs).distanceTo(shL) > ARM) fs -= 0.02;
+    let fs = C.fs; while (fs > 0.44 && foreAt(fs).distanceTo(shL) > ARM) fs -= 0.02;
     const fore = foreAt(fs);
     { const d = fore.clone().sub(shL), l = d.length(); if (l > ARM) shL.addScaledVector(d, Math.min(0.06, l - ARM) / l); }
+    // 낮춰 든 동안 그래도 손이 팔 길이의 96%보다 멀면 총을 어깨 쪽으로 당긴다(낮춘 정도 low만큼). 그 전에는 두 마디 IK가 닿지 않는 손을 아래팔을 늘려 따라가
+    //  몸통 기준 낮춤(CARRY)에서 봇 넷 중 셋의 아래팔이 8~27% 늘어났다(검사 (봇팔1), 2026-12-07). 손은 총 위에 그대로 있고 뼈 길이는 지켜진다.
+    //  겨눈 자세에는 당기지 않는다. 다 당기면 시선이 몸통보다 옆으로 돈 겨눔에서 총이 오른 어깨를 떠나고 받침팔이 수평으로 곧게 뻗어 '인형 팔'로 읽혔다(A/B 173·174 겨눔 장면 0–4·0–3)
+    { const d = fore.clone().sub(shL), l = d.length(), R = 0.6 * H * 0.96; if (l > R && low > 0) { const m = d.multiplyScalar(-(l - R) * low / l); stock.add(m); grip.add(m); fore.add(m); } }
     this.J[J.haR].copy(grip); this.J[J.haL].copy(fore);
     // 두 마디 IK: 위팔과 아래팔이 0.3 m씩. 팔꿈치는 어깨-손 축에 수직인 방향 중 pole 쪽으로 굽는다
     const elbow = (sh, ha, pole) => {
@@ -385,7 +395,7 @@ export class Bot {
       return sh.clone().addScaledVector(d, L / 2).addScaledVector(p, Math.sqrt(Math.max(0, l * l - L * L / 4)));
     };
     this.J[J.elR].copy(elbow(this.J[J.shR], grip, V(0, -1 + 0.45 * this.aimRaise, 0).addScaledVector(tr, 0.45 + 0.35 * this.aimRaise).addScaledVector(tf, -0.1)));
-    this.J[J.elL].copy(elbow(shL, fore, V(0, -1, 0).addScaledVector(tr, -0.25)));
+    this.J[J.elL].copy(elbow(shL, fore, V(0, -1, 0).addScaledVector(tr, -0.25 - C.elOut * low)));
     this.gunPose = { pos: stock.clone().addScaledVector(gdir, GUN_BUTT.z), dir: gdir, side: gside };
     // 고개: 낮춰 든 동안은 조금 숙이고, 1.5~3.5초마다 둘러볼 곳을 바꿔 0.3초쯤에 걸쳐 돌린다. 조준하면 조준 방향을 본다
     if (dt > 0) {
@@ -1035,9 +1045,14 @@ function ragFrame(P) {
   const u = P[1].clone().sub(P[0]).normalize(), s = P[6].clone().sub(P[3]); s.addScaledVector(u, -s.dot(u)).normalize();
   return { u, s, f: new THREE.Vector3().crossVectors(u, s) };
 }
-// 낮춰 든 총이 몸 앞을 가로지르는 정도(rad, 봇마다 버릇이 다르다). 0.45 하나로 두면 정면에서 비켜 선 봇의 총이 카메라를 곧장 향해
-//  짧은 수직 막대로 줄어 보였다(중간 A/B 165의 홀 장면)
-const CARRY = [0.25, 0.5, 1.0, 0.7];
+// 낮춰 든 자세(2026-12-07 봇의 정면 실루엣 묶음). 몸통이 보는 방향을 기준으로 둔다(yaw: 왼쪽 +, pitch: 아래 −, rad).
+//  개머리는 오른 어깨 관절에서 오른쪽 sx·아래 sy(+2 cm)·앞 sz(m)에 두고 총 방향으로 6 cm 더 낸다. 받침손은 덮개 위 개머리에서 fs(m)까지, 받침팔 팔꿈치는 elOut만큼 바깥으로 굽는다.
+//  이 값에서는 받침손이 왼어깨에서 팔 길이의 96%보다 멀어, pose가 총을 어깨 쪽으로 봇마다 약 1~11 cm 당긴다(몸 비율 H = 1에서 셈, 검사 (봇팔1)). 받침손은 덮개의 가장 뒤(0.44 m)를 쥔다.
+//  봇마다 CARRY_V × vary(yaw)·pvary(pitch)만큼 다르다. 값은 봇 넷 모두 검사 (봇총2)(5 m 8방향)를 넘는 조합 가운데 3 m 16방향에서 몸 밖에 보이는 총이 고른 것을 훑어서 골랐다
+//  (out/dev/carry/sweep3.mjs, PROGRESS.md 2026-12-07 14:44). 몸통 정면 가까이(0.05 rad) 두면 앞에서는 잘 보이지만 뒤에서 총구가 몸 옆으로 나오지 않아 '무기 없이 선 사람'으로 읽혔다(A/B 169).
+//  그 전에는 시선(aimYaw)에서 왼쪽으로 봇마다 0.25~1.0 rad를 돌려, 정면에 가까운 시점에서 총이 카메라 쪽으로 줄어 어두운 몸 위의 가는 선이 되었다(A/B 168 홀 장면)
+const CARRY = { yaw: 0.75, vary: 0.12, pitch: -0.75, pvary: 0.08, sx: 0.14, sy: 0.1, sz: 0.2, fs: 0.62, elOut: 0.3 };
+const CARRY_V = [-1, -0.33, 1, 0.33];
 // 봇 소총의 개머리 끝(총 메시 좌표). 든 자세의 어깨 점이고 쓰러질 때 물리 막대의 한 끝이다
 const GUN_BUTT = new THREE.Vector3(0, 0.04, 0.26);
 const RAD = [0.13, 0.14, 0.11, 0.08, 0.055, 0.05, 0.08, 0.055, 0.05, 0.09, 0.065, 0.06, 0.09, 0.065, 0.06];

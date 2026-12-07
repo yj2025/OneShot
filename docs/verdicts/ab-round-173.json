@@ -1,0 +1,417 @@
+{
+ "round": 173,
+ "baseline": "carry-base",
+ "crossover": true,
+ "zoom": null,
+ "only": [
+  "close-bot",
+  "strip-bot"
+ ],
+ "judgments": [
+  {
+   "set": "1bed",
+   "text": "1=B, 2=구분 안 됨, 3=A, 4=구분 안 됨, 5=구분 안 됨, 6=구분 안 됨, 7=구분 안 됨, 8=A, 9=구분 안 됨, 10=A, 11=구분 안 됨, 12=A, 13=A, 14=B, 15=A, 16=구분 안 됨, 17=구분 안 됨, 18=A, 19=구분 안 됨"
+  },
+  {
+   "set": "1bed",
+   "text": "1=B, 2=구분 안 됨, 3=A, 4=구분 안 됨, 5=구분 안 됨, 6=구분 안 됨, 7=구분 안 됨, 8=구분 안 됨, 9=구분 안 됨, 10=구분 안 됨, 11=구분 안 됨, 12=구분 안 됨, 13=구분 안 됨, 14=구분 안 됨, 15=구분 안 됨, 16=구분 안 됨, 17=구분 안 됨, 18=구분 안 됨, 19=구분 안 됨"
+  },
+  {
+   "set": "8b55",
+   "text": "1=구분 안 됨, 2=B, 3=구분 안 됨, 4=구분 안 됨, 5=구분 안 됨, 6=구분 안 됨, 7=A, 8=구분 안 됨, 9=구분 안 됨, 10=구분 안 됨, 11=구분 안 됨, 12=구분 안 됨, 13=구분 안 됨, 14=구분 안 됨, 15=구분 안 됨, 16=구분 안 됨, 17=구분 안 됨, 18=구분 안 됨, 19=구분 안 됨"
+  },
+  {
+   "set": "8b55",
+   "text": "1=구분 안 됨, 2=B, 3=구분 안 됨, 4=구분 안 됨, 5=구분 안 됨, 6=구분 안 됨, 7=구분 안 됨, 8=구분 안 됨, 9=구분 안 됨, 10=구분 안 됨, 11=구분 안 됨, 12=구분 안 됨, 13=구분 안 됨, 14=구분 안 됨, 15=구분 안 됨, 16=구분 안 됨, 17=구분 안 됨, 18=구분 안 됨, 19=구분 안 됨"
+  }
+ ],
+ "summary": {
+  "W": 1,
+  "L": 1,
+  "T": 17,
+  "p": 0.75,
+  "verdict": "판정 불가",
+  "letters": {
+   "A": 9,
+   "B": 5,
+   "p": 0.42395
+  },
+  "position": {
+   "A": {
+    "N": 4,
+    "O": 2,
+    "T": 32
+   },
+   "B": {
+    "N": 3,
+    "O": 5,
+    "T": 30
+   }
+  },
+  "conflicts": 0,
+  "oldRatio": 0.5
+ },
+ "pairs": [
+  {
+   "scene": "28-close-bot-down.png",
+   "result": "W",
+   "newVotes": 3,
+   "baseVotes": 0,
+   "ties": 1,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 1,
+     "newSide": "B"
+    },
+    {
+     "tag": "8b55",
+     "n": 7,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "26-close-bot-doorway.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 2,
+     "newSide": "B"
+    },
+    {
+     "tag": "8b55",
+     "n": 4,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "23-close-bot-aiming.png",
+   "result": "L",
+   "newVotes": 0,
+   "baseVotes": 4,
+   "ties": 0,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 3,
+     "newSide": "B"
+    },
+    {
+     "tag": "8b55",
+     "n": 2,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "27-close-bot-hall.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 4,
+     "newSide": "A"
+    },
+    {
+     "tag": "8b55",
+     "n": 3,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "22-close-bot-room.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 5,
+     "newSide": "A"
+    },
+    {
+     "tag": "8b55",
+     "n": 1,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "25-close-bot-corridor.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 6,
+     "newSide": "A"
+    },
+    {
+     "tag": "8b55",
+     "n": 6,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "24-close-bot-yard.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 7,
+     "newSide": "A"
+    },
+    {
+     "tag": "8b55",
+     "n": 5,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-walk-near.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 1,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 8,
+     "newSide": "B"
+    },
+    {
+     "tag": "8b55",
+     "n": 12,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-walk-yard.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 9,
+     "newSide": "B"
+    },
+    {
+     "tag": "8b55",
+     "n": 16,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-walk-near-novm.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 1,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 10,
+     "newSide": "B"
+    },
+    {
+     "tag": "8b55",
+     "n": 13,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-shot-room.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 11,
+     "newSide": "A"
+    },
+    {
+     "tag": "8b55",
+     "n": 17,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-fall-novm.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 12,
+     "newSide": "A"
+    },
+    {
+     "tag": "8b55",
+     "n": 11,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-run-near-novm.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 13,
+     "newSide": "A"
+    },
+    {
+     "tag": "8b55",
+     "n": 19,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-run-yard.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 14,
+     "newSide": "B"
+    },
+    {
+     "tag": "8b55",
+     "n": 10,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-run-near.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 1,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 15,
+     "newSide": "B"
+    },
+    {
+     "tag": "8b55",
+     "n": 9,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-shot-yard.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 16,
+     "newSide": "B"
+    },
+    {
+     "tag": "8b55",
+     "n": 15,
+     "newSide": "A"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-walk-room.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 17,
+     "newSide": "A"
+    },
+    {
+     "tag": "8b55",
+     "n": 18,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-shot-yard-novm.png",
+   "result": "T",
+   "newVotes": 1,
+   "baseVotes": 0,
+   "ties": 3,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 18,
+     "newSide": "A"
+    },
+    {
+     "tag": "8b55",
+     "n": 14,
+     "newSide": "B"
+    }
+   ]
+  },
+  {
+   "scene": "strip-bot-shot-room-novm.png",
+   "result": "T",
+   "newVotes": 0,
+   "baseVotes": 0,
+   "ties": 4,
+   "sets": [
+    {
+     "tag": "1bed",
+     "n": 19,
+     "newSide": "B"
+    },
+    {
+     "tag": "8b55",
+     "n": 8,
+     "newSide": "A"
+    }
+   ]
+  }
+ ]
+}

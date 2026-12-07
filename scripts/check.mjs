@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, build, launch, openGame, clickStart, makeMouse, makeAutoPilot, sleep, waitQuiet } from './lib.mjs';
+import { measure as botVisMeasure, visSummary, VIS_POS, VIS_MIN } from './botvis.mjs';
 
 const W = 1280, H = 720;
 const results = [], skipped = [];
@@ -585,6 +586,41 @@ async function main() {
     const gAll = [...slips.map((s) => ({ name: s.name, gl: s.gl, gs: s.gs, ge: 0 })), ...worst.map((x) => ({ name: x.name + ' 쓰러짐', gl: x.gl, gs: x.gs, ge: x.ge }))];
     rec('(봇총1) 봇의 소총이 0.95 m 이하이고, 쓰러질 때 보이는 총이 물리 막대와 6 cm 안에서 맞으며, 멜빵이 0.9 m 이하다', gAll.every((x) => x.gl <= 0.95 && x.ge <= 0.06 && x.gs <= 0.9),
       gAll.map((x) => `${x.name}: 총 ${x.gl.toFixed(2)} m, 멜빵 최대 ${x.gs.toFixed(2)} m` + (x.name.endsWith('쓰러짐') ? `, 끝 어긋남 최대 ${(x.ge * 100).toFixed(0)} cm` : '')).join(' / '));
+    // (봇총2) 낮춘 총이 몸 윤곽 밖에서 보인다(2026-12-07 봇의 정면 실루엣 묶음). A/B 168에서 판정자들이 정면에 가까운 홀 장면의 봇을
+    //  '팔을 내리고 꼿꼿이 선 마네킹'이라 적었다. 낮춘 총이 어두운 몸 위에 겹쳐 보이지 않았다.
+    //  봇 넷을 마당의 트인 자리에 낮춘 자세로 세우고, 5 m 거리의 가슴 높이 카메라 8방향에서 몸 밖(배경 앞)에 보이는 소총 길이 ÷ 봇의 화면 키를 잰다(scripts/botvis.mjs).
+    //  세 시각 평균으로 앞왼·앞오·왼·오른 각각 0.2 이상, 정면·앞왼·앞오의 평균 0.2 이상. 고치기 전 빌드에서 실패하는 것을 먼저 확인했다(PROGRESS.md 2026-12-07 14:44)
+    const vis = [];
+    for (let i = 0; i < 4; i++) {
+      const g = await open('6,20,0.22,0', `${i},${VIS_POS},1.79,idle`);
+      const samples = [];
+      for (const n of [156, 60, 60]) { await g.page.evaluate((n) => window.__bc.step(n), n); samples.push(...await g.page.evaluate(botVisMeasure, i)); }
+      await close(g);
+      vis.push({ i, s: samples.length === 3 ? visSummary(samples) : null });
+    }
+    rec('(봇총2) 낮춘 총이 몸 윤곽 밖에서 보인다', vis.every((x) => x.s && x.s.ok),
+      vis.map((x) => x.s ? `봇 ${x.i} 앞 평균 ${x.s.front.toFixed(2)}, 앞왼 ${x.s.v[1].bg.toFixed(2)} 앞오 ${x.s.v[7].bg.toFixed(2)} 왼 ${x.s.v[2].bg.toFixed(2)} 오른 ${x.s.v[6].bg.toFixed(2)}` : `봇 ${x.i} 측정 없음`).join(' / ') + ` (각 ${VIS_MIN} 이상)`);
+    // (봇팔1) 팔뼈가 늘어나지 않는다(2026-12-07 봇의 정면 실루엣 묶음, 끝 독립 검토에서 나옴). 낮춤 자세를 몸통 기준으로 바꾼 뒤
+    //  받침손 자리가 왼어깨에서 팔 길이(0.6 m)보다 멀어져 봇 넷 중 셋의 아래팔이 8~27% 늘어났다. 두 마디 IK가 닿지 않는 손을 뼈를 늘려 따라갔다.
+    //  봇 넷을 마당에 세워 서 있기(idle)·걷기(march)·겨눔(aim)에서 1초 넘게 두고, 두 팔 모두 아래팔 ÷ 위팔이 1.03 이하인지 본다(IK가 위팔을 0.3 H로 둔다)
+    const armMeasure = () => window.__bc.game().bots.filter((b) => b.alive && !b.off).map((b) => {
+      const d = (a, c) => b.J[a].distanceTo(b.J[c]);
+      return { i: window.__bc.game().bots.indexOf(b), l: d(5, 4) / d(4, 3), r: d(8, 7) / d(7, 6) };
+    });
+    const arms = [];
+    for (const mode of ['idle', 'march', 'aim']) {
+      const g = await open('6,20,0.22,0', [0, 1, 2, 3].map((i) => `${i},${(1.5 + i * 2.5).toFixed(1)},16,1.79,${mode}`).join(';'));
+      let worst = { l: 0, r: 0 }, n = 0;
+      await g.page.evaluate(() => window.__bc.step(90));
+      for (let k = 0; k < 6; k++) {
+        await g.page.evaluate(() => window.__bc.step(15));
+        for (const x of await g.page.evaluate(armMeasure)) { n++; if (x.l > worst.l) worst = { ...worst, l: x.l, li: x.i }; if (x.r > worst.r) worst = { ...worst, r: x.r, ri: x.i }; }
+      }
+      await close(g);
+      arms.push({ mode, n, ...worst });
+    }
+    rec('(봇팔1) 봇의 팔뼈가 늘어나지 않는다(아래팔 ÷ 위팔 1.03 이하, 서 있기·걷기·겨눔)', arms.every((a) => a.n >= 20 && a.l <= 1.03 && a.r <= 1.03),
+      arms.map((a) => `${a.mode}: 왼 최대 ${a.l.toFixed(3)}(봇 ${a.li ?? '-'}) 오른 최대 ${a.r.toFixed(3)}(봇 ${a.ri ?? '-'}), 표본 ${a.n}`).join(' / '));
   }
   // (t)(u)(v)(w) 봇의 엄폐·시야·제압·우회가 보이는 형상과 맞는다(3단계 ①, 2026-11-18). 기준은 탄이 쓰는 보이는 삼각형(BVH)이다.
   //  봇의 지각과 엄폐와 우회가 충돌 상자로 판단해서, 상자가 없는 드럼통과 방벽 뒤를 엄폐로 여기지 않고, 선반 빈틈 너머를 못 보고, 상자보다 낮은 그림 너머로 쏠 수 있었다.
